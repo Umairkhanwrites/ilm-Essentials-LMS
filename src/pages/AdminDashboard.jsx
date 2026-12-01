@@ -2096,15 +2096,30 @@ export default function AdminDashboard() {
   };
 
   const handleDeletePathway = async (id, name) => {
-    const isAssigned = courses.some((c) => c.category === id || c.pathway_id === id);
-    if (isAssigned) {
-      alert(`Cannot delete pathway "${name}" because active courses are currently assigned to it. Please reassign or delete the courses first.`);
+    const assignedCourses = courses.filter((c) => c.category === id || c.pathway_id === id);
+    if (assignedCourses.length > 0) {
+      const years = Array.from(
+        new Set(
+          assignedCourses.map(
+            (c) => c.academic_year || c.year || (c.startDate ? new Date(c.startDate).getFullYear() : 2026)
+          )
+        )
+      ).sort();
+      setAccessToast({
+        title: `Cannot Delete "${name}"`,
+        message: `${assignedCourses.length} active ${assignedCourses.length === 1 ? 'course is' : 'courses are'} assigned to this pathway (${years.join(', ')}). Reassign or delete those courses first.`,
+      });
+      setTimeout(() => setAccessToast(null), 5000);
       return;
     }
     if (window.confirm(`Are you sure you want to remove Academic Pathway "${name}"?`)) {
       const res = await deletePathwaySupabase(id);
       if (!res.success) {
-        alert(res.error || 'Failed to delete academic pathway from database.');
+        setAccessToast({
+          title: 'Delete Failed',
+          message: res.error || 'Failed to delete academic pathway from database.',
+        });
+        setTimeout(() => setAccessToast(null), 5000);
         return;
       }
       if (refetchSbPathways) refetchSbPathways();
