@@ -2115,6 +2115,12 @@ export const DEFAULT_ACADEMIC_PATHWAYS = [
  * Get all Academic Pathways from storage (with default seed fallback)
  */
 export function getAllPathways() {
+  const withYear = (list) =>
+    list.map((p) => {
+      const yr = Number(p.academicYear || p.academic_year || 2026);
+      return { ...p, academicYear: yr, academic_year: yr };
+    });
+
   try {
     const stored = localStorage.getItem(STORAGE_KEY_PATHWAYS);
     if (stored) {
@@ -2122,27 +2128,32 @@ export function getAllPathways() {
       if (Array.isArray(parsed) && parsed.length > 0) {
         const merged = [...parsed];
         DEFAULT_ACADEMIC_PATHWAYS.forEach((def) => {
-          if (!merged.some((p) => p.id === def.id || p.slug === def.slug)) {
+          const defYear = Number(def.academicYear || def.academic_year || 2026);
+          if (!merged.some((p) => p.id === def.id || (p.slug === def.slug && Number(p.academicYear || p.academic_year || 2026) === defYear))) {
             merged.push(def);
           }
         });
-        return merged;
+        return withYear(merged);
       }
     }
   } catch (err) {
     console.error('Failed to load pathways from localStorage:', err);
   }
-  return DEFAULT_ACADEMIC_PATHWAYS;
+  return withYear(DEFAULT_ACADEMIC_PATHWAYS);
 }
 
 /**
- * Save or Add an Academic Pathway
+ * Save or Add an Academic Pathway (scoped to its Academic Year)
  */
 export function savePathway(pathwayData) {
   const current = getAllPathways();
-  const slug = pathwayData.slug || pathwayData.name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-');
+  const academicYear = Number(pathwayData.academicYear || pathwayData.academic_year || 2026);
+  const baseSlug = (pathwayData.slug || pathwayData.name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')) || `pathway-${Date.now()}`;
+  const slug = pathwayData.id
+    ? baseSlug
+    : (academicYear === 2026 ? baseSlug : `${baseSlug}-${academicYear}`);
   const id = pathwayData.id || slug || `pathway_${Date.now()}`;
-  const existing = current.find((p) => p.id === id || p.slug === slug);
+  const existing = current.find((p) => p.id === id);
 
   const programStructure = pathwayData.programStructure || (pathwayData.type === 'cohort' ? 'multi_semester' : 'course_group');
   const semesters = programStructure === 'multi_semester' ? (Number(pathwayData.semesters) || 2) : 0;
@@ -2157,6 +2168,8 @@ export function savePathway(pathwayData) {
     ...pathwayData,
     id,
     slug,
+    academicYear,
+    academic_year: academicYear,
     name: pathwayData.name,
     subtitle: pathwayData.subtitle || '',
     description: pathwayData.description || '',
@@ -2175,7 +2188,7 @@ export function savePathway(pathwayData) {
   };
 
   const exists = Boolean(existing);
-  const updated = exists ? current.map((p) => (p.id === id || p.slug === slug ? record : p)) : [record, ...current];
+  const updated = exists ? current.map((p) => (p.id === id ? record : p)) : [record, ...current];
 
   try {
     localStorage.setItem(STORAGE_KEY_PATHWAYS, JSON.stringify(updated));

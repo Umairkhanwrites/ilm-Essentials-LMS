@@ -2037,6 +2037,8 @@ export default function AdminDashboard() {
       tuitionModel: 'bundled',
       defaultTuitionFee: 30000,
       semesterFee: 30000,
+      academicYear: activePathwayYear,
+      academic_year: activePathwayYear,
       color: 'emerald',
       icon: 'GraduationCap',
     });
@@ -2071,12 +2073,16 @@ export default function AdminDashboard() {
       setPathwayFormError('Pathway name is required.');
       return;
     }
-    const slug = editingPathway?.slug || pathwayFormData.name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-');
+    const targetYear = Number(editingPathway?.academicYear || editingPathway?.academic_year || pathwayFormData.academicYear || activePathwayYear || 2026);
+    const rawSlug = pathwayFormData.name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const slug = editingPathway?.slug || (targetYear === 2026 ? rawSlug : `${rawSlug}-${targetYear}`);
     const isMultiSem = pathwayFormData.programStructure === 'multi_semester' || pathwayFormData.type === 'cohort';
     const feeVal = Number(pathwayFormData.defaultTuitionFee) || Number(pathwayFormData.semesterFee) || 30000;
     const payload = {
       ...(editingPathway || {}),
       ...pathwayFormData,
+      academicYear: targetYear,
+      academic_year: targetYear,
       defaultTuitionFee: isMultiSem ? feeVal : (pathwayFormData.defaultTuitionFee || 0),
       semesterFee: isMultiSem ? feeVal : null,
       tuitionModel: isMultiSem ? 'bundled' : 'per_course',
@@ -2096,18 +2102,15 @@ export default function AdminDashboard() {
   };
 
   const handleDeletePathway = async (id, name) => {
-    const assignedCourses = courses.filter((c) => c.category === id || c.pathway_id === id);
+    const targetPathway = pathways.find((p) => p.id === id);
+    const pYear = Number(targetPathway?.academicYear || targetPathway?.academic_year || activePathwayYear || 2026);
+    const assignedCourses = courses.filter(
+      (c) => (c.category === id || c.pathway_id === id) && matchesCourseYear(c, pYear)
+    );
     if (assignedCourses.length > 0) {
-      const years = Array.from(
-        new Set(
-          assignedCourses.map(
-            (c) => c.academic_year || c.year || (c.startDate ? new Date(c.startDate).getFullYear() : 2026)
-          )
-        )
-      ).sort();
       setAccessToast({
         title: `Cannot Delete "${name}"`,
-        message: `${assignedCourses.length} active ${assignedCourses.length === 1 ? 'course is' : 'courses are'} assigned to this pathway (${years.join(', ')}). Reassign or delete those courses first.`,
+        message: `${assignedCourses.length} active ${assignedCourses.length === 1 ? 'course is' : 'courses are'} assigned to this ${pYear} pathway. Reassign or delete those courses first.`,
       });
       setTimeout(() => setAccessToast(null), 5000);
       return;
@@ -2200,10 +2203,12 @@ export default function AdminDashboard() {
 
   const filteredPathways = useMemo(() => {
     return pathways.filter((p) => {
+      const pYear = Number(p.academicYear || p.academic_year || 2026);
+      if (pYear !== Number(activePathwayYear)) return false;
       const q = pathwaySearch.toLowerCase();
-      return p.name.toLowerCase().includes(q) || (p.subtitle && p.subtitle.toLowerCase().includes(q));
+      return !q || p.name.toLowerCase().includes(q) || (p.subtitle && p.subtitle.toLowerCase().includes(q));
     });
-  }, [pathways, pathwaySearch]);
+  }, [pathways, pathwaySearch, activePathwayYear]);
 
   // Filter courses
   const filteredCourses = useMemo(() => {
@@ -3591,8 +3596,22 @@ export default function AdminDashboard() {
                   })}
 
                 {filteredPathways.length === 0 && (
-                  <div className="col-span-full py-12 text-center text-xs text-ink-500 border border-dashed border-sand-300 rounded-2xl">
-                    No academic pathways found matching "{pathwaySearch}".
+                  <div className="col-span-full py-12 text-center space-y-3 border border-dashed border-sand-300 rounded-2xl bg-sand-50/40">
+                    <p className="text-xs text-ink-500">
+                      {pathwaySearch
+                        ? `No academic pathways found matching "${pathwaySearch}" for ${activePathwayYear}.`
+                        : `No academic pathways created for ${activePathwayYear} yet.`}
+                    </p>
+                    {!pathwaySearch && (
+                      <button
+                        type="button"
+                        onClick={handleOpenAddPathway}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0a3528] hover:bg-primary-900 text-white text-xs font-bold transition-all shadow-xs cursor-pointer"
+                      >
+                        <Plus size={14} />
+                        Create New Pathway for {activePathwayYear}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

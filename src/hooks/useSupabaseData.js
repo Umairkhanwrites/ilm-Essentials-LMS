@@ -1576,6 +1576,8 @@ export function normalizePathway(p) {
     tuition_model: p.tuition_model || p.tuitionModel || (isCohort ? 'bundled' : 'per_course'),
     defaultTuitionFee: Number(p.default_tuition_fee ?? p.defaultTuitionFee) || 0,
     default_tuition_fee: Number(p.default_tuition_fee ?? p.defaultTuitionFee) || 0,
+    academicYear: Number(p.academic_year ?? p.academicYear ?? 2026),
+    academic_year: Number(p.academic_year ?? p.academicYear ?? 2026),
     color: p.color || 'emerald',
     icon: p.icon || 'GraduationCap',
     status: p.status || 'Active',
@@ -1707,6 +1709,7 @@ export async function savePathwaySupabase(pathwayData) {
       semesters,
       tuition_model: tuitionModel === 'bundled' ? 'bundled' : 'per_course',
       default_tuition_fee: Number(pathwayData.default_tuition_fee ?? pathwayData.defaultTuitionFee) || 0,
+      academic_year: Number(pathwayData.academic_year ?? pathwayData.academicYear ?? 2026),
       color: pathwayData.color || 'emerald',
       icon: pathwayData.icon || 'GraduationCap',
     };
