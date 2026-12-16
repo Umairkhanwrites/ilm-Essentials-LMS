@@ -21,7 +21,6 @@ import {
   initialFeeInstallments,
 } from '../data/mockData.js';
 
-import { createUserWithEmailAndPassword, signOut } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -32,7 +31,7 @@ import {
   serverTimestamp,
   onSnapshot,
 } from 'firebase/firestore';
-import { db, adminAuth } from './firebase.js';
+import { db } from './firebase.js';
 import { supabase, isSupabaseConfigured } from './supabase.js';
 import { sanitizeNoBase64 } from '../utils/imageCompression.js';
 
@@ -207,62 +206,10 @@ export function generateTemporaryPassword() {
 }
 
 /**
- * One-time baseline account provisioning in Firebase Auth and Firestore.
- * Provisions demo accounts if not already created.
+ * Legacy Firebase seeding no-op — authentication now runs exclusively on self-hosted Supabase Auth.
  */
-let hasSeeded = false;
 export async function seedBaselineAccounts() {
-  if (hasSeeded) return;
-  hasSeeded = true;
-
-  const baselineAccounts = [
-    { email: 'admin@ilmessentials.pk', password: 'adminpassword', role: 'admin', name: 'Administrator' },
-    { email: 'student@ilmessentials.pk', password: 'student123', role: 'student', name: 'Ahmad Raza', program: 'Ilm Foundations', semester: 'Semester 1' },
-    { email: 'ahmed@ilmessentials.pk', password: 'ahmed123', role: 'student', name: 'Ahmed Khan', program: 'Ilm Foundations', semester: 'Semester 1' },
-    { email: 'adil@ilmessentials.pk', password: 'adil123', role: 'student', name: 'Adil Mahmood', program: 'Ilm Foundations', semester: 'Semester 1' },
-    { email: 'aliahmed@ilmessentials.pk', password: 'aliahmed123', role: 'student', name: 'Ali Ahmed', program: 'Ilm Foundations', semester: 'Semester 1' },
-    { email: 'maaz@ilmessentials.pk', password: 'maaz123', role: 'student', name: 'Maaz Khan', program: 'Ilm Foundations', semester: 'Semester 1' },
-  ];
-
-  for (const acc of baselineAccounts) {
-    try {
-      const userCred = await createUserWithEmailAndPassword(adminAuth, acc.email, acc.password);
-      const uid = userCred.user.uid;
-      await signOut(adminAuth);
-
-      if (acc.role === 'admin') {
-        await setDoc(doc(db, 'users', uid), {
-          id: uid,
-          uid,
-          name: acc.name,
-          email: acc.email,
-          role: 'admin',
-          createdAt: serverTimestamp(),
-        }, { merge: true });
-      } else {
-        await setDoc(doc(db, 'students', uid), {
-          id: uid,
-          uid,
-          name: acc.name,
-          email: acc.email,
-          role: 'student',
-          program: acc.program || 'Ilm Foundations',
-          semester: acc.semester || 'Semester 1',
-          format: 'online',
-          feeStatus: 'Paid',
-          progress: 0,
-          attendance: '100%',
-          mustChangePassword: false,
-          enrolledDate: '2026-11-13',
-          createdAt: serverTimestamp(),
-        }, { merge: true });
-      }
-    } catch (err) {
-      if (err.code !== 'auth/email-already-in-use') {
-        console.warn('Seed baseline account info:', acc.email, err.message || err.code);
-      }
-    }
-  }
+  return;
 }
 
 /**
@@ -355,7 +302,7 @@ export function getAllStudents() {
 }
 
 /**
- * Save or add a new student: creates Firebase Auth user & writes to Firestore
+ * Save or update a student account via Supabase Auth (provision-student Edge Function) & local state.
  */
 export async function saveStudent(studentData) {
   const current = getAllStudents();
@@ -364,30 +311,15 @@ export async function saveStudent(studentData) {
     (s) => (studentData.id && s.id === studentData.id) || (targetEmail && (s.email || '').trim().toLowerCase() === targetEmail)
   );
 
+  const isExistingRecord = Boolean(existing?.id || studentData.id);
   const rawPassword = studentData.password ? studentData.password.trim() : '';
   const defaultPass = rawPassword || (targetEmail ? `${targetEmail.split('@')[0]}123` : 'student123');
-  // Ensure password meets Firebase Auth 6-character minimum
+  // Ensure password meets Supabase Auth 6-character minimum
   const password = defaultPass.length < 6 ? `${defaultPass}123` : defaultPass;
+  const shouldResetExistingPassword = isExistingRecord && rawPassword.length > 0;
+  const resetPasswordValue = rawPassword.length > 0 && rawPassword.length < 6 ? `${rawPassword}123` : rawPassword;
 
-  let uid = existing?.id || studentData.id;
-
-  // 1. If this is a new student, create their Firebase Auth account using the secondary instance
-  if (!existing?.id && !studentData.id && targetEmail) {
-    try {
-      const userCred = await createUserWithEmailAndPassword(adminAuth, targetEmail, password);
-      uid = userCred.user.uid;
-      // Immediately sign out secondary auth so the active Admin session is untouched
-      await signOut(adminAuth);
-    } catch (authErr) {
-      if (authErr.code === 'auth/email-already-in-use') {
-        console.info('Student email already exists in Firebase Auth:', targetEmail);
-      } else {
-        console.warn('Firebase Auth student creation notice:', authErr.message || authErr.code);
-      }
-    }
-  }
-
-  uid = uid || `std_${Date.now()}`;
+  let uid = existing?.id || studentData.id || `std_${Date.now()}`;
 
   const sanitizedAvatar = sanitizeNoBase64(studentData.avatar || studentData.avatar_url || existing?.avatar || existing?.avatar_url || '', '');
 
@@ -409,7 +341,7 @@ export async function saveStudent(studentData) {
     enrolledDate: studentData.enrolledDate || (existing?.enrolledDate ?? new Date().toISOString().split('T')[0]),
   };
 
-  // 2. Persist to Cloud Firestore (never store plaintext password)
+  // 1. Strip plaintext password before persisting anywhere locally or in Firestore
   const { password: _omittedPassword, ...safeRecord } = record;
   try {
     const studentDocRef = doc(db, 'students', uid);
@@ -418,10 +350,10 @@ export async function saveStudent(studentData) {
       updatedAt: serverTimestamp(),
     }, { merge: true });
   } catch (fsErr) {
-    console.warn('Failed to save student to Firestore:', fsErr.message || fsErr);
+    console.warn('Firestore student sync note:', fsErr.message || fsErr);
   }
 
-  // 3. Update local cache (never store plaintext password in localStorage)
+  // 2. Update local cache (never store plaintext password in localStorage)
   const exists = Boolean(existing);
   const updated = exists ? current.map((s) => (s.id === uid ? safeRecord : s)) : [safeRecord, ...current];
   try {
@@ -430,73 +362,52 @@ export async function saveStudent(studentData) {
     console.error('Failed to save student to localStorage:', err);
   }
 
-  // 4. Synchronize to Supabase PostgreSQL (creates auth user first to satisfy foreign key)
-  if (isSupabaseConfigured && !existing?.id && targetEmail) {
+  // 3. Synchronize with self-hosted Supabase PostgreSQL & Auth via provision-student Edge Function
+  if (isSupabaseConfigured && targetEmail) {
     try {
       const studentPayload = {
+        ...(isExistingRecord ? { id: existing?.id || studentData.id } : {}),
         email: targetEmail,
-        password: password,
         name: safeRecord.name,
         phone: safeRecord.phone,
         format: safeRecord.format,
-        cohort_id: safeRecord.program?.includes('Foundation') ? 'foundations_sem1' : 'cohort_2026',
+        must_change_password: Boolean(safeRecord.mustChangePassword),
+        is_video_restricted: Boolean(safeRecord.isVideoRestricted),
+        ...(!isExistingRecord
+          ? {
+              password,
+              cohort_id: safeRecord.cohort_id || (safeRecord.program?.includes('Foundation') ? 'foundations_sem1' : 'cohort_2026'),
+            }
+          : shouldResetExistingPassword
+          ? {
+              password: resetPasswordValue,
+              reset_password: true,
+            }
+          : {}),
       };
 
-      let provisionedStudent = null;
+      const { data, error } = await supabase.functions.invoke('provision-student', {
+        body: studentPayload,
+      });
 
-      // In production, invoke Supabase Edge Function directly
-      if (typeof import.meta !== 'undefined' && import.meta.env?.PROD) {
-        const { data, error } = await supabase.functions.invoke('provision-student', {
-          body: studentPayload,
-        });
-        if (!error && data?.student) {
-          provisionedStudent = data.student;
-        } else if (error) {
-          console.warn('Edge function provision note:', error.message);
-        }
-      } else {
-        // In local development, use Vite dev server API middleware
-        const { data: { session } } = await supabase.auth.getSession();
-        const token = session?.access_token;
-        const res = await fetch('/api/admin/provision-student', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify(studentPayload),
-        });
-
-        if (res.ok) {
-          const json = await res.json();
-          if (json.student) provisionedStudent = json.student;
-        }
-      }
-
-      if (provisionedStudent?.id) {
-        uid = provisionedStudent.id;
+      if (error) {
+        console.warn('Edge function provision note:', error.message);
+      } else if (data?.student?.id) {
+        uid = data.student.id;
         safeRecord.id = uid;
-        // Update local cache with real auth UUID
-        const reUpdated = updated.map((s) => (s.email === targetEmail ? { ...s, id: uid } : s));
+        safeRecord.uid = uid;
+        const reUpdated = updated.map((s) => (s.email === targetEmail ? { ...s, id: uid, uid } : s));
         localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(reUpdated));
       }
     } catch (provisionErr) {
       console.warn('Student provision API note:', provisionErr.message);
     }
-  } else if (isSupabaseConfigured && existing?.id) {
-    try {
-      supabase.from('students').update({
-        name: safeRecord.name,
-        phone: safeRecord.phone || '+92 300 0000000',
-        format: safeRecord.format === 'onsite' ? 'onsite' : 'online',
-        is_video_restricted: Boolean(safeRecord.isVideoRestricted),
-        ...(sanitizedAvatar ? { avatar_url: sanitizedAvatar } : {}),
-      }).eq('id', existing.id).catch((e) => console.warn('Supabase student update note:', e));
-    } catch (sbErr) {
-      console.warn('Failed to update student in Supabase:', sbErr.message);
-    }
   }
-  return { ...safeRecord, temporaryPassword: rawPassword || undefined };
+
+  return {
+    ...safeRecord,
+    temporaryPassword: (!isExistingRecord ? password : (shouldResetExistingPassword ? resetPasswordValue : undefined)),
+  };
 }
 
 /**

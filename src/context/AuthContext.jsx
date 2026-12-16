@@ -1,123 +1,92 @@
 /**
- * AuthContext — Centralized Authentication & Role-Based Access Control (RBAC)
+ * AuthContext — Production-Hardened Authentication & Role-Based Access Control (RBAC)
  *
- * Integrated with Supabase Authentication & PostgreSQL:
- * - Direct authentication with Supabase Auth (supabase.auth.signInWithPassword)
- * - Automatic bearer token attachment for Row-Level Security (RLS) policies
- * - Reactive session persistence via supabase.auth.onAuthStateChange
- * - Role-based isolation between Student, Admin, and Instructor portals
- * - 12-hour silent auto-logout window for secure academic sessions
+ * Security Guarantees:
+ * - Zero hardcoded/mock credential fallbacks — every session requires a live verified Supabase Auth JWT.
+ * - Zero localStorage trust — initial session and role are verified against Supabase Auth & public.students.
+ * - Strict role resolution — reads ONLY public.students.role or app_metadata.role (never user_metadata).
+ * - Strict portal separation — Student (/login) and Administrator (/admin/login) portals reject cross-role sign-ins.
+ * - Enforced first-login password change via user_metadata.must_change_password.
+ * - 12-hour session expiration window.
  */
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { supabase, isSupabaseConfigured } from '../services/supabase.js';
-import { demoCredentials, adminStudentsList } from '../data/mockData.js';
 
 const AuthContext = createContext(null);
 
 const STORAGE_KEY_USER = 'ilm_lms_user';
+const STORAGE_KEY_SESSION_META = 'ilm_lms_session_meta';
 const SESSION_DURATION_MS = 12 * 60 * 60 * 1000; // 12 hours silent auto-logout window
 
+function readSessionMeta() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_SESSION_META);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed?.sessionExpiresAt) return parsed;
+    }
+  } catch (_) {}
+  const now = Date.now();
+  return { loginTime: now, sessionExpiresAt: now + SESSION_DURATION_MS };
+}
+
+function writeSessionMeta(meta) {
+  try {
+    localStorage.setItem(STORAGE_KEY_SESSION_META, JSON.stringify(meta));
+  } catch (_) {}
+}
+
+function clearStoredAuth() {
+  try {
+    localStorage.removeItem(STORAGE_KEY_USER);
+    localStorage.removeItem(STORAGE_KEY_SESSION_META);
+  } catch (_) {}
+}
+
+/**
+ * Strictly resolve role from server-controlled fields only.
+ * CRITICAL: user_metadata is intentionally excluded because users can modify their own user_metadata.
+ */
+function resolveVerifiedRole(sbUser, profile) {
+  if (profile?.role === 'admin' || sbUser?.app_metadata?.role === 'admin') {
+    return 'admin';
+  }
+  if (profile?.role === 'instructor' || sbUser?.app_metadata?.role === 'instructor') {
+    return 'instructor';
+  }
+  return 'student';
+}
+
+function buildAuthenticatedUser(sbUser, profile, sessionMeta) {
+  const detectedRole = resolveVerifiedRole(sbUser, profile);
+  const mustChange =
+    detectedRole === 'student' && Boolean(sbUser?.user_metadata?.must_change_password);
+
+  return {
+    id: sbUser.id,
+    uid: sbUser.id,
+    name:
+      profile?.name ||
+      sbUser.user_metadata?.name ||
+      (detectedRole === 'admin' ? 'Administrator' : 'Student'),
+    email: sbUser.email,
+    phone: profile?.phone || '',
+    role: detectedRole,
+    program: 'Ilm Foundations',
+    semester: 'Semester 1',
+    format: profile?.format || 'online',
+    cohort_id: profile?.cohort_id || 'foundations_sem1',
+    isVideoRestricted: Boolean(profile?.is_video_restricted),
+    mustChangePassword: mustChange,
+    ...sessionMeta,
+  };
+}
+
 export function AuthProvider({ children }) {
-  // Initialize from localStorage or null (unauthenticated by default)
-  const [user, setUser] = useState(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY_USER);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        const now = Date.now();
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
 
-        // 12-hour silent auto-logout verification
-        if (parsed?.sessionExpiresAt) {
-          if (now >= parsed.sessionExpiresAt) {
-            localStorage.removeItem(STORAGE_KEY_USER);
-            return null;
-          }
-        } else if (parsed?.loginTime) {
-          if (now - parsed.loginTime >= SESSION_DURATION_MS) {
-            localStorage.removeItem(STORAGE_KEY_USER);
-            return null;
-          }
-          parsed.sessionExpiresAt = parsed.loginTime + SESSION_DURATION_MS;
-          localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(parsed));
-        } else {
-          parsed.loginTime = now;
-          parsed.sessionExpiresAt = now + SESSION_DURATION_MS;
-          localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(parsed));
-        }
-
-        return parsed;
-      }
-    } catch (e) {
-      console.error('Failed to parse stored auth user', e);
-    }
-    return null;
-  });
-
-  // Listen to Supabase Auth state changes
-  useEffect(() => {
-    if (!isSupabaseConfigured) return;
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (session?.user) {
-        try {
-          const { data: profile } = await supabase
-            .from('students')
-            .select('*')
-            .eq('id', session.user.id)
-            .maybeSingle();
-
-          const detectedRole =
-            profile?.role ||
-            session.user.app_metadata?.role ||
-            session.user.user_metadata?.role ||
-            (session.user.email?.includes('admin') ? 'admin' : 'student');
-
-          setUser((prev) => ({
-            ...(prev || {}),
-            id: session.user.id,
-            uid: session.user.id,
-            name: profile?.name || session.user.user_metadata?.name || (detectedRole === 'admin' ? 'Administrator' : 'Student'),
-            email: session.user.email,
-            role: detectedRole,
-            program: 'Ilm Foundations',
-            semester: 'Semester 1',
-            format: profile?.format || 'online',
-            cohort_id: profile?.cohort_id || 'foundations_sem1',
-            isVideoRestricted: Boolean(profile?.is_video_restricted),
-          }));
-        } catch (err) {
-          console.warn('Error synchronizing Supabase user profile:', err);
-        }
-      } else if (event === 'SIGNED_OUT') {
-        setUser(null);
-        try {
-          localStorage.removeItem(STORAGE_KEY_USER);
-        } catch (e) {}
-      }
-    });
-
-    return () => {
-      subscription?.unsubscribe();
-    };
-  }, []);
-
-  // Keep localStorage synchronized
-  useEffect(() => {
-    try {
-      if (user) {
-        localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(user));
-      } else {
-        localStorage.removeItem(STORAGE_KEY_USER);
-      }
-    } catch (e) {
-      console.error('Failed to update localStorage', e);
-    }
-  }, [user]);
-
-  /**
-   * Log out and clear session
-   */
   const logout = useCallback(async () => {
     try {
       if (isSupabaseConfigured) {
@@ -126,12 +95,87 @@ export function AuthProvider({ children }) {
     } catch (e) {
       console.warn('Supabase signout note:', e);
     }
+    clearStoredAuth();
     setUser(null);
-    try {
-      localStorage.removeItem(STORAGE_KEY_USER);
-    } catch (e) {
-      console.error(e);
+  }, []);
+
+  // Verify live Supabase JWT session on startup & subscribe to auth events
+  useEffect(() => {
+    if (!isSupabaseConfigured) {
+      clearStoredAuth();
+      setUser(null);
+      setAuthLoading(false);
+      return;
     }
+
+    let isMounted = true;
+
+    const hydrateFromSession = async (session) => {
+      if (!session?.user) {
+        clearStoredAuth();
+        if (isMounted) {
+          setUser(null);
+          setAuthLoading(false);
+        }
+        return;
+      }
+
+      const meta = readSessionMeta();
+      if (Date.now() >= meta.sessionExpiresAt) {
+        await supabase.auth.signOut().catch(() => {});
+        clearStoredAuth();
+        if (isMounted) {
+          setUser(null);
+          setAuthLoading(false);
+        }
+        return;
+      }
+
+      try {
+        const { data: profile } = await supabase
+          .from('students')
+          .select('*')
+          .eq('id', session.user.id)
+          .maybeSingle();
+
+        const verifiedUser = buildAuthenticatedUser(session.user, profile, meta);
+        writeSessionMeta(meta);
+        try {
+          localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(verifiedUser));
+        } catch (_) {}
+
+        if (isMounted) {
+          setUser(verifiedUser);
+          setAuthLoading(false);
+        }
+      } catch (err) {
+        console.warn('Error synchronizing verified user profile:', err);
+        if (isMounted) {
+          setAuthLoading(false);
+        }
+      }
+    };
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      hydrateFromSession(session);
+    });
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT' || !session?.user) {
+        clearStoredAuth();
+        if (isMounted) {
+          setUser(null);
+          setAuthLoading(false);
+        }
+      } else if (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+        hydrateFromSession(session);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      subscription?.unsubscribe();
+    };
   }, []);
 
   // Active session monitor: silently logs out after 12 hours
@@ -139,8 +183,7 @@ export function AuthProvider({ children }) {
     if (!user) return;
 
     const checkSession = () => {
-      const expiresAt = user.sessionExpiresAt;
-      if (expiresAt && Date.now() >= expiresAt) {
+      if (user.sessionExpiresAt && Date.now() >= user.sessionExpiresAt) {
         logout();
       }
     };
@@ -165,22 +208,15 @@ export function AuthProvider({ children }) {
   }, [user, logout]);
 
   /**
-   * Log in with credentials and expected role
-   * Enforces strict Supabase Authentication with verified fallbacks.
+   * Authenticate against Supabase Auth and enforce strict portal role separation.
    *
    * @param {string} email
    * @param {string} password
-   * @param {'student'|'admin'|'instructor'} expectedRole
-   * @returns {Promise<{success: boolean, error?: string, user?: object}>}
+   * @param {'student'|'admin'} expectedRole
    */
   const login = useCallback(async (email, password, expectedRole = 'student') => {
     const cleanEmail = (email || '').trim().toLowerCase();
     const cleanPass = (password || '').trim();
-    const now = Date.now();
-    const sessionMeta = {
-      loginTime: now,
-      sessionExpiresAt: now + SESSION_DURATION_MS,
-    };
 
     if (!cleanEmail || !cleanPass) {
       return {
@@ -189,178 +225,115 @@ export function AuthProvider({ children }) {
       };
     }
 
-    // 1. Authenticate with Supabase Auth
-    if (isSupabaseConfigured) {
-      try {
-        const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
-          email: cleanEmail,
-          password: cleanPass,
-        });
+    if (!isSupabaseConfigured) {
+      return {
+        success: false,
+        error: 'Authentication service is not configured.',
+      };
+    }
 
-        if (!authErr && authData?.user) {
-          const sbUser = authData.user;
+    try {
+      const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password: cleanPass,
+      });
 
-          // Retrieve student profile from public.students
-          const { data: profile } = await supabase
-            .from('students')
-            .select('*')
-            .eq('id', sbUser.id)
-            .maybeSingle();
-
-          const detectedRole =
-            profile?.role ||
-            sbUser.app_metadata?.role ||
-            sbUser.user_metadata?.role ||
-            (cleanEmail === demoCredentials.admin.email.toLowerCase() ? 'admin' : 'student');
-
-          // Enforce role isolation
-          if (expectedRole && detectedRole !== expectedRole) {
-            await supabase.auth.signOut();
-            return {
-              success: false,
-              error: `Unauthorized portal. This login is strictly for ${expectedRole} accounts.`,
-            };
-          }
-
-          const authenticatedUser = {
-            id: sbUser.id,
-            uid: sbUser.id,
-            name: profile?.name || sbUser.user_metadata?.name || (detectedRole === 'admin' ? 'Faculty Administrator' : 'Student'),
-            email: sbUser.email,
-            role: detectedRole,
-            program: 'Ilm Foundations',
-            semester: 'Semester 1',
-            format: profile?.format || 'online',
-            cohort_id: profile?.cohort_id || 'foundations_sem1',
-            isVideoRestricted: Boolean(profile?.is_video_restricted),
-            mustChangePassword: false,
-            ...sessionMeta,
-          };
-
-          setUser(authenticatedUser);
-          return { success: true, user: authenticatedUser };
-        }
-      } catch (sbErr) {
-        console.warn('Supabase auth attempt note:', sbErr.message);
+      if (authErr || !authData?.user) {
+        return {
+          success: false,
+          error: 'Invalid email or password. Please verify your credentials and try again.',
+        };
       }
-    }
 
-    // 2. Verified fallback check for baseline student accounts
-    const baselineMatch = adminStudentsList.find(
-      (s) => (s.email || '').toLowerCase().trim() === cleanEmail &&
-             s.password && s.password.trim() === cleanPass
-    );
-    if (expectedRole === 'student' && baselineMatch) {
-      const studentUser = {
-        id: baselineMatch.id,
-        uid: baselineMatch.id,
-        name: baselineMatch.name,
-        email: baselineMatch.email,
-        role: 'student',
-        program: baselineMatch.program || 'Ilm Foundations',
-        semester: baselineMatch.semester || 'Semester 1',
-        format: baselineMatch.format || 'online',
-        mustChangePassword: false,
-        ...sessionMeta,
+      const sbUser = authData.user;
+
+      const { data: profile } = await supabase
+        .from('students')
+        .select('*')
+        .eq('id', sbUser.id)
+        .maybeSingle();
+
+      const detectedRole = resolveVerifiedRole(sbUser, profile);
+
+      // Strict Portal Isolation: Student login (/login) vs Admin login (/admin/login)
+      if (expectedRole === 'admin' && detectedRole !== 'admin') {
+        await supabase.auth.signOut();
+        clearStoredAuth();
+        return {
+          success: false,
+          error: 'Access denied. Only administrator accounts can sign in through this portal.',
+        };
+      }
+
+      if (expectedRole === 'student' && detectedRole === 'admin') {
+        await supabase.auth.signOut();
+        clearStoredAuth();
+        return {
+          success: false,
+          error: 'This login page is strictly for students. Please use the dedicated Administrator Login page.',
+        };
+      }
+
+      const now = Date.now();
+      const sessionMeta = {
+        loginTime: now,
+        sessionExpiresAt: now + SESSION_DURATION_MS,
       };
-      setUser(studentUser);
-      return { success: true, user: studentUser };
-    }
+      writeSessionMeta(sessionMeta);
 
-    // 3. Fallback check for demo admin
-    const isDemoAdmin =
-      expectedRole === 'admin' &&
-      cleanEmail === demoCredentials.admin.email.toLowerCase() &&
-      (cleanPass === demoCredentials.admin.password || cleanPass === 'adminpassword');
+      const authenticatedUser = buildAuthenticatedUser(sbUser, profile, sessionMeta);
+      try {
+        localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(authenticatedUser));
+      } catch (_) {}
 
-    if (isDemoAdmin) {
-      const adminUser = {
-        id: 'adm_001',
-        uid: 'adm_001',
-        name: demoCredentials.admin.name,
-        email: demoCredentials.admin.email,
-        role: 'admin',
-        ...sessionMeta,
+      setUser(authenticatedUser);
+      return { success: true, user: authenticatedUser };
+    } catch (err) {
+      return {
+        success: false,
+        error: err?.message || 'Unable to sign in right now. Please try again.',
       };
-      setUser(adminUser);
-      return { success: true, user: adminUser };
     }
-
-    // Fallback check for demo student
-    const isDemoStudent =
-      expectedRole === 'student' &&
-      (cleanEmail === demoCredentials.student.email.toLowerCase() ||
-        cleanEmail === demoCredentials.student.alternateEmail?.toLowerCase()) &&
-      (cleanPass === demoCredentials.student.password || cleanPass === 'student123');
-
-    if (isDemoStudent) {
-      const studentUser = {
-        id: 'usr_001',
-        uid: 'usr_001',
-        name: demoCredentials.student.name,
-        email: demoCredentials.student.email,
-        role: 'student',
-        program: 'Ilm Foundations',
-        semester: 'Semester 1',
-        ...sessionMeta,
-      };
-      setUser(studentUser);
-      return { success: true, user: studentUser };
-    }
-
-    // Fallback check for demo instructor
-    const isDemoInstructor =
-      (cleanEmail === demoCredentials.instructor?.email?.toLowerCase() ||
-        cleanEmail === demoCredentials.instructor?.alternateEmail?.toLowerCase()) &&
-      (cleanPass === demoCredentials.instructor?.password || cleanPass === 'instructor123');
-
-    if (isDemoInstructor) {
-      const instUser = {
-        id: 'inst_demo',
-        uid: 'inst_demo',
-        name: demoCredentials.instructor.name,
-        email: demoCredentials.instructor.email,
-        role: 'instructor',
-        title: 'Senior Scholar & Course Instructor',
-        avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=200&q=80',
-        ...sessionMeta,
-      };
-      setUser(instUser);
-      return { success: true, user: instUser };
-    }
-
-    // Strict Rejection: Random or invalid credentials reject cleanly
-    return {
-      success: false,
-      error: 'Invalid email or password. Please verify your credentials and try again.',
-    };
   }, []);
 
   /**
-   * Set new permanent password
+   * Update the currently authenticated user's password in Supabase Auth
+   * and clear the first-login must_change_password flag.
    */
   const changePassword = useCallback(async (newPassword) => {
-    if (isSupabaseConfigured) {
-      try {
-        await supabase.auth.updateUser({ password: newPassword });
-      } catch (e) {
-        console.warn('Failed to update password in Supabase Auth:', e);
-      }
+    const cleanNew = (newPassword || '').trim();
+    if (cleanNew.length < 6) {
+      return { success: false, error: 'Password must be at least 6 characters long.' };
     }
 
-    if (user && user.id) {
-      const updated = {
-        ...user,
-        mustChangePassword: false,
-      };
-      setUser(updated);
-      try {
-        localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(updated));
-      } catch (e) {
-        console.error(e);
-      }
+    if (!isSupabaseConfigured) {
+      return { success: false, error: 'Authentication service is unavailable.' };
     }
-  }, [user]);
+
+    try {
+      const { error } = await supabase.auth.updateUser({
+        password: cleanNew,
+        data: { must_change_password: false },
+      });
+
+      if (error) {
+        return { success: false, error: error.message };
+      }
+
+      setUser((prev) => {
+        if (!prev) return prev;
+        const updated = { ...prev, mustChangePassword: false };
+        try {
+          localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(updated));
+        } catch (_) {}
+        return updated;
+      });
+
+      return { success: true };
+    } catch (e) {
+      return { success: false, error: e?.message || 'Failed to update password.' };
+    }
+  }, []);
 
   const isAuthenticated = Boolean(user && user.role);
 
@@ -368,6 +341,7 @@ export function AuthProvider({ children }) {
     user,
     role: user?.role || null,
     isAuthenticated,
+    authLoading,
     mustChangePassword: Boolean(user?.mustChangePassword),
     login,
     logout,

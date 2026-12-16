@@ -36,11 +36,7 @@ export default function LoginForm() {
     try {
       const res = await login(formData.email, formData.password, 'student');
       if (res.success) {
-        if (res.user?.role === 'admin') {
-          navigate('/admin');
-        } else {
-          navigate('/dashboard');
-        }
+        navigate('/dashboard');
       } else {
         setErrorMessage(res.error || 'Failed to sign in.');
       }

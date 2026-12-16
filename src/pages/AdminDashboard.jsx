@@ -206,7 +206,13 @@ import {
 
 export default function AdminDashboard() {
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, logout, changePassword } = useAuth();
+  const [isAdminPassModalOpen, setIsAdminPassModalOpen] = useState(false);
+  const [adminNewPass, setAdminNewPass] = useState('');
+  const [adminConfirmPass, setAdminConfirmPass] = useState('');
+  const [adminPassShow, setAdminPassShow] = useState(false);
+  const [adminPassError, setAdminPassError] = useState('');
+  const [adminPassSaving, setAdminPassSaving] = useState(false);
 
   // Tabs state
   const [activeTab, setActiveTab] = useState('courses'); // 'courses' | 'access' | 'students' | 'applications' | 'schedules'
@@ -450,7 +456,7 @@ export default function AdminDashboard() {
       email: '',
       phone: '',
       password: '',
-      mustChangePassword: false,
+      mustChangePassword: true,
       program: 'Ilm Foundations',
       semester: 'Semester 1',
       selectedCourses: [],
@@ -483,7 +489,7 @@ export default function AdminDashboard() {
       name: student.name || '',
       email: student.email || '',
       phone: student.phone || '',
-      password: student.password || '',
+      password: '',
       mustChangePassword: student.mustChangePassword !== undefined ? Boolean(student.mustChangePassword) : false,
       program: student.program === 'Ilm Intensives' ? 'Ilm Intensives' : 'Ilm Foundations',
       semester: student.semester || 'Semester 1',
@@ -519,10 +525,12 @@ export default function AdminDashboard() {
       ? `${studentFormData.email.split('@')[0].trim()}123`
       : 'student123';
 
-    const chosenPassword =
-      studentFormData.password.trim() ||
-      editingStudent?.password ||
-      defaultPassFromName;
+    const typedPassword = studentFormData.password.trim();
+    const isPasswordResetOnEdit = Boolean(editingStudent && typedPassword.length > 0);
+
+    const chosenPassword = editingStudent
+      ? typedPassword
+      : (typedPassword || defaultPassFromName);
 
     const finalSemester = isIntensive
       ? studentFormData.selectedCourses.join(', ')
@@ -533,7 +541,7 @@ export default function AdminDashboard() {
       name: studentFormData.name.trim(),
       email: studentFormData.email.trim(),
       phone: studentFormData.phone.trim(),
-      password: chosenPassword,
+      ...(chosenPassword ? { password: chosenPassword } : {}),
       mustChangePassword: studentFormData.mustChangePassword,
       program: studentFormData.program,
       semester: finalSemester,
@@ -566,12 +574,12 @@ export default function AdminDashboard() {
     setStudents(getAllStudents());
     setIsStudentModalOpen(false);
 
-    // Show credential distribution card for newly created students
-    if (!editingStudent) {
+    // Show credential distribution card for newly created students OR when admin resets an existing student's password
+    if (!editingStudent || isPasswordResetOnEdit) {
       setCreatedCredentialsModal({
         name: payload.name,
         email: payload.email,
-        password: payload.password,
+        password: saved?.temporaryPassword || chosenPassword,
         mustChange: payload.mustChangePassword,
       });
       setCopiedCredentials(false);
@@ -2946,6 +2954,20 @@ export default function AdminDashboard() {
 
               {/* Admin Actions & Profile */}
               <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminNewPass('');
+                    setAdminConfirmPass('');
+                    setAdminPassError('');
+                    setIsAdminPassModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-white/80 hover:text-white text-xs font-medium border border-white/10 transition-colors cursor-pointer"
+                  title="Update your administrator password"
+                >
+                  <Key size={14} />
+                  <span>Password</span>
+                </button>
                 <button
                   onClick={handleAdminLogout}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-white/80 hover:text-white text-xs font-medium border border-white/10 transition-colors cursor-pointer"
@@ -8044,7 +8066,7 @@ export default function AdminDashboard() {
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink-900 flex items-center gap-1.5">
                       <Lock size={13} className="text-primary-800" />
-                      Password
+                      {editingStudent ? 'Reset Password (Optional)' : 'Password'}
                     </label>
                     <button
                       type="button"
@@ -8061,7 +8083,11 @@ export default function AdminDashboard() {
                       type={showStudentPassword ? 'text' : 'password'}
                       value={studentFormData.password}
                       onChange={(e) => setStudentFormData({ ...studentFormData, password: e.target.value })}
-                      placeholder="e.g. maaz123 (or leave empty for email123)"
+                      placeholder={
+                        editingStudent
+                          ? 'Leave blank to keep current password, or enter new password to reset'
+                          : 'e.g. maaz123 (or leave empty for email123)'
+                      }
                       className="w-full pl-3.5 pr-10 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20 font-semibold text-ink-900"
                     />
                     <button
@@ -9870,6 +9896,115 @@ export default function AdminDashboard() {
             >
               <X size={15} />
             </button>
+          </div>
+        )}
+
+        {/* 6. ADMIN SELF PASSWORD UPDATE MODAL */}
+        {isAdminPassModalOpen && (
+          <div className="fixed inset-0 bg-primary-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-sand-200 overflow-hidden">
+              <div className="px-6 py-4 bg-sand-50 border-b border-sand-200 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <div className="p-1.5 rounded-lg bg-primary-100 text-primary-900">
+                    <Key size={16} />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-heading font-bold text-ink-900">Change Admin Password</h3>
+                    <p className="text-[11px] text-ink-500">{user?.email}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsAdminPassModalOpen(false)}
+                  className="p-1 rounded-lg text-ink-400 hover:text-ink-700 hover:bg-sand-200/60 cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setAdminPassError('');
+                  if (adminNewPass.trim().length < 8) {
+                    setAdminPassError('Administrator password must be at least 8 characters.');
+                    return;
+                  }
+                  if (adminNewPass !== adminConfirmPass) {
+                    setAdminPassError('Passwords do not match.');
+                    return;
+                  }
+                  setAdminPassSaving(true);
+                  const res = await changePassword(adminNewPass);
+                  setAdminPassSaving(false);
+                  if (!res?.success) {
+                    setAdminPassError(res?.error || 'Could not update password.');
+                    return;
+                  }
+                  setIsAdminPassModalOpen(false);
+                  setAccessToast({
+                    title: 'Password Updated',
+                    message: 'Your administrator password has been updated securely.',
+                  });
+                  setTimeout(() => setAccessToast(null), 4000);
+                }}
+                className="p-6 space-y-4"
+              >
+                {adminPassError && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
+                    {adminPassError}
+                  </div>
+                )}
+                <div>
+                  <label className="block text-xs font-bold text-ink-800 mb-1.5">New Password *</label>
+                  <div className="relative">
+                    <input
+                      type={adminPassShow ? 'text' : 'password'}
+                      required
+                      minLength={8}
+                      value={adminNewPass}
+                      onChange={(e) => setAdminNewPass(e.target.value)}
+                      placeholder="Minimum 8 characters"
+                      className="w-full pl-3.5 pr-10 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setAdminPassShow(!adminPassShow)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-400 hover:text-ink-600 cursor-pointer"
+                    >
+                      {adminPassShow ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-ink-800 mb-1.5">Confirm New Password *</label>
+                  <input
+                    type={adminPassShow ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    value={adminConfirmPass}
+                    onChange={(e) => setAdminConfirmPass(e.target.value)}
+                    placeholder="Re-enter new password"
+                    className="w-full px-3.5 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                  />
+                </div>
+                <div className="pt-2 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsAdminPassModalOpen(false)}
+                    className="px-4 py-2 text-xs font-semibold text-ink-600 bg-sand-100 hover:bg-sand-200 rounded-xl cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={adminPassSaving}
+                    className="px-5 py-2 text-xs font-bold text-white bg-primary-900 hover:bg-primary-800 rounded-xl cursor-pointer disabled:opacity-60"
+                  >
+                    {adminPassSaving ? 'Updating...' : 'Update Password'}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
         )}
 

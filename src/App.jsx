@@ -30,7 +30,10 @@ import NotFound from './pages/NotFound';
 
 /** Root route router — directs guests to /login, students to /dashboard, admins to /admin */
 function RootRoute() {
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, authLoading } = useAuth();
+  if (authLoading) {
+    return null;
+  }
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
   }

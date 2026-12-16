@@ -7,7 +7,7 @@
 
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Lock, Eye, EyeOff, ShieldCheck, CheckCircle2, ArrowRight } from 'lucide-react';
+import { Eye, EyeOff, ShieldCheck, CheckCircle2, ArrowRight, Loader2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import logoColor from '../../assets/logo.png';
 
@@ -17,6 +17,7 @@ export default function ChangePasswordModal() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
 
   // Only show if user is a student with mustChangePassword active
@@ -24,11 +25,11 @@ export default function ChangePasswordModal() {
     return null;
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
-    if (newPassword.length < 6) {
+    if (newPassword.trim().length < 6) {
       setError('Password must be at least 6 characters in length.');
       return;
     }
@@ -38,10 +39,16 @@ export default function ChangePasswordModal() {
       return;
     }
 
+    setIsSubmitting(true);
+    const res = await changePassword(newPassword);
+    setIsSubmitting(false);
+
+    if (!res?.success) {
+      setError(res?.error || 'Could not update your password. Please try again.');
+      return;
+    }
+
     setIsSuccess(true);
-    setTimeout(() => {
-      changePassword(newPassword);
-    }, 600);
   };
 
   return (
@@ -129,10 +136,20 @@ export default function ChangePasswordModal() {
 
             <button
               type="submit"
-              className="w-full py-3 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold transition-all shadow-sm cursor-pointer flex items-center justify-center gap-2"
+              disabled={isSubmitting}
+              className="w-full py-3 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold transition-all shadow-sm cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
             >
-              <span>Save &amp; Enter Student Dashboard</span>
-              <ArrowRight size={14} />
+              {isSubmitting ? (
+                <>
+                  <Loader2 size={14} className="animate-spin" />
+                  <span>Updating Password...</span>
+                </>
+              ) : (
+                <>
+                  <span>Save &amp; Enter Student Dashboard</span>
+                  <ArrowRight size={14} />
+                </>
+              )}
             </button>
           </form>
         )}

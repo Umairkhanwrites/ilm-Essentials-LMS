@@ -1,5 +1,6 @@
 // Supabase Edge Function: provision-student
-// Securely provisions auth.users and public.students for newly registered students.
+// Securely provisions and updates auth.users and public.students for student accounts,
+// including admin-initiated password resets and first-login password-change enforcement.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -8,6 +9,8 @@ const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -26,7 +29,7 @@ serve(async (req) => {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
-    // Verify caller authorization
+    // 1. Verify caller authorization
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) {
       return new Response(JSON.stringify({ error: "Missing Authorization header" }), {
@@ -44,8 +47,8 @@ serve(async (req) => {
       });
     }
 
-    // Verify caller is an admin
-    const { data: studentRecord } = await supabaseAdmin
+    // 2. Verify caller is strictly an admin (never trust user_metadata)
+    const { data: callerProfile } = await supabaseAdmin
       .from("students")
       .select("role")
       .eq("id", caller.id)
@@ -53,8 +56,7 @@ serve(async (req) => {
 
     const isAdmin =
       caller.app_metadata?.role === "admin" ||
-      studentRecord?.role === "admin" ||
-      caller.email === "admin@ilmessentials.pk";
+      callerProfile?.role === "admin";
 
     if (!isAdmin) {
       return new Response(JSON.stringify({ error: "Forbidden: Admin privileges required." }), {
@@ -64,56 +66,168 @@ serve(async (req) => {
     }
 
     const payload = await req.json();
-    const { email, password, name, phone, format, cohort_id } = payload;
+    const {
+      id,
+      email,
+      password,
+      reset_password,
+      must_change_password,
+      name,
+      phone,
+      format,
+      cohort_id,
+      is_video_restricted,
+    } = payload;
 
-    if (!email) {
-      return new Response(JSON.stringify({ error: "Email is required." }), {
+    if (!email && !(id && UUID_REGEX.test(String(id)))) {
+      return new Response(JSON.stringify({ error: "Email or valid user ID is required." }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
-    const cleanEmail = email.trim().toLowerCase();
+    const cleanEmail = email ? String(email).trim().toLowerCase() : "";
 
-    // Check if user already exists
-    const listRes = await supabaseAdmin.auth.admin.listUsers();
-    let targetAuthUser = listRes.data?.users?.find((u) => u.email.toLowerCase() === cleanEmail);
+    // 3. Locate existing auth user by UUID or email
+    let targetAuthUser = null;
+    if (id && UUID_REGEX.test(String(id))) {
+      const byId = await supabaseAdmin.auth.admin.getUserById(String(id));
+      if (byId?.data?.user) {
+        targetAuthUser = byId.data.user;
+      }
+    }
+
+    if (!targetAuthUser && cleanEmail) {
+      const listRes = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 1000 });
+      targetAuthUser = listRes.data?.users?.find(
+        (u) => (u.email || "").toLowerCase() === cleanEmail
+      ) ?? null;
+    }
+
+    let passwordUpdated = false;
 
     if (!targetAuthUser) {
+      // Create new student auth user
+      const initialPassword = (password && String(password).trim()) || "student123";
+      if (initialPassword.length < 6) {
+        return new Response(JSON.stringify({ error: "Password must be at least 6 characters." }), {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const mustChange = must_change_password !== undefined ? Boolean(must_change_password) : true;
+
       const { data: newUser, error: createErr } = await supabaseAdmin.auth.admin.createUser({
         email: cleanEmail,
-        password: password || "student123",
+        password: initialPassword,
         email_confirm: true,
-        user_metadata: { name: name || "Student" },
+        user_metadata: {
+          name: name || "Student",
+          must_change_password: mustChange,
+        },
         app_metadata: { role: "student" },
       });
 
       if (createErr) throw createErr;
       targetAuthUser = newUser.user;
+      passwordUpdated = true;
+    } else {
+      // Update existing student auth user (metadata, optional email update, optional password reset)
+      if (targetAuthUser.app_metadata?.role === "admin") {
+        return new Response(JSON.stringify({ error: "Cannot modify administrator credentials via student provisioning." }), {
+          status: 403,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const nextMeta: Record<string, unknown> = {
+        ...(targetAuthUser.user_metadata || {}),
+      };
+      if (name) nextMeta.name = name;
+      if (must_change_password !== undefined) {
+        nextMeta.must_change_password = Boolean(must_change_password);
+      }
+
+      const updateAuthPayload: Record<string, unknown> = {
+        user_metadata: nextMeta,
+      };
+
+      if (cleanEmail && cleanEmail !== (targetAuthUser.email || "").toLowerCase()) {
+        updateAuthPayload.email = cleanEmail;
+        updateAuthPayload.email_confirm = true;
+      }
+
+      if (reset_password && password && String(password).trim()) {
+        const cleanNewPass = String(password).trim();
+        if (cleanNewPass.length < 6) {
+          return new Response(JSON.stringify({ error: "New password must be at least 6 characters." }), {
+            status: 400,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+        updateAuthPayload.password = cleanNewPass;
+        passwordUpdated = true;
+      }
+
+      const { data: updatedUser, error: updateErr } = await supabaseAdmin.auth.admin.updateUserById(
+        targetAuthUser.id,
+        updateAuthPayload
+      );
+      if (updateErr) throw updateErr;
+      targetAuthUser = updatedUser.user;
     }
 
-    // Insert student profile into public.students
+    // 4. Fetch existing public.students row (if any) so partial updates preserve cohort/restriction
+    const { data: existingProfile } = await supabaseAdmin
+      .from("students")
+      .select("*")
+      .eq("id", targetAuthUser.id)
+      .maybeSingle();
+
+    const normalizedFormat =
+      format === "onsite" || format === "on-site"
+        ? "onsite"
+        : format === "hybrid"
+        ? "hybrid"
+        : format === "online" || format === "live-online"
+        ? "online"
+        : (existingProfile?.format || "online");
+
+    const studentRow = {
+      id: targetAuthUser.id,
+      email: cleanEmail || targetAuthUser.email,
+      name: name || existingProfile?.name || "Student",
+      phone: phone ?? existingProfile?.phone ?? "+92 300 0000000",
+      role: existingProfile?.role || "student",
+      cohort_id: cohort_id || existingProfile?.cohort_id || "foundations_sem1",
+      format: normalizedFormat,
+      is_video_restricted:
+        is_video_restricted !== undefined
+          ? Boolean(is_video_restricted)
+          : Boolean(existingProfile?.is_video_restricted ?? false),
+    };
+
     const { data: student, error: stdErr } = await supabaseAdmin
       .from("students")
-      .upsert({
-        id: targetAuthUser.id,
-        email: cleanEmail,
-        name: name || "Student",
-        phone: phone || "+92 300 0000000",
-        role: "student",
-        cohort_id: cohort_id || "foundations_sem1",
-        format: format === "onsite" ? "onsite" : "online",
-        is_video_restricted: false,
-      }, { onConflict: "id" })
+      .upsert(studentRow, { onConflict: "id" })
       .select()
       .single();
 
     if (stdErr) throw stdErr;
 
-    return new Response(JSON.stringify({ success: true, student }), {
-      status: 200,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return new Response(
+      JSON.stringify({
+        success: true,
+        passwordUpdated,
+        mustChangePassword: Boolean(targetAuthUser.user_metadata?.must_change_password),
+        student,
+      }),
+      {
+        status: 200,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      }
+    );
   } catch (err) {
     return new Response(JSON.stringify({ error: err.message }), {
       status: 400,

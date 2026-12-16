@@ -55,7 +55,7 @@ export const demoCredentials = {
     name: "Ahmad Raza",
     email: "student@ilmessentials.pk",
     alternateEmail: "ahmad.raza@example.com",
-    password: "student123",
+    // password managed exclusively in Supabase Auth
     landingUrl: "/dashboard",
     portalName: "Student Learning Dashboard",
   },
@@ -64,7 +64,7 @@ export const demoCredentials = {
     name: "Ustadh Khalil Ahmad",
     email: "instructor@ilmessentials.pk",
     alternateEmail: "khalil.ahmad@ilmessentials.pk",
-    password: "instructor123",
+    // password managed exclusively in Supabase Auth
     landingUrl: "/dashboard",
     portalName: "Instructor Portal",
   },
@@ -72,7 +72,7 @@ export const demoCredentials = {
     role: "Administrator",
     name: "Faculty Administrator",
     email: "admin@ilmessentials.pk",
-    password: "admin123",
+    // password managed exclusively in Supabase Auth
     landingUrl: "/admin",
     portalName: "Admin Management Portal",
   },
@@ -1664,7 +1664,7 @@ export const adminStudentsList = [
     id: "std_016",
     name: "Maaz Khan",
     email: "maaz@ilmessentials.pk",
-    password: "maaz123",
+
     program: "Ilm Foundations",
     semester: "Semester 1",
     format: "online",
@@ -1677,7 +1677,7 @@ export const adminStudentsList = [
     id: "std_017",
     name: "Ahmed Khan",
     email: "ahmed@ilmessentials.pk",
-    password: "ahmed123",
+
     program: "Ilm Foundations",
     semester: "Semester 1",
     format: "online",
@@ -1690,7 +1690,7 @@ export const adminStudentsList = [
     id: "std_018",
     name: "Adil Mahmood",
     email: "adil@ilmessentials.pk",
-    password: "adil123",
+
     program: "Ilm Foundations",
     semester: "Semester 1",
     format: "online",
@@ -1703,7 +1703,7 @@ export const adminStudentsList = [
     id: "std_019",
     name: "Ali Ahmed",
     email: "aliahmed@ilmessentials.pk",
-    password: "aliahmed123",
+
     program: "Ilm Foundations",
     semester: "Semester 1",
     format: "online",

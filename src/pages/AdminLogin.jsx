@@ -1,22 +1,22 @@
 /**
- * AdminLogin — Dedicated Staff & Administrator Login Portal
+ * AdminLogin — Dedicated Staff & Administrator Login Portal (/admin/login)
  *
- * Direct entry point for administrative staff:
- * - Isolated from student pages
- * - Authenticates role: 'admin'
- * - Redirects to /admin
+ * Strictly isolated from the student login portal (/login):
+ * - Authenticates role: 'admin' only
+ * - Rejects student/non-admin accounts
+ * - Redirects authenticated administrators directly to /admin
  */
 
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Lock, Mail, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { Lock, Mail, Eye, EyeOff, Loader2, ShieldCheck, ArrowRight, LogOut } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import logoWhite from '../assets/logo-white.png';
 
 export default function AdminLogin() {
   const navigate = useNavigate();
-  const { login } = useAuth();
+  const { user, isAuthenticated, authLoading, login, logout } = useAuth();
 
   const [formData, setFormData] = useState({
     email: '',
@@ -58,78 +58,117 @@ export default function AdminLogin() {
         transition={{ duration: 0.4 }}
         className="w-full max-w-md relative z-10 space-y-6"
       >
-        {/* Top Brand Logo */}
-        <div className="text-center">
-          <Link to="/login" className="inline-block hover:opacity-90 transition-opacity">
-            <img src={logoWhite} alt="ilm essentials" className="h-9 w-auto mx-auto object-contain" />
-          </Link>
+        {/* Top Brand Logo & Admin Badge (Stays strictly within Admin Portal) */}
+        <div className="text-center space-y-2.5">
+          <img src={logoWhite} alt="ilm essentials" className="h-9 w-auto mx-auto object-contain" />
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-gold-300 text-[11px] font-semibold tracking-wide">
+            <ShieldCheck size={13} />
+            <span>Administrator Portal</span>
+          </div>
         </div>
 
         {/* Credentials Card */}
         <div className="rounded-2xl border border-white/10 bg-white/5 backdrop-blur-md p-6 shadow-elevated space-y-5">
-          {errorMessage && (
-            <div className="p-3 rounded-xl bg-red-500/20 border border-red-500/40 text-red-200 text-xs font-medium">
-              {errorMessage}
+          {authLoading ? (
+            <div className="py-8 flex items-center justify-center gap-2 text-primary-200 text-xs">
+              <Loader2 className="w-4 h-4 animate-spin text-gold-400" />
+              <span>Verifying administrator session...</span>
             </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-primary-200 mb-1.5">
-                Email
-              </label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-primary-300" />
-                <input
-                  type="email"
-                  required
-                  value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  placeholder="name@ilmessentials.pk"
-                  className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-white/15 bg-white/10 text-white placeholder:text-primary-300/60 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-gold-400/40 focus:border-gold-400"
-                />
+          ) : isAuthenticated && user?.role === 'admin' ? (
+            <div className="space-y-4 text-center">
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-white">{user.name}</p>
+                <p className="text-xs text-primary-200">{user.email}</p>
               </div>
+              <Link
+                to="/admin"
+                className="w-full py-3 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 bg-gold-500 hover:bg-gold-400 text-primary-950 transition-all shadow-md"
+              >
+                <span>Continue to Admin Dashboard</span>
+                <ArrowRight size={15} />
+              </Link>
+              <button
+                type="button"
+                onClick={logout}
+                className="w-full py-2.5 px-4 rounded-xl font-semibold text-xs text-red-200 hover:bg-red-500/20 border border-red-400/30 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <LogOut size={14} />
+                <span>Sign Out</span>
+              </button>
             </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-primary-200 mb-1.5">
-                Password
-              </label>
-              <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-primary-300" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  value={formData.password}
-                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                  placeholder="••••••••"
-                  className="w-full pl-9 pr-10 py-2.5 rounded-xl border border-white/15 bg-white/10 text-white placeholder:text-primary-300/60 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-gold-400/40 focus:border-gold-400"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-primary-300 hover:text-white"
-                >
-                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="w-full py-3 px-6 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 bg-gold-500 hover:bg-gold-400 text-primary-950 transition-all shadow-md cursor-pointer disabled:opacity-70 mt-2"
-            >
-              {isLoading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Logging in...
-                </>
-              ) : (
-                'Login'
+          ) : (
+            <>
+              {isAuthenticated && user?.role !== 'admin' && (
+                <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-200 text-xs flex items-center justify-between gap-2">
+                  <span>Signed in as student ({user.email}). Sign in below with an admin account.</span>
+                </div>
               )}
-            </button>
-          </form>
+
+              {errorMessage && (
+                <div className="p-3 rounded-xl bg-red-500/20 border border-red-500/40 text-red-200 text-xs font-medium">
+                  {errorMessage}
+                </div>
+              )}
+
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-primary-200 mb-1.5">
+                    Administrator Email
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-primary-300" />
+                    <input
+                      type="email"
+                      required
+                      value={formData.email}
+                      onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                      placeholder="admin@ilmessentials.pk"
+                      className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-white/15 bg-white/10 text-white placeholder:text-primary-300/60 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-gold-400/40 focus:border-gold-400"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-primary-200 mb-1.5">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-primary-300" />
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      value={formData.password}
+                      onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                      placeholder="••••••••"
+                      className="w-full pl-9 pr-10 py-2.5 rounded-xl border border-white/15 bg-white/10 text-white placeholder:text-primary-300/60 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-gold-400/40 focus:border-gold-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-primary-300 hover:text-white cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full py-3 px-6 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 bg-gold-500 hover:bg-gold-400 text-primary-950 transition-all shadow-md cursor-pointer disabled:opacity-70 mt-2"
+                >
+                  {isLoading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Signing in...
+                    </>
+                  ) : (
+                    'Sign In to Admin Portal'
+                  )}
+                </button>
+              </form>
+            </>
+          )}
         </div>
       </motion.div>
     </div>
