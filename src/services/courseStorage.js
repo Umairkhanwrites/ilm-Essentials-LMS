@@ -2034,17 +2034,10 @@ export function getAllPathways() {
 
   try {
     const stored = localStorage.getItem(STORAGE_KEY_PATHWAYS);
-    if (stored) {
+    if (stored !== null) {
       const parsed = JSON.parse(stored);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const merged = [...parsed];
-        DEFAULT_ACADEMIC_PATHWAYS.forEach((def) => {
-          const defYear = Number(def.academicYear || def.academic_year || 2026);
-          if (!merged.some((p) => p.id === def.id || (p.slug === def.slug && Number(p.academicYear || p.academic_year || 2026) === defYear))) {
-            merged.push(def);
-          }
-        });
-        return withYear(merged);
+      if (Array.isArray(parsed)) {
+        return withYear(parsed);
       }
     }
   } catch (err) {

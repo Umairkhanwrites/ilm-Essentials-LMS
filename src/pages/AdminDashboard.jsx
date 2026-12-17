@@ -248,7 +248,7 @@ export default function AdminDashboard() {
   const { schedule: sbSchedule, refetch: refetchSbSchedule } = useSupabaseSchedule();
   const { invoices: sbInvoices, refetch: refetchSbInvoices } = useSupabaseInvoices();
   const { batches: sbBatches, refetch: refetchSbBatches } = useSupabaseBatches();
-  const { pathways: sbPathways, refetch: refetchSbPathways } = useSupabasePathways();
+  const { pathways: sbPathways, hasLoaded: sbPathwaysLoaded, refetch: refetchSbPathways } = useSupabasePathways();
   const { instructors: sbInstructors, refetch: refetchSbInstructors } = useSupabaseInstructors();
   const { sessions: sbAttendanceSessions, refetch: refetchSbAttendance } = useSupabaseAttendance();
   const { items: sbLibraryItems, refetch: refetchLibrary } = useSupabaseLibrary();
@@ -1751,18 +1751,12 @@ export default function AdminDashboard() {
   // Pathways State & Handlers
   const [pathways, setPathways] = useState(() => getAllPathways());
 
-  // Synchronize pathways with Supabase live records (merging default tracks like Electives)
+  // Synchronize pathways strictly from Supabase PostgreSQL (do NOT re-inject deleted default tracks)
   useEffect(() => {
-    if (sbPathways && sbPathways.length > 0) {
-      const merged = [...sbPathways];
-      DEFAULT_ACADEMIC_PATHWAYS.forEach((def) => {
-        if (!merged.some((p) => p.id === def.id || p.slug === def.slug)) {
-          merged.push(def);
-        }
-      });
-      setPathways(merged);
+    if (sbPathwaysLoaded && Array.isArray(sbPathways)) {
+      setPathways(sbPathways);
     }
-  }, [sbPathways]);
+  }, [sbPathways, sbPathwaysLoaded]);
 
   const [pathwaySearch, setPathwaySearch] = useState('');
   const [isPathwayModalOpen, setIsPathwayModalOpen] = useState(false);

@@ -1612,6 +1612,7 @@ export function normalizeInstructor(inst) {
 export function useSupabasePathways() {
   const [pathways, setPathways] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState(null);
 
   const fetchPathways = useCallback(async () => {
@@ -1627,7 +1628,12 @@ export function useSupabasePathways() {
         .order('name', { ascending: true });
 
       if (fetchErr) throw fetchErr;
-      setPathways((data || []).map(normalizePathway));
+      const normalized = (data || []).map(normalizePathway);
+      setPathways(normalized);
+      setHasLoaded(true);
+      try {
+        localStorage.setItem('ilm_academic_pathways', JSON.stringify(normalized));
+      } catch (_) {}
       setError(null);
     } catch (err) {
       console.error('Error fetching Supabase pathways:', err);
@@ -1641,7 +1647,7 @@ export function useSupabasePathways() {
     fetchPathways();
   }, [fetchPathways]);
 
-  return { pathways, isLoading, error, refetch: fetchPathways };
+  return { pathways, isLoading, hasLoaded, error, refetch: fetchPathways };
 }
 
 /**
@@ -1756,6 +1762,23 @@ export async function deletePathwaySupabase(pathwayId) {
     if (bErr) throw bErr;
     if (batchCount > 0) {
       throw new Error(`Cannot delete pathway '${cleanId}' because it has ${batchCount} intake batch(es) linked to it. Please archive or delete those batches first.`);
+    }
+
+    // Check enrollment, invoice, and admissions dependencies
+    const { count: enrollCount } = await supabase
+      .from('enrollments')
+      .select('id', { count: 'exact', head: true })
+      .eq('pathway_id', cleanId);
+    if (enrollCount > 0) {
+      throw new Error(`Cannot delete pathway '${cleanId}' because ${enrollCount} student enrollment(s) still reference it.`);
+    }
+
+    const { count: invCount } = await supabase
+      .from('invoices')
+      .select('id', { count: 'exact', head: true })
+      .eq('pathway_id', cleanId);
+    if (invCount > 0) {
+      throw new Error(`Cannot delete pathway '${cleanId}' because ${invCount} invoice(s) still reference it.`);
     }
 
     const { error } = await supabase
