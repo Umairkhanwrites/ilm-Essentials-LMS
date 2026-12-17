@@ -80,19 +80,80 @@ export default function ScheduleDrawer({
   initialSlot = null,
   allSlots = [],
   onSaveSlot,
+  courses = [],
+  instructors = [],
+  batches = [],
+  students = [],
 }) {
   const isEditing = Boolean(initialSlot?.id);
+
+  // Build dynamic Cohorts list from PostgreSQL batches + fallback
+  const cohortsList = useMemo(() => {
+    const activeBatches = Array.isArray(batches)
+      ? batches.filter((b) => b.status !== 'archived' && b.id !== 'admin_staff' && b.id !== 'faculty_staff')
+      : [];
+    if (activeBatches.length > 0) {
+      return activeBatches.map((b) => {
+        const stdCount = Array.isArray(students)
+          ? students.filter((s) => s.cohort_id === b.id).length
+          : 0;
+        return {
+          id: b.id,
+          name: b.name || b.id,
+          pathwayId: b.pathway_id || 'foundations',
+          semester: Number(b.semester) || 1,
+          enrolledCount: stdCount,
+        };
+      });
+    }
+    return COHORTS_LIST;
+  }, [batches, students]);
+
+  // Build dynamic Courses grouped by Cohort from PostgreSQL courses
+  const getCoursesForCohort = (cohortId) => {
+    if (Array.isArray(courses) && courses.length > 0) {
+      const selectedBatch = cohortsList.find((b) => b.id === cohortId);
+      if (cohortId === 'cohort_2026' || cohortId?.includes('intensive')) {
+        const intensives = courses.filter((c) => (c.category || c.pathway_id) !== 'foundations');
+        return intensives.length > 0 ? intensives : courses;
+      }
+      if (selectedBatch?.pathwayId) {
+        const matching = courses.filter(
+          (c) => (c.category || c.pathway_id) === selectedBatch.pathwayId
+        );
+        return matching.length > 0 ? matching : courses;
+      }
+      return courses;
+    }
+    return COURSES_BY_COHORT[cohortId] || [];
+  };
+
+  // Build dynamic Instructors list from PostgreSQL instructors
+  const instructorsList = useMemo(() => {
+    if (Array.isArray(instructors) && instructors.length > 0) {
+      return instructors.map((inst) => ({
+        id: inst.id,
+        name: inst.name,
+      }));
+    }
+    return INSTRUCTORS_LIST.map((name, idx) => ({ id: `inst_00${idx + 1}`, name }));
+  }, [instructors]);
+
+  const defaultCohort = cohortsList[0] || { id: 'foundations_sem1', name: 'Ilm Foundations • Semester 1', enrolledCount: 0 };
+  const defaultCourses = getCoursesForCohort(defaultCohort.id);
+  const defaultCourse = defaultCourses[0] || { id: 'crs_found_01', title: "Qur'ānic Arabic", instructor: 'Dr. Mutee Ur Rehman', enrolledCount: 0 };
 
   // Form State
   const [formData, setFormData] = useState({
     id: '',
-    cohortId: 'foundations_sem1',
-    cohortName: 'Ilm Foundations • Semester 1',
-    enrolledCount: 142,
-    courseId: 'crs_001',
-    courseTitle: "Qur'ānic Arabic",
+    cohortId: defaultCohort.id,
+    cohortName: defaultCohort.name,
+    enrolledCount: defaultCourse.enrolledCount ?? defaultCohort.enrolledCount ?? 0,
+    courseId: defaultCourse.id,
+    courseTitle: defaultCourse.title,
     topic: '',
-    instructorName: 'Dr. Mutee Ur Rehman',
+    instructorId: defaultCourse.instructor_id || instructorsList[0]?.id || 'inst_001',
+    instructorName: (typeof defaultCourse.instructor === 'string' ? defaultCourse.instructor : defaultCourse.instructor?.name) || instructorsList[0]?.name || 'Dr. Mutee Ur Rehman',
     dayOfWeek: 'Tuesday',
     startTime: '18:30',
     endTime: '19:30',
@@ -120,15 +181,30 @@ export default function ScheduleDrawer({
   // Sync state whenever initialSlot or isOpen changes
   useEffect(() => {
     if (initialSlot) {
+      const matchedCourse = (courses || []).find((c) => c.id === initialSlot.courseId);
+      const matchedBatch = cohortsList.find((b) => b.id === (initialSlot.cohortId || 'foundations_sem1'));
+      const resolvedEnrolled =
+        matchedCourse?.enrolledCount ??
+        initialSlot.enrolledCount ??
+        matchedBatch?.enrolledCount ??
+        0;
+      const resolvedInstName =
+        initialSlot.instructorName ||
+        matchedCourse?.instructor ||
+        instructorsList[0]?.name ||
+        'Instructor';
+      const resolvedInst = instructorsList.find((i) => i.name === resolvedInstName || i.id === initialSlot.instructorId);
+
       setFormData({
         id: initialSlot.id || '',
-        cohortId: initialSlot.cohortId || 'foundations_sem1',
-        cohortName: initialSlot.cohortName || 'Ilm Foundations • Semester 1',
-        enrolledCount: initialSlot.enrolledCount || 142,
-        courseId: initialSlot.courseId || 'crs_001',
-        courseTitle: initialSlot.courseTitle || "Qur'ānic Arabic",
+        cohortId: initialSlot.cohortId || defaultCohort.id,
+        cohortName: initialSlot.cohortName || matchedBatch?.name || defaultCohort.name,
+        enrolledCount: resolvedEnrolled,
+        courseId: initialSlot.courseId || defaultCourse.id,
+        courseTitle: initialSlot.courseTitle || matchedCourse?.title || defaultCourse.title,
         topic: initialSlot.topic || '',
-        instructorName: initialSlot.instructorName || 'Dr. Mutee Ur Rehman',
+        instructorId: resolvedInst?.id || initialSlot.instructorId || matchedCourse?.instructor_id || 'inst_001',
+        instructorName: resolvedInstName,
         dayOfWeek: initialSlot.dayOfWeek || 'Tuesday',
         startTime: initialSlot.startTime || '18:30',
         endTime: initialSlot.endTime || '19:30',
@@ -143,15 +219,25 @@ export default function ScheduleDrawer({
       setCustomNote('');
       setAllowConflictOverride(false);
     } else {
+      const firstCohort = cohortsList[0] || defaultCohort;
+      const firstCourses = getCoursesForCohort(firstCohort.id);
+      const firstCrs = firstCourses[0] || defaultCourse;
+      const firstInstName =
+        (typeof firstCrs.instructor === 'string' ? firstCrs.instructor : firstCrs.instructor?.name) ||
+        instructorsList[0]?.name ||
+        'Dr. Mutee Ur Rehman';
+      const firstInst = instructorsList.find((i) => i.name === firstInstName || i.id === firstCrs.instructor_id);
+
       setFormData({
         id: '',
-        cohortId: 'foundations_sem1',
-        cohortName: 'Ilm Foundations • Semester 1',
-        enrolledCount: 142,
-        courseId: 'crs_001',
-        courseTitle: "Qur'ānic Arabic",
-        topic: '',
-        instructorName: 'Dr. Mutee Ur Rehman',
+        cohortId: firstCohort.id,
+        cohortName: firstCohort.name,
+        enrolledCount: firstCrs.enrolledCount ?? firstCohort.enrolledCount ?? 0,
+        courseId: firstCrs.id,
+        courseTitle: firstCrs.title,
+        topic: `${firstCrs.title} Lecture`,
+        instructorId: firstInst?.id || firstCrs.instructor_id || 'inst_001',
+        instructorName: firstInstName,
         dayOfWeek: 'Tuesday',
         startTime: '18:30',
         endTime: '19:30',
@@ -166,7 +252,7 @@ export default function ScheduleDrawer({
       setCustomNote('');
       setAllowConflictOverride(false);
     }
-  }, [initialSlot, isOpen]);
+  }, [initialSlot, isOpen, courses, cohortsList, instructorsList]);
 
   // Handle ESC key to close drawer
   useEffect(() => {
@@ -231,30 +317,43 @@ export default function ScheduleDrawer({
 
   // Cohort change handler
   const handleCohortChange = (cohortId) => {
-    const selected = COHORTS_LIST.find((c) => c.id === cohortId);
-    const availableCourses = COURSES_BY_COHORT[cohortId] || [];
-    const defaultCourse = availableCourses[0] || { id: '', title: '' };
+    const selected = cohortsList.find((c) => c.id === cohortId);
+    const availableCourses = getCoursesForCohort(cohortId);
+    const firstCourse = availableCourses[0] || { id: '', title: '' };
+    const instName =
+      (typeof firstCourse.instructor === 'string' ? firstCourse.instructor : firstCourse.instructor?.name) ||
+      formData.instructorName;
+    const matchedInst = instructorsList.find((i) => i.name === instName || i.id === firstCourse.instructor_id);
 
     setFormData({
       ...formData,
       cohortId,
-      cohortName: selected?.name || '',
-      enrolledCount: selected?.enrolledCount || 142,
-      courseId: defaultCourse.id,
-      courseTitle: defaultCourse.title,
-      ...(defaultCourse.instructor ? { instructorName: defaultCourse.instructor } : {}),
+      cohortName: selected?.name || cohortId,
+      enrolledCount: firstCourse.enrolledCount ?? selected?.enrolledCount ?? 0,
+      courseId: firstCourse.id,
+      courseTitle: firstCourse.title,
+      instructorId: matchedInst?.id || firstCourse.instructor_id || formData.instructorId,
+      instructorName: instName,
     });
   };
 
   // Course change handler
   const handleCourseChange = (courseId) => {
-    const availableCourses = COURSES_BY_COHORT[formData.cohortId] || [];
-    const course = availableCourses.find((c) => c.id === courseId);
+    const availableCourses = getCoursesForCohort(formData.cohortId);
+    const course = availableCourses.find((c) => c.id === courseId) || (courses || []).find((c) => c.id === courseId);
+    const instName =
+      (typeof course?.instructor === 'string' ? course.instructor : course?.instructor?.name) ||
+      formData.instructorName;
+    const matchedInst = instructorsList.find((i) => i.name === instName || i.id === course?.instructor_id);
+
     setFormData({
       ...formData,
       courseId,
       courseTitle: course?.title || '',
-      ...(course?.instructor ? { instructorName: course.instructor } : {}),
+      enrolledCount: course?.enrolledCount ?? formData.enrolledCount,
+      instructorId: matchedInst?.id || course?.instructor_id || formData.instructorId,
+      instructorName: instName,
+      ...(!isEditing ? { topic: `${course?.title || 'Course'} Lecture` } : {}),
     });
   };
 
@@ -400,7 +499,7 @@ export default function ScheduleDrawer({
                     onChange={(e) => handleCohortChange(e.target.value)}
                     className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20 font-medium text-ink-900"
                   >
-                    {COHORTS_LIST.map((c) => (
+                    {cohortsList.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
                       </option>
@@ -415,7 +514,7 @@ export default function ScheduleDrawer({
                     onChange={(e) => handleCourseChange(e.target.value)}
                     className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20 font-medium text-ink-900"
                   >
-                    {(COURSES_BY_COHORT[formData.cohortId] || []).map((crs) => (
+                    {getCoursesForCohort(formData.cohortId).map((crs) => (
                       <option key={crs.id} value={crs.id}>
                         {crs.title}
                       </option>
@@ -440,12 +539,20 @@ export default function ScheduleDrawer({
                 <label className="text-xs font-medium text-ink-700 block mb-1">Assigned Instructor *</label>
                 <select
                   value={formData.instructorName}
-                  onChange={(e) => setFormData({ ...formData, instructorName: e.target.value })}
+                  onChange={(e) => {
+                    const selectedName = e.target.value;
+                    const matched = instructorsList.find((i) => i.name === selectedName);
+                    setFormData({
+                      ...formData,
+                      instructorName: selectedName,
+                      ...(matched?.id ? { instructorId: matched.id } : {}),
+                    });
+                  }}
                   className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20 font-medium text-ink-900"
                 >
-                  {INSTRUCTORS_LIST.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
+                  {instructorsList.map((inst) => (
+                    <option key={inst.id || inst.name} value={inst.name}>
+                      {inst.name}
                     </option>
                   ))}
                 </select>

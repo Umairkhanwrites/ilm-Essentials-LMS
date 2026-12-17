@@ -10,11 +10,130 @@ import { supabase, isSupabaseConfigured } from '../services/supabase.js';
 import { compressReceiptImage, sanitizeNoBase64 } from '../utils/imageCompression.js';
 
 /**
- * Hook to retrieve all published academic courses with instructor & pathway relations
+ * Helper: Extract Bunny Stream Library ID & Video GUID from an embed/play URL
+ */
+export function extractBunnyFromUrl(urlStr) {
+  if (!urlStr || typeof urlStr !== 'string') return { libraryId: null, videoGuid: null };
+  const match = urlStr.match(/(?:embed|play)\/(\d+)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+  if (match) {
+    return { libraryId: match[1], videoGuid: match[2] };
+  }
+  return { libraryId: null, videoGuid: null };
+}
+
+/**
+ * Normalize a Supabase course row (with nested instructor, pathway, modules->lessons->quizzes, enrollments)
+ */
+export function normalizeSupabaseCourse(c) {
+  if (!c) return null;
+  const activeEnrollments = Array.isArray(c.enrollments)
+    ? c.enrollments.filter((e) => e.status !== 'suspended')
+    : [];
+  const enrolledStudentIds = Array.from(new Set(activeEnrollments.map((e) => e.student_id).filter(Boolean)));
+  const isFoundations = (c.pathway_id || 'foundations') === 'foundations';
+  const semNum = Number(c.semester) || 1;
+  const rawFormat = (c.format || 'online').toLowerCase();
+  const classCategory = rawFormat === 'onsite' ? 'onsite' : rawFormat === 'hybrid' ? 'hybrid' : 'online';
+  const uiFormat = classCategory === 'onsite' ? 'on-site' : classCategory === 'hybrid' ? 'hybrid' : 'live-online';
+  const uiStatus = c.status === 'upcoming' ? 'Upcoming' : c.status === 'draft' ? 'Draft' : 'Active';
+  const academicYear = Number(c.pathway?.academic_year || 2026);
+
+  const sortedModules = [...(Array.isArray(c.modules) ? c.modules : [])]
+    .sort((a, b) => (Number(a.display_order) || 0) - (Number(b.display_order) || 0))
+    .map((mod) => {
+      const sortedLessons = [...(Array.isArray(mod.lessons) ? mod.lessons : [])]
+        .sort((a, b) => (Number(a.display_order) || 0) - (Number(b.display_order) || 0))
+        .map((les) => {
+          const videoUrl =
+            les.bunny_library_id && les.bunny_video_guid
+              ? `https://iframe.mediadelivery.net/embed/${les.bunny_library_id}/${les.bunny_video_guid}`
+              : '';
+          const quizRow = Array.isArray(les.quizzes) ? les.quizzes[0] : les.quizzes;
+          const quizQuestions = Array.isArray(quizRow?.questions)
+            ? [...quizRow.questions]
+                .sort((a, b) => (Number(a.display_order) || 0) - (Number(b.display_order) || 0))
+                .map((q) => ({
+                  id: q.id,
+                  question: q.question_text,
+                  options: Array.isArray(q.options) ? q.options : [],
+                  correctIndex: Number(q.correct_option_index) || 0,
+                  explanation: q.explanation || '',
+                }))
+            : [];
+          const inferredType =
+            quizQuestions.length > 0 && !videoUrl
+              ? 'assessment'
+              : !videoUrl && les.reading_notes
+              ? 'reading'
+              : 'video';
+
+          return {
+            ...les,
+            id: les.id,
+            title: les.title,
+            type: inferredType,
+            duration: les.duration_minutes ? `${les.duration_minutes} min` : '45 min',
+            duration_minutes: Number(les.duration_minutes) || 0,
+            videoUrl,
+            bunnyLibraryId: les.bunny_library_id || null,
+            bunnyVideoGuid: les.bunny_video_guid || null,
+            readingNotes: les.reading_notes || '',
+            lectureNotes: les.reading_notes || '',
+            content: inferredType === 'reading' ? (les.reading_notes || '') : '',
+            passingScore: quizRow?.passing_score_percentage ? `${quizRow.passing_score_percentage}%` : '70%',
+            quizQuestions,
+          };
+        });
+
+      return {
+        ...mod,
+        id: mod.id,
+        title: mod.title,
+        lessons: sortedLessons,
+      };
+    });
+
+  return {
+    ...c,
+    id: c.id,
+    title: c.title,
+    subtitle: c.description || c.pathway?.name || c.title,
+    description: c.description || '',
+    category: c.pathway_id || 'foundations',
+    pathway_id: c.pathway_id || 'foundations',
+    program: c.pathway?.name || (isFoundations ? 'Ilm Foundations' : 'Ilm Intensives'),
+    instructor_id: c.instructor_id,
+    instructor: c.instructor?.name || 'Faculty Scholar',
+    instructorObj: c.instructor || null,
+    format: uiFormat,
+    rawFormat,
+    classCategory,
+    level: c.level || 'Beginner',
+    enrolledStudentIds,
+    enrolledCount: enrolledStudentIds.length,
+    capacity: isFoundations ? 150 : 100,
+    tuition_fee: Number(c.tuition_fee) || 0,
+    fee:
+      isFoundations && (!c.tuition_fee || Number(c.tuition_fee) === 0)
+        ? 'Ilm Foundations'
+        : `PKR ${(Number(c.tuition_fee) || 0).toLocaleString()}`,
+    semester_number: semNum,
+    semester: `Semester ${semNum}`,
+    academic_year: academicYear,
+    year: academicYear,
+    status: uiStatus,
+    rawStatus: c.status || 'active',
+    modules: sortedModules,
+  };
+}
+
+/**
+ * Hook to retrieve all academic courses with instructor, pathway, curriculum modules/lessons & enrollments
  */
 export function useSupabaseCourses() {
   const [courses, setCourses] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState(null);
 
   const fetchCourses = useCallback(async () => {
@@ -29,12 +148,61 @@ export function useSupabaseCourses() {
         .select(`
           *,
           instructor:instructors(*),
-          pathway:pathways(*)
+          pathway:pathways(*),
+          modules(
+            *,
+            lessons(
+              *,
+              quizzes:lesson_quizzes(
+                *,
+                questions:quiz_questions(*)
+              )
+            )
+          ),
+          enrollments(id, student_id, cohort_id, pathway_id, status)
         `)
         .order('id', { ascending: true });
 
       if (fetchErr) throw fetchErr;
-      setCourses(data || []);
+      const normalized = (data || []).map(normalizeSupabaseCourse);
+      setCourses(normalized);
+      setHasLoaded(true);
+
+      // Keep localStorage caches synchronized with live PostgreSQL truth
+      try {
+        localStorage.setItem('ilm_admin_courses', JSON.stringify(normalized));
+        const rawDetails = localStorage.getItem('ilm_course_details_map');
+        const detailsMap = rawDetails ? JSON.parse(rawDetails) : {};
+        const enrollmentsMap = {};
+        normalized.forEach((crs) => {
+          enrollmentsMap[crs.id] = crs.enrolledStudentIds;
+          detailsMap[crs.id] = {
+            ...(detailsMap[crs.id] || {}),
+            id: crs.id,
+            title: crs.title,
+            subtitle: crs.subtitle,
+            description: crs.description,
+            category: crs.category,
+            semester: crs.semester,
+            academic_year: crs.academic_year,
+            format: crs.format,
+            classCategory: crs.classCategory,
+            level: crs.level,
+            fee: crs.fee,
+            capacity: crs.capacity,
+            status: crs.status,
+            instructor: crs.instructorObj || {
+              id: crs.instructor_id,
+              name: crs.instructor,
+              title: 'Instructor of Islamic Sciences',
+            },
+            modules: crs.modules,
+          };
+        });
+        localStorage.setItem('ilm_course_details_map', JSON.stringify(detailsMap));
+        localStorage.setItem('ilm_course_enrollments_map', JSON.stringify(enrollmentsMap));
+      } catch (_) {}
+
       setError(null);
     } catch (err) {
       console.error('Error fetching Supabase courses:', err);
@@ -48,15 +216,16 @@ export function useSupabaseCourses() {
     fetchCourses();
   }, [fetchCourses]);
 
-  return { courses, isLoading, error, refetch: fetchCourses };
+  return { courses, isLoading, hasLoaded, error, refetch: fetchCourses };
 }
 
 /**
- * Hook to retrieve student profiles (Admin view or individual student view)
+ * Hook to retrieve student profiles (strictly role = 'student', excluding admin/instructor staff)
  */
 export function useSupabaseStudents() {
   const [students, setStudents] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState(null);
 
   const fetchStudents = useCallback(async () => {
@@ -68,11 +237,16 @@ export function useSupabaseStudents() {
       setIsLoading(true);
       const { data, error: fetchErr } = await supabase
         .from('students')
-        .select('*')
+        .select(`
+          *,
+          enrollments(id, course_id, pathway_id, cohort_id, status)
+        `)
+        .eq('role', 'student')
         .order('name', { ascending: true });
 
       if (fetchErr) throw fetchErr;
       setStudents(data || []);
+      setHasLoaded(true);
       setError(null);
     } catch (err) {
       console.error('Error fetching Supabase students:', err);
@@ -86,7 +260,7 @@ export function useSupabaseStudents() {
     fetchStudents();
   }, [fetchStudents]);
 
-  return { students, isLoading, error, refetch: fetchStudents };
+  return { students, isLoading, hasLoaded, error, refetch: fetchStudents };
 }
 
 /**
@@ -183,6 +357,7 @@ export function useSupabaseInvoices(studentId = null) {
   const [invoices, setInvoices] = useState([]);
   const [rawInvoices, setRawInvoices] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState(null);
 
   const fetchInvoices = useCallback(async () => {
@@ -211,6 +386,7 @@ export function useSupabaseInvoices(studentId = null) {
       const normalized = (data || []).map(normalizeInvoice);
       setInvoices(normalized);
       setRawInvoices(data || []);
+      setHasLoaded(true);
       setError(null);
     } catch (err) {
       console.error('Error fetching Supabase invoices:', err);
@@ -224,15 +400,16 @@ export function useSupabaseInvoices(studentId = null) {
     fetchInvoices();
   }, [fetchInvoices]);
 
-  return { invoices, rawInvoices, isLoading, error, refetch: fetchInvoices };
+  return { invoices, rawInvoices, isLoading, hasLoaded, error, refetch: fetchInvoices };
 }
 
 /**
  * Hook to retrieve weekly timetable schedule slots
  */
-export function useSupabaseSchedule() {
+export function useSupabaseSchedule(includeCancelled = false) {
   const [schedule, setSchedule] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState(null);
 
   const fetchSchedule = useCallback(async () => {
@@ -242,18 +419,24 @@ export function useSupabaseSchedule() {
     }
     try {
       setIsLoading(true);
-      const { data, error: fetchErr } = await supabase
+      let query = supabase
         .from('schedule_slots')
         .select(`
           *,
-          course:courses(id, title, format),
+          course:courses(id, title, format, pathway_id),
           instructor:instructors(id, name, avatar_url)
         `)
-        .eq('status', 'active')
         .order('start_time', { ascending: true });
+
+      if (!includeCancelled) {
+        query = query.eq('status', 'active');
+      }
+
+      const { data, error: fetchErr } = await query;
 
       if (fetchErr) throw fetchErr;
       setSchedule(data || []);
+      setHasLoaded(true);
       setError(null);
     } catch (err) {
       console.error('Error fetching Supabase schedule:', err);
@@ -261,13 +444,13 @@ export function useSupabaseSchedule() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [includeCancelled]);
 
   useEffect(() => {
     fetchSchedule();
   }, [fetchSchedule]);
 
-  return { schedule, isLoading, error, refetch: fetchSchedule };
+  return { schedule, isLoading, hasLoaded, error, refetch: fetchSchedule };
 }
 
 /**
@@ -527,6 +710,7 @@ export async function applyDiscountSupabase({ invoiceId, discountType, discountV
 export function useSupabaseBatches() {
   const [batches, setBatches] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState(null);
 
   const fetchBatches = useCallback(async () => {
@@ -541,7 +725,7 @@ export function useSupabaseBatches() {
         .select(`
           *,
           pathway:pathways(*),
-          course:courses(id, title, category, thumbnail_url),
+          course:courses(id, title, category:pathway_id),
           course_instructors:batch_course_instructors(
             id,
             course_id,
@@ -553,6 +737,7 @@ export function useSupabaseBatches() {
 
       if (fetchErr) throw fetchErr;
       setBatches(data || []);
+      setHasLoaded(true);
       setError(null);
     } catch (err) {
       console.error('Error fetching Supabase batches:', err);
@@ -566,7 +751,7 @@ export function useSupabaseBatches() {
     fetchBatches();
   }, [fetchBatches]);
 
-  return { batches, isLoading, error, refetch: fetchBatches };
+  return { batches, isLoading, hasLoaded, error, refetch: fetchBatches };
 }
 
 /**
@@ -647,6 +832,7 @@ export async function resolveLessonUuid(lessonIdentifier, courseId = null) {
 export function useSupabaseAttendance(courseId = null, cohortId = null) {
   const [sessions, setSessions] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState(null);
 
   const fetchAttendance = useCallback(async () => {
@@ -718,6 +904,10 @@ export function useSupabaseAttendance(courseId = null, cohortId = null) {
       });
 
       setSessions(normalized);
+      setHasLoaded(true);
+      try {
+        localStorage.setItem('ilm_attendance_sessions', JSON.stringify(normalized));
+      } catch (_) {}
       setError(null);
     } catch (err) {
       console.error('Error fetching Supabase attendance sessions:', err);
@@ -731,7 +921,7 @@ export function useSupabaseAttendance(courseId = null, cohortId = null) {
     fetchAttendance();
   }, [fetchAttendance]);
 
-  return { sessions, isLoading, error, refetch: fetchAttendance };
+  return { sessions, isLoading, hasLoaded, error, refetch: fetchAttendance };
 }
 
 /**
@@ -869,7 +1059,9 @@ export async function deleteAttendanceSessionSupabase(sessionId) {
 export function useSupabaseAccessOverrides(courseId = null) {
   const [overrides, setOverrides] = useState([]);
   const [overridesMap, setOverridesMap] = useState({});
+  const [activeCount, setActiveCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState(null);
 
   const fetchOverrides = useCallback(async () => {
@@ -896,15 +1088,24 @@ export function useSupabaseAccessOverrides(courseId = null) {
 
       const map = {};
       const now = Date.now();
+      let count = 0;
       list.forEach((o) => {
         const isExpired = o.expires_at && now > new Date(o.expires_at).getTime();
         const effectiveStatus = isExpired ? 'default' : o.status;
+        if (effectiveStatus === 'granted' || effectiveStatus === 'locked') {
+          count++;
+        }
         const key = `${o.student_id}_${o.lesson_id}`;
         map[key] = {
           ...o,
+          courseId: o.lesson?.module?.course_id || null,
+          studentId: o.student_id,
+          lessonId: o.lesson_id,
           studentName: o.student?.name || 'Student',
           studentEmail: o.student?.email || '',
           lessonTitle: o.lesson?.title || 'Lecture',
+          durationType: o.expires_at ? '7_days' : 'lifetime',
+          expiresAt: o.expires_at || null,
           isExpired,
           effectiveStatus,
         };
@@ -912,6 +1113,8 @@ export function useSupabaseAccessOverrides(courseId = null) {
 
       setOverrides(list);
       setOverridesMap(map);
+      setActiveCount(count);
+      setHasLoaded(true);
       setError(null);
     } catch (err) {
       console.error('Error fetching Supabase access overrides:', err);
@@ -925,7 +1128,7 @@ export function useSupabaseAccessOverrides(courseId = null) {
     fetchOverrides();
   }, [fetchOverrides]);
 
-  return { overrides, overridesMap, isLoading, error, refetch: fetchOverrides };
+  return { overrides, overridesMap, activeCount, isLoading, hasLoaded, error, refetch: fetchOverrides };
 }
 
 /**
@@ -1004,6 +1207,63 @@ export async function deleteLessonAccessOverrideSupabase(studentId, lessonId) {
 }
 
 /**
+ * Batch Upsert or Clear Lesson Access Overrides for an Entire Cohort
+ */
+export async function setBulkLessonAccessOverridesSupabase({
+  studentIds = [],
+  lessonId,
+  lessonTitle = '',
+  courseId = null,
+  status = 'default',
+  durationType = '7_days',
+  expiresAt = null,
+  reason = '',
+  adminName = 'Administrator',
+}) {
+  if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
+  try {
+    const lessonUuid = await resolveLessonUuid(lessonId || lessonTitle, courseId);
+    const validStudentUuids = studentIds.filter((sid) => UUID_REGEX.test(String(sid)));
+    if (!lessonUuid || validStudentUuids.length === 0) {
+      return { success: false, error: 'No valid student or lesson UUIDs to update' };
+    }
+
+    if (status === 'default') {
+      const { error: delErr } = await supabase
+        .from('lesson_access_overrides')
+        .delete()
+        .eq('lesson_id', lessonUuid)
+        .in('student_id', validStudentUuids);
+      if (delErr) throw delErr;
+      return { success: true, count: validStudentUuids.length };
+    }
+
+    let finalExpiresAt = null;
+    if (status === 'granted' && durationType === '7_days') {
+      finalExpiresAt = expiresAt || new Date(Date.now() + 7 * 86400000).toISOString();
+    }
+
+    const rows = validStudentUuids.map((sid) => ({
+      student_id: sid,
+      lesson_id: lessonUuid,
+      status,
+      expires_at: finalExpiresAt,
+      reason: reason || null,
+      admin_name: adminName || 'Administrator',
+    }));
+
+    const { error } = await supabase
+      .from('lesson_access_overrides')
+      .upsert(rows, { onConflict: 'student_id,lesson_id' });
+    if (error) throw error;
+    return { success: true, count: rows.length };
+  } catch (err) {
+    console.error('Failed to apply bulk lesson access overrides in Supabase:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
  * On-the-fly Signed URL Resolver for e-Library Documents
  * - If storagePath starts with http:// or https:// (e.g. Cloudflare R2 / Bunny Storage),
  *   it directly returns the CDN URL without Supabase storage egress.
@@ -1036,6 +1296,7 @@ export async function resolveLibraryPdfUrl(storagePathOrUrl, expiresIn = 7200) {
 export function useSupabaseLibrary() {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState(null);
 
   const fetchItems = useCallback(async () => {
@@ -1052,6 +1313,7 @@ export function useSupabaseLibrary() {
 
       if (sbErr) throw sbErr;
       setItems(data || []);
+      setHasLoaded(true);
       setError(null);
     } catch (err) {
       console.warn('Supabase library fetch error:', err.message);
@@ -1081,28 +1343,86 @@ export function useSupabaseLibrary() {
     };
   }, [fetchItems]);
 
-  return { items, loading, error, refetch: fetchItems };
+  return { items, loading, hasLoaded, error, refetch: fetchItems };
 }
 
 /**
- * Mutation: Save / Edit Library Resource in Supabase (with direct external CDN support)
+ * Helper: Parse human file size string ("12.5 MB", "450 KB") into bytes
+ */
+export function parseFileSizeToBytes(sizeInput) {
+  if (typeof sizeInput === 'number' && !isNaN(sizeInput)) return Math.round(sizeInput);
+  if (!sizeInput || typeof sizeInput !== 'string') return 0;
+  const match = sizeInput.trim().match(/^([\d.]+)\s*(gb|mb|kb|b)?$/i);
+  if (!match) return 0;
+  const val = parseFloat(match[1]) || 0;
+  const unit = (match[2] || 'mb').toLowerCase();
+  if (unit === 'gb') return Math.round(val * 1024 * 1024 * 1024);
+  if (unit === 'mb') return Math.round(val * 1024 * 1024);
+  if (unit === 'kb') return Math.round(val * 1024);
+  return Math.round(val);
+}
+
+/**
+ * Upload a PDF or document file to the private 'library_docs' Supabase Storage bucket
+ */
+export async function uploadLibraryFileSupabase(file) {
+  if (!isSupabaseConfigured || !file) {
+    return { success: false, error: 'No file or Supabase not configured' };
+  }
+  try {
+    const cleanName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const storagePath = `catalog/${Date.now()}_${cleanName}`;
+    const { error: uploadErr } = await supabase.storage
+      .from('library_docs')
+      .upload(storagePath, file, { upsert: true, contentType: file.type || 'application/pdf' });
+    if (uploadErr) throw uploadErr;
+    return {
+      success: true,
+      storagePath,
+      fileSizeBytes: file.size,
+      formattedSize: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
+    };
+  } catch (err) {
+    console.error('Failed to upload library file to Supabase Storage:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Mutation: Save / Edit Library Resource in Supabase (with CHECK constraint safety)
  */
 export async function saveLibraryItemSupabase(itemData) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
   try {
+    // PostgreSQL CHECK: type IN ('reference', 'textbook', 'workbook', 'primary_source')
+    let normalizedType = (itemData.type || 'reference').toLowerCase();
+    if (normalizedType === 'course-material' || normalizedType === 'study-material') {
+      normalizedType = 'workbook';
+    } else if (!['reference', 'textbook', 'workbook', 'primary_source'].includes(normalizedType)) {
+      normalizedType = 'reference';
+    }
+
+    let normalizedStatus = (itemData.status || 'published').toLowerCase();
+    if (!['published', 'draft', 'archived'].includes(normalizedStatus)) {
+      normalizedStatus = 'published';
+    }
+
+    const explicitBytes = Number(itemData.file_size_bytes || itemData.fileSizeBytes) || 0;
+    const parsedBytes = explicitBytes > 0 ? explicitBytes : parseFileSizeToBytes(itemData.fileSize);
+
     const payload = {
       title: itemData.title?.trim(),
-      title_arabic: (itemData.title_arabic || itemData.titleArabic || '').trim() || null,
+      title_arabic: (itemData.title_arabic || itemData.titleArabic || itemData.description || '').trim() || null,
       author: itemData.author?.trim() || 'Faculty of Ilm Essentials',
-      category: itemData.category || 'General',
-      type: itemData.type || 'reference',
-      language: itemData.language || 'Arabic / English',
+      category: itemData.category?.trim() || 'General',
+      type: normalizedType,
+      language: itemData.language?.trim() || 'Arabic / English',
       pages: Number(itemData.pages) || 0,
       storage_path: (itemData.storage_path || itemData.storagePath || itemData.downloadUrl || itemData.externalUrl || '').trim(),
-      file_size_bytes: Number(itemData.file_size_bytes || itemData.fileSizeBytes) || 0,
+      file_size_bytes: parsedBytes,
       is_download_allowed: itemData.is_download_allowed !== undefined ? Boolean(itemData.is_download_allowed) : true,
       featured: Boolean(itemData.featured),
-      status: itemData.status || 'published',
+      status: normalizedStatus,
     };
 
     let result;
@@ -1125,6 +1445,23 @@ export async function saveLibraryItemSupabase(itemData) {
     return { success: true, data: result.data };
   } catch (err) {
     console.error('Failed to save library item to Supabase:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+export async function toggleLibraryFeaturedSupabase(id, currentFeatured) {
+  if (!isSupabaseConfigured || !id) return { success: false, error: 'Invalid ID' };
+  try {
+    const { data, error } = await supabase
+      .from('library_items')
+      .update({ featured: !Boolean(currentFeatured) })
+      .eq('id', id)
+      .select()
+      .single();
+    if (error) throw error;
+    return { success: true, data };
+  } catch (err) {
+    console.error('Failed to toggle library featured status in Supabase:', err);
     return { success: false, error: err.message };
   }
 }
@@ -1154,6 +1491,7 @@ export async function deleteLibraryItemSupabase(id) {
 export function useSupabaseQuotes(includeInactive = false) {
   const [quotes, setQuotes] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState(null);
 
   const fetchQuotes = useCallback(async () => {
@@ -1175,6 +1513,7 @@ export function useSupabaseQuotes(includeInactive = false) {
       const { data, error: sbErr } = await query;
       if (sbErr) throw sbErr;
       setQuotes(data || []);
+      setHasLoaded(true);
       setError(null);
     } catch (err) {
       console.warn('Supabase quotes fetch note:', err.message);
@@ -1204,20 +1543,33 @@ export function useSupabaseQuotes(includeInactive = false) {
     };
   }, [fetchQuotes]);
 
-  return { quotes, loading, error, refetch: fetchQuotes };
+  return { quotes, loading, hasLoaded, error, refetch: fetchQuotes };
 }
 
 /**
- * Mutation: Save / Edit Daily Quote in Supabase
+ * Mutation: Save / Edit Daily Quote in Supabase (enforces CHECK constraint & single-pin exclusivity)
  */
 export async function saveQuoteSupabase(quoteData) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
   try {
+    // PostgreSQL CHECK: type IN ('hadith', 'quran', 'scholar', 'wisdom')
+    let normalizedType = (quoteData.type || 'hadith').toLowerCase();
+    if (normalizedType === 'scholarly') normalizedType = 'scholar';
+    if (!['hadith', 'quran', 'scholar', 'wisdom'].includes(normalizedType)) {
+      normalizedType = 'hadith';
+    }
+
+    const shouldPin = Boolean(quoteData.pinned);
+    if (shouldPin) {
+      // Unpin all other quotes first so at most 1 quote is pinned in DB
+      await supabase.from('daily_quotes').update({ pinned: false }).eq('pinned', true);
+    }
+
     const payload = {
       text: quoteData.text?.trim(),
       source: quoteData.source?.trim() || 'Hadith',
-      type: quoteData.type || 'hadith',
-      pinned: Boolean(quoteData.pinned),
+      type: normalizedType,
+      pinned: shouldPin,
       active: quoteData.active !== undefined ? Boolean(quoteData.active) : true,
     };
 
@@ -1241,6 +1593,29 @@ export async function saveQuoteSupabase(quoteData) {
     return { success: true, data: result.data };
   } catch (err) {
     console.error('Failed to save quote in Supabase:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Mutation: Pin or Unpin a Daily Quote (strictly unpins any previously pinned quote)
+ */
+export async function pinQuoteSupabase(id, shouldPin) {
+  if (!isSupabaseConfigured || !id) return { success: false, error: 'Invalid quote ID' };
+  try {
+    if (shouldPin) {
+      await supabase.from('daily_quotes').update({ pinned: false }).neq('id', id);
+    }
+    const { data, error } = await supabase
+      .from('daily_quotes')
+      .update({ pinned: Boolean(shouldPin) })
+      .eq('id', id)
+      .select()
+      .single();
+    if (error) throw error;
+    return { success: true, data };
+  } catch (err) {
+    console.error('Failed to toggle quote pin in Supabase:', err);
     return { success: false, error: err.message };
   }
 }
@@ -1291,6 +1666,7 @@ export async function deleteQuoteSupabase(id) {
 export function useSupabaseAdmissions() {
   const [applications, setApplications] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState(null);
 
   const fetchApplications = useCallback(async () => {
@@ -1309,6 +1685,7 @@ export function useSupabaseAdmissions() {
 
       if (sbErr) throw sbErr;
       setApplications(data || []);
+      setHasLoaded(true);
       setError(null);
     } catch (err) {
       console.warn('Supabase admissions fetch note:', err.message);
@@ -1338,7 +1715,7 @@ export function useSupabaseAdmissions() {
     };
   }, [fetchApplications]);
 
-  return { applications, loading, error, refetch: fetchApplications };
+  return { applications, loading, hasLoaded, error, refetch: fetchApplications };
 }
 
 /**
@@ -1656,6 +2033,7 @@ export function useSupabasePathways() {
 export function useSupabaseInstructors() {
   const [instructors, setInstructors] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState(null);
 
   const fetchInstructors = useCallback(async () => {
@@ -1671,7 +2049,12 @@ export function useSupabaseInstructors() {
         .order('name', { ascending: true });
 
       if (fetchErr) throw fetchErr;
-      setInstructors((data || []).map(normalizeInstructor));
+      const normalized = (data || []).map(normalizeInstructor);
+      setInstructors(normalized);
+      setHasLoaded(true);
+      try {
+        localStorage.setItem('ilm_admin_instructors', JSON.stringify(normalized));
+      } catch (_) {}
       setError(null);
     } catch (err) {
       console.error('Error fetching Supabase instructors:', err);
@@ -1685,7 +2068,7 @@ export function useSupabaseInstructors() {
     fetchInstructors();
   }, [fetchInstructors]);
 
-  return { instructors, isLoading, error, refetch: fetchInstructors };
+  return { instructors, isLoading, hasLoaded, error, refetch: fetchInstructors };
 }
 
 /**
@@ -1899,15 +2282,56 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
     if (!rawTitle) throw new Error('Course title is required.');
 
     const cleanId = (courseData.id || `crs_${Date.now()}`).trim();
-    const cleanSlug = (courseData.slug || rawTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')).trim();
+    let cleanSlug = (courseData.slug || rawTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')).trim() || cleanId;
+
+    // Prevent unique(slug) collision if a different course already uses this slug
+    const { data: slugOwner } = await supabase
+      .from('courses')
+      .select('id')
+      .eq('slug', cleanSlug)
+      .maybeSingle();
+    if (slugOwner?.id && slugOwner.id !== cleanId) {
+      cleanSlug = `${cleanSlug}-${cleanId.slice(-5).toLowerCase()}`;
+    }
 
     // Pathway mapping
     const pathwayId = (courseData.pathway_id || courseData.category || 'foundations').trim();
 
-    // Instructor mapping
+    // Instructor mapping: resolve by explicit ID, nested object ID, or matching instructor name in DB
     let instructorId = courseData.instructor_id || courseData.instructorId;
     if (!instructorId && typeof courseData.instructor === 'object' && courseData.instructor?.id) {
       instructorId = courseData.instructor.id;
+    }
+    if (!instructorId) {
+      const targetInstName = (
+        typeof courseData.instructor === 'object'
+          ? courseData.instructor?.name
+          : courseData.instructor
+      )?.trim();
+      if (targetInstName) {
+        const { data: dbInsts } = await supabase.from('instructors').select('id, name');
+        const matchedInst = (dbInsts || []).find(
+          (i) => i.name?.toLowerCase() === targetInstName.toLowerCase()
+        );
+        if (matchedInst?.id) {
+          instructorId = matchedInst.id;
+        } else {
+          // Create new instructor record on the fly if admin entered a custom instructor in CreateCourse
+          const newInstId = `inst_${Date.now()}`;
+          const { data: createdInst } = await supabase
+            .from('instructors')
+            .insert({
+              id: newInstId,
+              name: targetInstName,
+              title: (typeof courseData.instructor === 'object' && courseData.instructor?.title) || 'Instructor of Islamic Sciences',
+              bio: (typeof courseData.instructor === 'object' && courseData.instructor?.bio) || null,
+              status: 'Active',
+            })
+            .select('id')
+            .maybeSingle();
+          if (createdInst?.id) instructorId = createdInst.id;
+        }
+      }
     }
     if (!instructorId) {
       instructorId = 'inst_001';
@@ -1915,11 +2339,11 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
 
     // Format normalization: 'hybrid' | 'online' | 'onsite'
     let format = 'online';
-    const rawFormat = (courseData.format || courseData.classCategory || '').toLowerCase();
-    if (rawFormat.includes('onsite') || rawFormat.includes('on-site')) {
-      format = 'onsite';
-    } else if (rawFormat.includes('hybrid')) {
+    const rawFormat = (courseData.classCategory || courseData.format || '').toLowerCase();
+    if (rawFormat.includes('hybrid')) {
       format = 'hybrid';
+    } else if (rawFormat.includes('onsite') || rawFormat.includes('on-site')) {
+      format = 'onsite';
     }
 
     // Status normalization: 'active' | 'upcoming' | 'draft'
@@ -1934,10 +2358,23 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
     if (courseData.tuition_fee !== undefined && courseData.tuition_fee !== null) {
       tuitionFee = Number(courseData.tuition_fee) || 0;
     } else if (typeof courseData.fee === 'string') {
-      const match = courseData.fee.replace(/,/g, '').match(/\d+/);
-      tuitionFee = match ? parseInt(match[0], 10) : 0;
+      if (courseData.fee === 'Ilm Foundations' || courseData.fee.startsWith('Included')) {
+        tuitionFee = 0;
+      } else {
+        const match = courseData.fee.replace(/,/g, '').match(/\d+/);
+        tuitionFee = match ? parseInt(match[0], 10) : 0;
+      }
     } else if (typeof courseData.fee === 'number') {
       tuitionFee = courseData.fee;
+    }
+
+    // Semester numeric extraction ("Semester 2" -> 2)
+    let semNum = 1;
+    if (typeof courseData.semester === 'number') {
+      semNum = courseData.semester || 1;
+    } else if (courseData.semester) {
+      const sMatch = String(courseData.semester).match(/\d+/);
+      if (sMatch) semNum = parseInt(sMatch[0], 10) || 1;
     }
 
     const coursePayload = {
@@ -1951,7 +2388,7 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
       level: courseData.level || 'Beginner',
       tuition_fee: tuitionFee,
       status,
-      semester: parseInt(courseData.semester, 10) || 1,
+      semester: semNum,
     };
 
     // 1. Upsert course record
@@ -1963,7 +2400,7 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
 
     if (courseErr) throw courseErr;
 
-    // 2. Process modules & lessons if provided
+    // 2. Process modules, lessons & quizzes if provided
     const modules = modulesData || courseData.modules || [];
     if (Array.isArray(modules) && modules.length > 0) {
       const persistedModuleIds = [];
@@ -2005,18 +2442,21 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
             const isExistingLesUuid = les.id && UUID_REGEX.test(les.id);
             const lessonId = isExistingLesUuid ? les.id : generateUuid();
 
-            // Sanitize reading_notes by removing any base64 data URLs
-            const rawNotes = les.reading_notes || les.readingNotes || '';
+            const rawNotes = les.reading_notes || les.readingNotes || les.lectureNotes || les.content || '';
             const cleanNotes = sanitizeNoBase64(rawNotes, '');
+
+            const parsedBunny = extractBunnyFromUrl(les.videoUrl);
+            const bunnyLibId = les.bunny_library_id || les.bunnyLibraryId || parsedBunny.libraryId || null;
+            const bunnyGuid = les.bunny_video_guid || les.bunnyVideoGuid || parsedBunny.videoGuid || null;
 
             const lesPayload = {
               id: lessonId,
               module_id: savedMod.id,
               title: rawLesTitle,
               display_order: lesIdx + 1,
-              duration_minutes: parseInt(les.duration_minutes || les.duration, 10) || 0,
-              bunny_library_id: les.bunny_library_id || les.bunnyLibraryId || null,
-              bunny_video_guid: les.bunny_video_guid || les.bunnyVideoGuid || null,
+              duration_minutes: parseInt(String(les.duration_minutes || les.duration || '0').replace(/\D/g, ''), 10) || 0,
+              bunny_library_id: bunnyLibId,
+              bunny_video_guid: bunnyGuid,
               reading_notes: cleanNotes || null,
             };
 
@@ -2032,29 +2472,77 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
             }
 
             persistedLessonIds.push(savedLes.id);
+
+            // Sync lesson quiz questions if present
+            if (Array.isArray(les.quizQuestions)) {
+              if (les.quizQuestions.length > 0) {
+                const passingPct = parseInt(String(les.passingScore || '70').replace(/\D/g, ''), 10) || 70;
+                const { data: existingQuiz } = await supabase
+                  .from('lesson_quizzes')
+                  .select('id')
+                  .eq('lesson_id', savedLes.id)
+                  .maybeSingle();
+
+                let quizId = existingQuiz?.id;
+                if (quizId) {
+                  await supabase.from('lesson_quizzes').update({ passing_score_percentage: passingPct }).eq('id', quizId);
+                } else {
+                  const { data: createdQuiz } = await supabase
+                    .from('lesson_quizzes')
+                    .insert({ lesson_id: savedLes.id, passing_score_percentage: passingPct })
+                    .select('id')
+                    .maybeSingle();
+                  quizId = createdQuiz?.id;
+                }
+
+                if (quizId) {
+                  await supabase.from('quiz_questions').delete().eq('quiz_id', quizId);
+                  const qRows = les.quizQuestions
+                    .filter((q) => q && (q.question || q.question_text))
+                    .map((q, qIdx) => ({
+                      quiz_id: quizId,
+                      question_text: (q.question || q.question_text || '').trim(),
+                      options: Array.isArray(q.options) ? q.options : [],
+                      correct_option_index: Number(q.correctIndex ?? q.correct_option_index ?? 0),
+                      explanation: q.explanation || null,
+                      display_order: qIdx + 1,
+                    }));
+                  if (qRows.length > 0) {
+                    await supabase.from('quiz_questions').insert(qRows);
+                  }
+                }
+              } else {
+                await supabase.from('lesson_quizzes').delete().eq('lesson_id', savedLes.id);
+              }
+            }
           }
 
           // Clean up deleted/orphaned lessons within this module
           if (persistedLessonIds.length > 0) {
-            const { error: pruneLesErr } = await supabase
+            await supabase
               .from('lessons')
               .delete()
               .eq('module_id', savedMod.id)
               .not('id', 'in', `(${persistedLessonIds.join(',')})`);
-            if (pruneLesErr) console.warn('Lesson prune notice:', pruneLesErr);
+          } else {
+            await supabase.from('lessons').delete().eq('module_id', savedMod.id);
           }
         }
       }
 
       // Clean up deleted/orphaned modules for this course
       if (persistedModuleIds.length > 0) {
-        const { error: pruneModErr } = await supabase
+        await supabase
           .from('modules')
           .delete()
           .eq('course_id', cleanId)
           .not('id', 'in', `(${persistedModuleIds.join(',')})`);
-        if (pruneModErr) console.warn('Module prune notice:', pruneModErr);
       }
+    }
+
+    // 3. Sync student enrollments if enrolledStudentIds were supplied
+    if (Array.isArray(courseData.enrolledStudentIds)) {
+      await syncCourseEnrollmentsSupabase(cleanId, pathwayId, null, courseData.enrolledStudentIds);
     }
 
     return { success: true, data: courseRow };
@@ -2131,6 +2619,197 @@ export async function updateCourseStatusSupabase(courseId, newStatus) {
     return { success: true, data };
   } catch (err) {
     console.error('Failed to update course status in Supabase:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Mutation: Delete a Student Account from Supabase Auth & PostgreSQL
+ */
+export async function deleteStudentSupabase(studentId, studentEmail = '') {
+  if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
+  try {
+    const { data, error } = await supabase.functions.invoke('provision-student', {
+      body: {
+        action: 'delete',
+        id: studentId,
+        email: studentEmail,
+      },
+    });
+    if (error) throw error;
+    if (data?.error) throw new Error(data.error);
+    return { success: true, data };
+  } catch (err) {
+    console.error('Failed to delete student from Supabase:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Mutation: Toggle Individual Student Video Restriction in PostgreSQL
+ */
+export async function setStudentVideoRestrictionSupabase(studentId, isRestricted) {
+  if (!isSupabaseConfigured || !studentId) return { success: false, error: 'Invalid student ID' };
+  try {
+    if (!UUID_REGEX.test(String(studentId))) {
+      return { success: false, error: 'Non-UUID student ID' };
+    }
+    const { data, error } = await supabase
+      .from('students')
+      .update({ is_video_restricted: Boolean(isRestricted) })
+      .eq('id', studentId)
+      .select()
+      .single();
+    if (error) throw error;
+    return { success: true, data };
+  } catch (err) {
+    console.error('Failed to update student video restriction in Supabase:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Mutation: Bulk Update Student Video Restriction in PostgreSQL
+ */
+export async function bulkSetStudentVideoRestrictionSupabase(studentIds = [], isRestricted = true) {
+  if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
+  try {
+    const validUuids = (studentIds || []).filter((id) => UUID_REGEX.test(String(id)));
+    if (validUuids.length === 0) return { success: true, count: 0 };
+    const { error } = await supabase
+      .from('students')
+      .update({ is_video_restricted: Boolean(isRestricted) })
+      .in('id', validUuids);
+    if (error) throw error;
+    return { success: true, count: validUuids.length };
+  } catch (err) {
+    console.error('Failed to bulk update video restriction in Supabase:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Mutation: Sync Enrolled Students Roster for a Single Course in public.enrollments
+ */
+export async function syncCourseEnrollmentsSupabase(courseId, pathwayId = null, cohortId = null, studentIds = []) {
+  if (!isSupabaseConfigured || !courseId) return { success: false, error: 'Invalid course ID' };
+  try {
+    const validStudentIds = Array.from(
+      new Set((studentIds || []).filter((sid) => UUID_REGEX.test(String(sid))))
+    );
+
+    // Resolve course pathway_id & active batch if not passed
+    let resolvedPathwayId = pathwayId;
+    if (!resolvedPathwayId) {
+      const { data: crsRow } = await supabase.from('courses').select('pathway_id').eq('id', courseId).maybeSingle();
+      resolvedPathwayId = crsRow?.pathway_id || 'foundations';
+    }
+
+    let fallbackCohortId = cohortId;
+    if (!fallbackCohortId) {
+      const { data: bRow } = await supabase
+        .from('batches')
+        .select('id')
+        .eq('pathway_id', resolvedPathwayId)
+        .eq('status', 'active')
+        .limit(1)
+        .maybeSingle();
+      fallbackCohortId = bRow?.id || 'foundations_sem1';
+    }
+
+    // Lookup students' own cohort_id so FK to batches(id) is always accurate
+    let studentCohortMap = {};
+    if (validStudentIds.length > 0) {
+      const { data: stdRows } = await supabase
+        .from('students')
+        .select('id, cohort_id')
+        .in('id', validStudentIds);
+      (stdRows || []).forEach((s) => {
+        if (s.cohort_id) studentCohortMap[s.id] = s.cohort_id;
+      });
+    }
+
+    // Remove students no longer in roster for this course
+    if (validStudentIds.length === 0) {
+      await supabase.from('enrollments').delete().eq('course_id', courseId);
+    } else {
+      await supabase
+        .from('enrollments')
+        .delete()
+        .eq('course_id', courseId)
+        .not('student_id', 'in', `(${validStudentIds.join(',')})`);
+
+      const rows = validStudentIds.map((sid) => ({
+        student_id: sid,
+        course_id: courseId,
+        pathway_id: resolvedPathwayId,
+        cohort_id: cohortId || studentCohortMap[sid] || fallbackCohortId,
+        status: 'active',
+      }));
+
+      const { error: upErr } = await supabase
+        .from('enrollments')
+        .upsert(rows, { onConflict: 'student_id,course_id,cohort_id' });
+      if (upErr) throw upErr;
+    }
+
+    return { success: true, enrolledCount: validStudentIds.length };
+  } catch (err) {
+    console.error('Failed to sync course enrollments in Supabase:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Mutation: Sync All Course Enrollments for a Single Student in public.enrollments
+ */
+export async function syncStudentEnrollmentsSupabase({
+  studentId,
+  pathwayId = 'foundations',
+  cohortId = 'foundations_sem1',
+  courseIds = [],
+}) {
+  if (!isSupabaseConfigured || !UUID_REGEX.test(String(studentId || ''))) {
+    return { success: false, error: 'Valid student UUID required' };
+  }
+  try {
+    const cleanCourseIds = Array.from(new Set((courseIds || []).filter(Boolean)));
+    if (cleanCourseIds.length === 0) {
+      await supabase.from('enrollments').delete().eq('student_id', studentId);
+      return { success: true, count: 0 };
+    }
+
+    // Look up pathway_id for each course
+    const { data: crsRows } = await supabase
+      .from('courses')
+      .select('id, pathway_id')
+      .in('id', cleanCourseIds);
+    const coursePathwayMap = {};
+    (crsRows || []).forEach((c) => {
+      coursePathwayMap[c.id] = c.pathway_id || pathwayId;
+    });
+
+    await supabase
+      .from('enrollments')
+      .delete()
+      .eq('student_id', studentId)
+      .not('course_id', 'in', `(${cleanCourseIds.map((id) => `"${id}"`).join(',')})`);
+
+    const rows = cleanCourseIds.map((cid) => ({
+      student_id: studentId,
+      course_id: cid,
+      pathway_id: coursePathwayMap[cid] || pathwayId,
+      cohort_id: cohortId || 'foundations_sem1',
+      status: 'active',
+    }));
+
+    const { error } = await supabase
+      .from('enrollments')
+      .upsert(rows, { onConflict: 'student_id,course_id,cohort_id' });
+    if (error) throw error;
+    return { success: true, count: rows.length };
+  } catch (err) {
+    console.error('Failed to sync student enrollments in Supabase:', err);
     return { success: false, error: err.message };
   }
 }

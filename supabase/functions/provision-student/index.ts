@@ -67,6 +67,7 @@ serve(async (req) => {
 
     const payload = await req.json();
     const {
+      action,
       id,
       email,
       password,
@@ -102,6 +103,42 @@ serve(async (req) => {
       targetAuthUser = listRes.data?.users?.find(
         (u) => (u.email || "").toLowerCase() === cleanEmail
       ) ?? null;
+    }
+
+    // Handle student deletion action (removes from public.students + auth.users)
+    if (action === "delete") {
+      const targetId = targetAuthUser?.id || (id && UUID_REGEX.test(String(id)) ? String(id) : null);
+      if (!targetId && !cleanEmail) {
+        return new Response(JSON.stringify({ error: "Valid student ID or email required for deletion." }), {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const { data: targetProfile } = targetId
+        ? await supabaseAdmin.from("students").select("id, role").eq("id", targetId).maybeSingle()
+        : await supabaseAdmin.from("students").select("id, role").eq("email", cleanEmail).maybeSingle();
+
+      if (targetAuthUser?.app_metadata?.role === "admin" || targetProfile?.role === "admin") {
+        return new Response(JSON.stringify({ error: "Cannot delete administrator account." }), {
+          status: 403,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const finalDeleteId = targetId || targetProfile?.id;
+      if (finalDeleteId) {
+        await supabaseAdmin.from("students").delete().eq("id", finalDeleteId);
+      }
+      if (targetAuthUser?.id) {
+        const { error: delAuthErr } = await supabaseAdmin.auth.admin.deleteUser(targetAuthUser.id);
+        if (delAuthErr) throw delAuthErr;
+      }
+
+      return new Response(
+        JSON.stringify({ success: true, deletedId: finalDeleteId || targetAuthUser?.id }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
     }
 
     let passwordUpdated = false;

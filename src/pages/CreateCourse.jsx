@@ -73,7 +73,14 @@ import {
   getAllPathways,
   savePathway,
 } from '../services/courseStorage';
-import { saveCourseSupabase } from '../hooks/useSupabaseData';
+import {
+  saveCourseSupabase,
+  savePathwaySupabase,
+  useSupabaseCourses,
+  useSupabaseStudents,
+  useSupabasePathways,
+  useSupabaseInstructors,
+} from '../hooks/useSupabaseData';
 import { DEFAULT_BUNNY_VIDEO_URL } from '../data/mockData';
 import logoWhite from '../assets/logo-white.png';
 
@@ -230,13 +237,41 @@ export default function CreateCourse() {
   const [isExitModalOpen, setIsExitModalOpen] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
 
-  // Student Enrollment State (Defaults to Foundations cohort students for main program)
+  // Live Supabase hooks for Courses, Students, Pathways, and Faculty Instructors
+  const { courses: sbCourses, hasLoaded: sbCoursesLoaded } = useSupabaseCourses();
+  const { students: sbStudents, hasLoaded: sbStudentsLoaded, refetch: refetchSbStudents } = useSupabaseStudents();
+  const { pathways: sbPathways, hasLoaded: sbPathwaysLoaded, refetch: refetchSbPathways } = useSupabasePathways();
+  const { instructors: sbInstructors, hasLoaded: sbInstructorsLoaded } = useSupabaseInstructors();
+
+  const facultyChoices = useMemo(() => {
+    if (sbInstructorsLoaded && Array.isArray(sbInstructors) && sbInstructors.length > 0) {
+      return sbInstructors;
+    }
+    return PRESET_INSTRUCTORS;
+  }, [sbInstructors, sbInstructorsLoaded]);
+
+  // Student Enrollment State (Synced from PostgreSQL)
   const [allStudents, setAllStudents] = useState(() => getAllStudents());
-  const [selectedStudentIds, setSelectedStudentIds] = useState(() => {
-    return getAllStudents()
-      .filter((s) => s.program.includes('Foundations'))
-      .map((s) => s.id);
-  });
+  const [selectedStudentIds, setSelectedStudentIds] = useState([]);
+  const [hasInitializedEditCourse, setHasInitializedEditCourse] = useState(false);
+
+  useEffect(() => {
+    if (sbStudentsLoaded && Array.isArray(sbStudents)) {
+      const mapped = sbStudents.map((s) => ({
+        id: s.id,
+        name: s.name,
+        email: s.email,
+        phone: s.phone || '',
+        format: s.format || 'online',
+        cohort_id: s.cohort_id,
+        program: s.cohort_id === 'foundations_sem1' ? 'Ilm Foundations' : 'Ilm Intensives',
+      }));
+      setAllStudents(mapped);
+      if (!isEditMode && selectedStudentIds.length === 0 && (queryCategory || 'foundations') === 'foundations') {
+        setSelectedStudentIds(mapped.filter((s) => s.cohort_id === 'foundations_sem1').map((s) => s.id));
+      }
+    }
+  }, [sbStudents, sbStudentsLoaded, isEditMode, queryCategory]);
   const [studentSearchTerm, setStudentSearchTerm] = useState('');
   const [isAddStudentOpen, setIsAddStudentOpen] = useState(false);
   const [newStudentData, setNewStudentData] = useState({
@@ -262,8 +297,13 @@ export default function CreateCourse() {
     description: '',
   });
 
-  // Dynamic Academic Pathways State
+  // Dynamic Academic Pathways State (Synced from PostgreSQL)
   const [pathways, setPathways] = useState(() => getAllPathways());
+  useEffect(() => {
+    if (sbPathwaysLoaded && Array.isArray(sbPathways)) {
+      setPathways(sbPathways);
+    }
+  }, [sbPathways, sbPathwaysLoaded]);
   const [isPathwayModalOpen, setIsPathwayModalOpen] = useState(false);
   const [pathwayForm, setPathwayForm] = useState({
     name: '',
@@ -280,7 +320,7 @@ export default function CreateCourse() {
   });
   const [pathwayFormError, setPathwayFormError] = useState('');
 
-  const handleCreatePathway = (e) => {
+  const handleCreatePathway = async (e) => {
     e.preventDefault();
     if (!pathwayForm.name.trim()) {
       setPathwayFormError('Pathway name is required.');
@@ -288,13 +328,23 @@ export default function CreateCourse() {
     }
     const isMultiSem = pathwayForm.programStructure === 'multi_semester' || pathwayForm.type === 'cohort';
     const feeVal = Number(pathwayForm.defaultTuitionFee) || Number(pathwayForm.semesterFee) || 30000;
-    const created = savePathway({
+    const slug = pathwayForm.name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const payload = {
       ...pathwayForm,
+      id: slug,
+      slug,
+      academic_year: Number(formData.academic_year) || 2026,
       defaultTuitionFee: isMultiSem ? feeVal : (pathwayForm.defaultTuitionFee || 0),
       semesterFee: isMultiSem ? feeVal : null,
       tuitionModel: isMultiSem ? 'bundled' : 'per_course',
-      slug: pathwayForm.name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-'),
-    });
+    };
+    const sbRes = await savePathwaySupabase(payload);
+    if (!sbRes.success) {
+      setPathwayFormError(sbRes.error || 'Failed to save pathway to database.');
+      return;
+    }
+    if (refetchSbPathways) await refetchSbPathways();
+    const created = savePathway(payload);
     const refreshed = getAllPathways();
     setPathways(refreshed);
     setFormData((prev) => ({
@@ -431,65 +481,87 @@ export default function CreateCourse() {
 
   const [formErrors, setFormErrors] = useState({});
 
-  // Load existing course if in EDIT mode
+  // Load existing course from PostgreSQL (falling back to local cache) if in EDIT mode
   useEffect(() => {
-    if (isEditMode && id) {
-      const existing = getCourseDetailById(id);
-      if (existing) {
-        const isFoundations = existing.category === 'foundations';
-        const existingClassCat =
-          existing.classCategory ||
-          (existing.format === 'on-site' || existing.format === 'onsite'
-            ? 'onsite'
-            : existing.format === 'hybrid'
-            ? 'hybrid'
-            : 'online');
+    if (!isEditMode || !id || hasInitializedEditCourse) return;
+    if (!sbCoursesLoaded) return;
 
-        setFormData({
-          title: existing.title || '',
-          subtitle: existing.subtitle || '',
-          category: existing.category || 'foundations',
-          semester: existing.semester ? (typeof existing.semester === 'number' ? `Semester ${existing.semester}` : existing.semester) : 'Semester 1',
-          format: existing.format || (existingClassCat === 'onsite' ? 'on-site' : (existingClassCat === 'hybrid' ? 'hybrid' : 'live-online')),
-          classCategory: existingClassCat,
-          level: existing.level || 'Beginner',
-          description: existing.description || '',
-          color: existing.color || '#0B4A3F',
-          instructorType: PRESET_INSTRUCTORS.some((i) => i.name === existing.instructor?.name) ? 'preset' : 'custom',
-          selectedPresetInstructor: existing.instructor?.name || PRESET_INSTRUCTORS[0].name,
-          customInstructorName: existing.instructor?.name || '',
-          customInstructorTitle: existing.instructor?.title || '',
-          customInstructorBio: existing.instructor?.bio || '',
-          startDate: existing.startDate || todayStr,
-          endDate: existing.endDate || defaultEndStr,
-          duration: existing.duration || '8 Weeks',
-          selectedDays: ['Tue', 'Thu'],
-          startTime: '06:00 PM',
-          endTime: '08:30 PM',
-          scheduleNotes: existing.schedule || 'Tuesdays & Thursdays, 6:00 PM – 8:30 PM PKT',
-          meetingLink: existing.meetingLink || 'https://meet.google.com/ilm-foundations-live',
-          meetingPlatform: existing.meetingPlatform || 'Google Meet',
-          meetingPasscode: existing.meetingPasscode || '',
-          meetingInstructions: existing.meetingInstructions || 'Meeting link activates 10 minutes prior to scheduled session.',
-          campusLocation: existing.campusLocation || 'Ilm Essentials Lahore Campus, DHA Phase 6, Lahore',
-          campusRoom: existing.campusRoom || 'Executive Lecture Hall 3 (2nd Floor)',
-          venue: existing.venue || (existingClassCat === 'online' ? 'Live Online via Google Meet' : 'DHA Phase 6 Campus, Lahore'),
-          fee: isFoundations ? 'Ilm Foundations' : (existing.fee || 'PKR 30,000'),
-          capacity: existing.capacity || (isFoundations ? 150 : 100),
-          status: existing.status || 'Active',
-          learningObjectives: existing.learningObjectives || [],
-          resources: existing.resources || [],
-          modules: existing.modules || [],
-        });
-
-        // Load enrolled students for this course in edit mode
-        const existingStudentIds = getCourseEnrolledStudentIds(id, existing.category);
-        if (Array.isArray(existingStudentIds) && existingStudentIds.length > 0) {
-          setSelectedStudentIds(existingStudentIds);
+    const sbMatch = Array.isArray(sbCourses) ? sbCourses.find((c) => c.id === id) : null;
+    const localExisting = getCourseDetailById(id);
+    const existing = sbMatch
+      ? {
+          ...(localExisting || {}),
+          ...sbMatch,
+          instructor: sbMatch.instructorObj || {
+            id: sbMatch.instructor_id,
+            name: sbMatch.instructor,
+            title: localExisting?.instructor?.title || 'Instructor of Islamic Sciences',
+            bio: localExisting?.instructor?.bio || '',
+          },
+          modules: Array.isArray(sbMatch.modules) && sbMatch.modules.length > 0
+            ? sbMatch.modules
+            : (localExisting?.modules || []),
         }
-      }
+      : localExisting;
+
+    if (existing) {
+      const isFoundations = existing.category === 'foundations';
+      const existingClassCat =
+        existing.classCategory ||
+        (existing.format === 'on-site' || existing.format === 'onsite'
+          ? 'onsite'
+          : existing.format === 'hybrid'
+          ? 'hybrid'
+          : 'online');
+
+      const instName = existing.instructor?.name || (typeof existing.instructor === 'string' ? existing.instructor : '');
+      const matchesFacultyList = facultyChoices.some((i) => i.name === instName);
+
+      setFormData({
+        title: existing.title || '',
+        subtitle: existing.subtitle || '',
+        category: existing.category || 'foundations',
+        semester: existing.semester ? (typeof existing.semester === 'number' ? `Semester ${existing.semester}` : existing.semester) : 'Semester 1',
+        academic_year: Number(existing.academic_year || existing.year || 2026),
+        format: existing.format || (existingClassCat === 'onsite' ? 'on-site' : (existingClassCat === 'hybrid' ? 'hybrid' : 'live-online')),
+        classCategory: existingClassCat,
+        level: existing.level || 'Beginner',
+        description: existing.description || '',
+        color: existing.color || '#0B4A3F',
+        instructorType: matchesFacultyList ? 'preset' : 'custom',
+        selectedPresetInstructor: matchesFacultyList ? instName : (facultyChoices[0]?.name || PRESET_INSTRUCTORS[0].name),
+        customInstructorName: instName,
+        customInstructorTitle: existing.instructor?.title || '',
+        customInstructorBio: existing.instructor?.bio || '',
+        startDate: existing.startDate || todayStr,
+        endDate: existing.endDate || defaultEndStr,
+        duration: existing.duration || '8 Weeks',
+        selectedDays: ['Tue', 'Thu'],
+        startTime: '06:00 PM',
+        endTime: '08:30 PM',
+        scheduleNotes: existing.schedule || 'Tuesdays & Thursdays, 6:00 PM – 8:30 PM PKT',
+        meetingLink: existing.meetingLink || 'https://meet.google.com/ilm-foundations-live',
+        meetingPlatform: existing.meetingPlatform || 'Google Meet',
+        meetingPasscode: existing.meetingPasscode || '',
+        meetingInstructions: existing.meetingInstructions || 'Meeting link activates 10 minutes prior to scheduled session.',
+        campusLocation: existing.campusLocation || 'Ilm Essentials Lahore Campus, DHA Phase 6, Lahore',
+        campusRoom: existing.campusRoom || 'Executive Lecture Hall 3 (2nd Floor)',
+        venue: existing.venue || (existingClassCat === 'online' ? 'Live Online via Google Meet' : 'DHA Phase 6 Campus, Lahore'),
+        fee: isFoundations ? 'Ilm Foundations' : (existing.fee || 'PKR 30,000'),
+        capacity: existing.capacity || (isFoundations ? 150 : 100),
+        status: existing.status || 'Active',
+        learningObjectives: existing.learningObjectives || [],
+        resources: existing.resources || [],
+        modules: existing.modules || [],
+      });
+
+      const existingStudentIds = Array.isArray(sbMatch?.enrolledStudentIds)
+        ? sbMatch.enrolledStudentIds
+        : getCourseEnrolledStudentIds(id, existing.category);
+      setSelectedStudentIds(existingStudentIds || []);
+      setHasInitializedEditCourse(true);
     }
-  }, [isEditMode, id, todayStr, defaultEndStr]);
+  }, [isEditMode, id, sbCourses, sbCoursesLoaded, facultyChoices, hasInitializedEditCourse, todayStr, defaultEndStr]);
 
   // Adjust tuition & capacity automatically based on Pathway
   useEffect(() => {
@@ -551,7 +623,8 @@ export default function CreateCourse() {
   const activeInstructor = useMemo(() => {
     if (formData.instructorType === 'preset') {
       return (
-        PRESET_INSTRUCTORS.find((i) => i.name === formData.selectedPresetInstructor) ||
+        facultyChoices.find((i) => i.name === formData.selectedPresetInstructor) ||
+        facultyChoices[0] ||
         PRESET_INSTRUCTORS[0]
       );
     }
@@ -560,7 +633,7 @@ export default function CreateCourse() {
       title: formData.customInstructorTitle || 'Instructor of Islamic Sciences',
       bio: formData.customInstructorBio || 'Specialized scholar at Ilm Essentials.',
     };
-  }, [formData.instructorType, formData.selectedPresetInstructor, formData.customInstructorName, formData.customInstructorTitle, formData.customInstructorBio]);
+  }, [facultyChoices, formData.instructorType, formData.selectedPresetInstructor, formData.customInstructorName, formData.customInstructorTitle, formData.customInstructorBio]);
 
   // Schedule Days Toggle
   const toggleScheduleDay = (day) => {
@@ -638,19 +711,21 @@ export default function CreateCourse() {
     setSelectedStudentIds((prev) => prev.filter((sId) => !visibleIds.has(sId)));
   };
 
-  const handleAddNewStudentToCourse = (e) => {
+  const handleAddNewStudentToCourse = async (e) => {
     e.preventDefault();
     if (!newStudentData.name.trim() || !newStudentData.email.trim()) {
       alert('Please enter student full name and email.');
       return;
     }
-    const created = saveStudent({
+    const created = await saveStudent({
       ...newStudentData,
+      cohort_id: formData.category === 'foundations' ? 'foundations_sem1' : 'cohort_2026',
       program: formData.category === 'foundations' ? 'Ilm Foundations' : 'Ilm Intensives',
-      semester: 'Cohort 2026',
+      semester: formData.semester || 'Semester 1',
     });
-    setAllStudents((prev) => [created, ...prev]);
-    setSelectedStudentIds((prev) => [...prev, created.id]);
+    if (refetchSbStudents) await refetchSbStudents();
+    setAllStudents((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
+    setSelectedStudentIds((prev) => Array.from(new Set([...prev, created.id])));
     setIsDirty(true);
     setIsAddStudentOpen(false);
     setNewStudentData({
@@ -1635,7 +1710,7 @@ export default function CreateCourse() {
                         onChange={(e) => updateFormField('selectedPresetInstructor', e.target.value)}
                         className="w-full px-4 py-3 border border-sand-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                       >
-                        {PRESET_INSTRUCTORS.map((inst) => (
+                        {facultyChoices.map((inst) => (
                           <option key={inst.name} value={inst.name}>
                             {inst.name} — {inst.title}
                           </option>

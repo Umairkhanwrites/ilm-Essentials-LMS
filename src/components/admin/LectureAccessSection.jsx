@@ -36,16 +36,53 @@ import {
   getStoredAcademicYears,
 } from '../../services/courseStorage';
 import {
+  useSupabaseCourses,
+  useSupabaseStudents,
+  useSupabasePathways,
   useSupabaseAccessOverrides,
   setLessonAccessOverrideSupabase,
+  setBulkLessonAccessOverridesSupabase,
 } from '../../hooks/useSupabaseData';
 import { isSupabaseConfigured } from '../../services/supabase';
 import MinimalDropdown from './MinimalDropdown';
 
-export default function LectureAccessSection({ onShowToast, initialAcademicYear = 2026, availableYears = [] }) {
-  const allCourses = useMemo(() => getAllCourses(), []);
-  const allStudents = useMemo(() => getAllStudents(), []);
-  const allPathways = useMemo(() => getAllPathways(), []);
+export default function LectureAccessSection({
+  onShowToast,
+  initialAcademicYear = 2026,
+  availableYears = [],
+  coursesProp = null,
+  studentsProp = null,
+  pathwaysProp = null,
+  onOverridesChanged = null,
+}) {
+  const { courses: sbCourses, hasLoaded: sbCoursesLoaded } = useSupabaseCourses();
+  const { students: sbStudents, hasLoaded: sbStudentsLoaded } = useSupabaseStudents();
+  const { pathways: sbPathways, hasLoaded: sbPathwaysLoaded } = useSupabasePathways();
+
+  const allCourses = useMemo(() => {
+    if (Array.isArray(coursesProp) && coursesProp.length > 0) return coursesProp;
+    if (sbCoursesLoaded) return sbCourses;
+    return getAllCourses();
+  }, [coursesProp, sbCourses, sbCoursesLoaded]);
+
+  const allStudents = useMemo(() => {
+    if (Array.isArray(studentsProp)) return studentsProp;
+    if (sbStudentsLoaded) {
+      return sbStudents.map((s) => ({
+        id: s.id,
+        name: s.name,
+        email: s.email,
+        program: s.cohort_id === 'foundations_sem1' ? 'Ilm Foundations' : 'Ilm Intensives',
+      }));
+    }
+    return [];
+  }, [studentsProp, sbStudents, sbStudentsLoaded]);
+
+  const allPathways = useMemo(() => {
+    if (Array.isArray(pathwaysProp) && pathwaysProp.length > 0) return pathwaysProp;
+    if (sbPathwaysLoaded) return sbPathways;
+    return getAllPathways();
+  }, [pathwaysProp, sbPathways, sbPathwaysLoaded]);
 
   // Academic Year Filter
   const [selectedAcademicYear, setSelectedAcademicYear] = useState(() => initialAcademicYear || 2026);
@@ -129,23 +166,21 @@ export default function LectureAccessSection({ onShowToast, initialAcademicYear 
   const [editingNoteStudentId, setEditingNoteStudentId] = useState(null);
   const [noteDraft, setNoteDraft] = useState('');
 
-  // Overrides list for active lesson
-  const [lessonOverrides, setLessonOverrides] = useState([]);
-  const [totalOverridesCount, setTotalOverridesCount] = useState(0);
+  // Live Supabase Overrides Hook (fetches ALL overrides across platform for accurate total count + course filtering)
+  const {
+    overridesMap: sbOverridesMap,
+    activeCount: totalOverridesCount,
+    refetch: refetchSbOverrides,
+  } = useSupabaseAccessOverrides();
 
-  // Live Supabase Overrides Hook
-  const { overrides: sbOverrides, overridesMap: sbOverridesMap, refetch: refetchSbOverrides } = useSupabaseAccessOverrides(selectedCourseId);
-
-  useEffect(() => {
-    if (Array.isArray(sbOverrides) && sbOverrides.length > 0) {
-      setTotalOverridesCount(sbOverrides.length);
-    }
-  }, [sbOverrides]);
-
-  // Active course details with modules & lessons
+  // Active course details with live PostgreSQL modules & lessons
   const activeCourse = useMemo(() => {
     if (!selectedCourseId) return null;
-    return getCourseDetailById(selectedCourseId) || allCourses.find((c) => c.id === selectedCourseId);
+    const matched = allCourses.find((c) => c.id === selectedCourseId);
+    if (matched && Array.isArray(matched.modules) && matched.modules.length > 0) {
+      return matched;
+    }
+    return getCourseDetailById(selectedCourseId) || matched || null;
   }, [selectedCourseId, allCourses]);
 
   // Flatten all lessons from active course modules
@@ -197,26 +232,6 @@ export default function LectureAccessSection({ onShowToast, initialAcademicYear 
     }
   }, [courseLessons, selectedLessonId]);
 
-  // Reload overrides when selected lesson changes
-  const reloadOverrides = () => {
-    if (selectedLessonId) {
-      setLessonOverrides(getLessonAccessOverrides(selectedLessonId));
-    } else {
-      setLessonOverrides([]);
-    }
-    setTotalOverridesCount(getActiveAccessOverridesCount());
-  };
-
-  useEffect(() => {
-    reloadOverrides();
-  }, [selectedLessonId]);
-
-  useEffect(() => {
-    const handleUpdate = () => reloadOverrides();
-    window.addEventListener('ilm-lesson-access-updated', handleUpdate);
-    return () => window.removeEventListener('ilm-lesson-access-updated', handleUpdate);
-  }, [selectedLessonId]);
-
   // Close cohort menu when clicking outside
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -232,23 +247,20 @@ export default function LectureAccessSection({ onShowToast, initialAcademicYear 
     return courseLessons.find((l) => l.id === selectedLessonId) || courseLessons[0] || null;
   }, [courseLessons, selectedLessonId]);
 
-  // Map of studentId -> override record (merges Supabase live overrides with local cache)
+  // Map of studentId -> live PostgreSQL override record for the selected lesson
   const overridesMap = useMemo(() => {
     const map = {};
-    lessonOverrides.forEach((o) => {
-      map[o.studentId] = o;
-    });
-
-    if (sbOverridesMap) {
+    if (sbOverridesMap && selectedLessonId) {
       Object.values(sbOverridesMap).forEach((o) => {
         const matchesLesson =
-          !selectedLessonId ||
           o.lesson_id === selectedLessonId ||
-          o.lessonTitle === activeLesson?.title;
+          (activeLesson?.title && o.lessonTitle === activeLesson.title);
 
         if (matchesLesson) {
-          const mappedKey = o.student_id;
-          map[mappedKey] = {
+          const expiryDateFormatted = o.expires_at
+            ? new Date(o.expires_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+            : null;
+          map[o.student_id] = {
             id: o.id,
             studentId: o.student_id,
             studentName: o.studentName,
@@ -256,6 +268,7 @@ export default function LectureAccessSection({ onShowToast, initialAcademicYear 
             lessonId: o.lesson_id,
             status: o.effectiveStatus || o.status,
             expiresAt: o.expires_at,
+            expiryDateFormatted,
             durationType: o.expires_at ? '7_days' : 'lifetime',
             reason: o.reason,
           };
@@ -263,7 +276,7 @@ export default function LectureAccessSection({ onShowToast, initialAcademicYear 
       });
     }
     return map;
-  }, [lessonOverrides, sbOverridesMap, selectedLessonId, activeLesson]);
+  }, [sbOverridesMap, selectedLessonId, activeLesson]);
 
   // Filter students based on search and status
   const filteredStudents = useMemo(() => {
@@ -305,6 +318,7 @@ export default function LectureAccessSection({ onShowToast, initialAcademicYear 
           adminName: 'Administrator',
         });
         if (refetchSbOverrides) await refetchSbOverrides();
+        if (onOverridesChanged) await onOverridesChanged();
       } catch (sbErr) {
         console.warn('Supabase access override notice:', sbErr);
       }
@@ -323,8 +337,6 @@ export default function LectureAccessSection({ onShowToast, initialAcademicYear 
       reason: customReason,
       adminName: 'Administrator',
     });
-
-    reloadOverrides();
 
     if (onShowToast) {
       if (newStatus === 'granted') {
@@ -345,20 +357,18 @@ export default function LectureAccessSection({ onShowToast, initialAcademicYear 
 
     if (isSupabaseConfigured) {
       try {
-        for (const std of filteredStudents) {
-          await setLessonAccessOverrideSupabase({
-            studentId: std.id,
-            studentEmail: std.email,
-            courseId: activeCourse.id,
-            lessonId: activeLesson.id,
-            lessonTitle: activeLesson.title,
-            status: newStatus,
-            durationType,
-            reason,
-            adminName: 'Administrator',
-          });
-        }
+        await setBulkLessonAccessOverridesSupabase({
+          studentIds: filteredStudents.map((s) => s.id),
+          courseId: activeCourse.id,
+          lessonId: activeLesson.id,
+          lessonTitle: activeLesson.title,
+          status: newStatus,
+          durationType,
+          reason,
+          adminName: 'Administrator',
+        });
         if (refetchSbOverrides) await refetchSbOverrides();
+        if (onOverridesChanged) await onOverridesChanged();
       } catch (sbErr) {
         console.warn('Supabase bulk access override notice:', sbErr);
       }
@@ -375,8 +385,6 @@ export default function LectureAccessSection({ onShowToast, initialAcademicYear 
       reason,
       adminName: 'Administrator',
     });
-
-    reloadOverrides();
 
     if (onShowToast) {
       if (newStatus === 'granted') {

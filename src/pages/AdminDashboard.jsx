@@ -102,6 +102,11 @@ import {
   deleteCourseSupabase,
   updateCourseStatusSupabase,
   useSupabaseStudents,
+  deleteStudentSupabase,
+  setStudentVideoRestrictionSupabase,
+  bulkSetStudentVideoRestrictionSupabase,
+  syncCourseEnrollmentsSupabase,
+  syncStudentEnrollmentsSupabase,
   useSupabaseSchedule,
   useSupabaseInvoices,
   useSupabaseBatches,
@@ -117,16 +122,21 @@ import {
   useSupabaseAttendance,
   saveAttendanceSessionSupabase,
   deleteAttendanceSessionSupabase,
+  useSupabaseAccessOverrides,
   approveInstallmentSupabase,
   rejectInstallmentSupabase,
   voidInstallmentSupabase,
   applyDiscountSupabase,
   resolveReceiptUrl,
   useSupabaseLibrary,
+  uploadLibraryFileSupabase,
   saveLibraryItemSupabase,
+  toggleLibraryFeaturedSupabase,
   deleteLibraryItemSupabase,
+  resolveLibraryPdfUrl,
   useSupabaseQuotes,
   saveQuoteSupabase,
+  pinQuoteSupabase,
   toggleQuoteStatusSupabase,
   deleteQuoteSupabase,
   useSupabaseAdmissions,
@@ -216,16 +226,7 @@ export default function AdminDashboard() {
 
   // Tabs state
   const [activeTab, setActiveTab] = useState('courses'); // 'courses' | 'access' | 'students' | 'applications' | 'schedules'
-  const [activeLectureOverridesCount, setActiveLectureOverridesCount] = useState(() => getActiveAccessOverridesCount());
   const [accessToast, setAccessToast] = useState(null);
-
-  useEffect(() => {
-    const handleAccessUpdate = () => {
-      setActiveLectureOverridesCount(getActiveAccessOverridesCount());
-    };
-    window.addEventListener('ilm-lesson-access-updated', handleAccessUpdate);
-    return () => window.removeEventListener('ilm-lesson-access-updated', handleAccessUpdate);
-  }, []);
 
   // Student search & filter
   const [studentSearch, setStudentSearch] = useState('');
@@ -242,86 +243,187 @@ export default function AdminDashboard() {
   const [attendanceCourseFilter, setAttendanceCourseFilter] = useState('all');
   const [courses, setCourses] = useState(() => getAllCourses());
 
-  // Supabase reactive data hooks for Courses, Students, Schedule, Batches and Invoices
-  const { courses: sbCourses, refetch: refetchSbCourses } = useSupabaseCourses();
-  const { students: sbStudents, refetch: refetchSbStudents } = useSupabaseStudents();
-  const { schedule: sbSchedule, refetch: refetchSbSchedule } = useSupabaseSchedule();
-  const { invoices: sbInvoices, refetch: refetchSbInvoices } = useSupabaseInvoices();
-  const { batches: sbBatches, refetch: refetchSbBatches } = useSupabaseBatches();
+  // Supabase reactive data hooks for all Admin Sections
+  const { courses: sbCourses, hasLoaded: sbCoursesLoaded, refetch: refetchSbCourses } = useSupabaseCourses();
+  const { students: sbStudents, hasLoaded: sbStudentsLoaded, refetch: refetchSbStudents } = useSupabaseStudents();
+  const { schedule: sbSchedule, hasLoaded: sbScheduleLoaded, refetch: refetchSbSchedule } = useSupabaseSchedule(true);
+  const { invoices: sbInvoices, hasLoaded: sbInvoicesLoaded, refetch: refetchSbInvoices } = useSupabaseInvoices();
+  const { batches: sbBatches, hasLoaded: sbBatchesLoaded, refetch: refetchSbBatches } = useSupabaseBatches();
   const { pathways: sbPathways, hasLoaded: sbPathwaysLoaded, refetch: refetchSbPathways } = useSupabasePathways();
-  const { instructors: sbInstructors, refetch: refetchSbInstructors } = useSupabaseInstructors();
-  const { sessions: sbAttendanceSessions, refetch: refetchSbAttendance } = useSupabaseAttendance();
-  const { items: sbLibraryItems, refetch: refetchLibrary } = useSupabaseLibrary();
-  const { quotes: sbQuotes, refetch: refetchQuotes } = useSupabaseQuotes(true);
+  const { instructors: sbInstructors, hasLoaded: sbInstructorsLoaded, refetch: refetchSbInstructors } = useSupabaseInstructors();
+  const { sessions: sbAttendanceSessions, hasLoaded: sbAttendanceLoaded, refetch: refetchSbAttendance } = useSupabaseAttendance();
+  const { activeCount: sbAccessOverridesCount, hasLoaded: sbAccessLoaded, refetch: refetchSbAccessOverrides } = useSupabaseAccessOverrides();
+  const { items: sbLibraryItems, hasLoaded: sbLibraryLoaded, refetch: refetchLibrary } = useSupabaseLibrary();
+  const { quotes: sbQuotes, hasLoaded: sbQuotesLoaded, refetch: refetchQuotes } = useSupabaseQuotes(true);
   const { applications: sbApplications, refetch: refetchApplications } = useSupabaseAdmissions();
 
-  useEffect(() => {
-    if (sbCourses && sbCourses.length > 0) {
-      setCourses(sbCourses.map((c) => ({
-        id: c.id,
-        title: c.title,
-        subtitle: c.description || c.title,
-        category: c.pathway_id || 'foundations',
-        instructor: c.instructor?.name || 'Instructor',
-        format: c.format === 'onsite' ? 'on-site' : c.format === 'hybrid' ? 'hybrid' : 'live-online',
-        classCategory: c.format === 'onsite' ? 'onsite' : 'online',
-        enrolledCount: 142,
-        capacity: 150,
-        fee: c.tuition_fee ? `PKR ${c.tuition_fee.toLocaleString()}` : 'Ilm Foundations',
-        semester: 'Semester 1',
-        status: c.status === 'upcoming' ? 'Upcoming' : 'Active',
-        startDate: '2026-03-01',
-        duration: '16 Weeks',
-        venue: c.format === 'onsite' ? 'Campus Hall A' : 'Live Online',
-        schedule: 'Tuesdays & Thursdays',
-      })));
-    }
-  }, [sbCourses]);
+  const activeLectureOverridesCount = sbAccessLoaded ? sbAccessOverridesCount : 0;
 
+  // Sync courses strictly from PostgreSQL (even when 0 rows exist)
   useEffect(() => {
-    if (sbStudents && sbStudents.length > 0) {
-      setStudents(sbStudents.map((s) => ({
+    if (sbCoursesLoaded && Array.isArray(sbCourses)) {
+      setCourses(sbCourses);
+    }
+  }, [sbCourses, sbCoursesLoaded]);
+
+  // Sync students strictly from PostgreSQL (role = 'student'), enriched with live enrollments, invoices, and attendance
+  useEffect(() => {
+    if (!sbStudentsLoaded || !Array.isArray(sbStudents)) return;
+
+    const courseById = {};
+    (Array.isArray(sbCourses) ? sbCourses : []).forEach((c) => {
+      courseById[c.id] = c;
+    });
+
+    const batchById = {};
+    (Array.isArray(sbBatches) ? sbBatches : []).forEach((b) => {
+      batchById[b.id] = b;
+    });
+
+    const pathwayById = {};
+    (Array.isArray(sbPathways) ? sbPathways : []).forEach((p) => {
+      pathwayById[p.id] = p;
+      if (p.slug) pathwayById[p.slug] = p;
+    });
+
+    const mappedStudents = sbStudents.map((s) => {
+      const activeEnrolls = Array.isArray(s.enrollments)
+        ? s.enrollments.filter((e) => e.status !== 'suspended')
+        : [];
+      const enrolledCourseIds = Array.from(new Set(activeEnrolls.map((e) => e.course_id).filter(Boolean)));
+      const enrolledCourseObjs = enrolledCourseIds.map((cid) => courseById[cid]).filter(Boolean);
+
+      const batch = batchById[s.cohort_id] || null;
+      const hasFoundationsEnrollment = enrolledCourseObjs.some((c) => c.category === 'foundations');
+      const hasOnlyIntensiveEnrollments =
+        enrolledCourseObjs.length > 0 && enrolledCourseObjs.every((c) => c.category !== 'foundations');
+
+      let programName = 'Ilm Foundations';
+      if (hasOnlyIntensiveEnrollments || (s.cohort_id === 'cohort_2026' && !hasFoundationsEnrollment)) {
+        const firstPathway = enrolledCourseObjs[0] ? pathwayById[enrolledCourseObjs[0].category] : null;
+        programName = firstPathway?.name || 'Ilm Intensives';
+      } else if (batch?.pathway_id && pathwayById[batch.pathway_id]) {
+        programName = pathwayById[batch.pathway_id].name;
+      }
+
+      const isIntensiveProgram = programName.toLowerCase().includes('intensive');
+      const selectedCourses = isIntensiveProgram
+        ? enrolledCourseObjs.map((c) => c.title)
+        : [];
+      const semesterLabel = isIntensiveProgram
+        ? (selectedCourses.join(', ') || 'Modular')
+        : `Semester ${batch?.semester || 1}`;
+
+      // Real fee status from PostgreSQL invoices
+      const studentInvoices = Array.isArray(sbInvoices)
+        ? sbInvoices.filter((inv) => inv.studentId === s.id || inv.student_id === s.id)
+        : [];
+      let feeStatus = 'Paid';
+      if (studentInvoices.length > 0) {
+        const hasOverdue = studentInvoices.some((inv) => inv.status === 'Overdue' || inv.status === 'OVERDUE');
+        const hasPending = studentInvoices.some((inv) => ['Pending', 'ISSUED', 'UNPAID'].includes(inv.status) && Number(inv.balance) > 0);
+        const hasPartial = studentInvoices.some((inv) => inv.status === 'Partial' || inv.status === 'PARTIAL');
+        const allWaived = studentInvoices.every((inv) => inv.status === 'Waived' || inv.status === 'WAIVED');
+        if (hasOverdue) feeStatus = 'Overdue';
+        else if (hasPartial) feeStatus = 'Partial';
+        else if (hasPending) feeStatus = 'Pending';
+        else if (allWaived) feeStatus = 'Waived';
+        else feeStatus = 'Paid';
+      }
+
+      // Real attendance % from PostgreSQL attendance_sessions
+      let attTotal = 0;
+      let attScore = 0;
+      (Array.isArray(sbAttendanceSessions) ? sbAttendanceSessions : []).forEach((sess) => {
+        const st = sess.records?.[s.id];
+        if (st) {
+          attTotal++;
+          if (st === 'present') attScore += 1;
+          else if (st === 'late') attScore += 0.75;
+        }
+      });
+      const attendanceDisplay = attTotal > 0 ? `${Math.round((attScore / attTotal) * 100)}%` : '—';
+
+      return {
         id: s.id,
+        uid: s.id,
         name: s.name,
         email: s.email,
-        phone: s.phone,
-        program: s.cohort_id === 'foundations_sem1' ? 'Ilm Foundations' : 'Ilm Intensives',
-        semester: 'Semester 1',
-        format: s.format,
+        phone: s.phone || '',
+        cohort_id: s.cohort_id || 'foundations_sem1',
+        program: programName,
+        semester: semesterLabel,
+        selectedCourses,
+        enrolledCourseIds,
+        format: s.format || 'online',
         progress: 0,
-        feeStatus: 'Paid',
-        attendance: '100%',
-        enrolledDate: s.created_at ? s.created_at.slice(0, 10) : '2026-11-13',
+        feeStatus,
+        attendance: attendanceDisplay,
+        enrolledDate: s.created_at ? s.created_at.slice(0, 10) : '2026-01-15',
+        academicYear: batch?.start_date ? Number(batch.start_date.slice(0, 4)) : 2026,
         isVideoRestricted: Boolean(s.is_video_restricted),
-      })));
-    }
-  }, [sbStudents]);
+      };
+    });
 
+    setStudents(mappedStudents);
+    try {
+      localStorage.setItem('ilm_admin_students', JSON.stringify(mappedStudents));
+    } catch (_) {}
+  }, [sbStudents, sbStudentsLoaded, sbCourses, sbBatches, sbPathways, sbInvoices, sbAttendanceSessions]);
+
+  // Sync schedule slots strictly from PostgreSQL (with real enrolled student counts)
   useEffect(() => {
-    if (sbSchedule && sbSchedule.length > 0) {
-      setScheduleSlots(sbSchedule.map((s) => ({
-        id: s.id,
-        courseId: s.course_id,
-        courseTitle: s.course?.title || s.course_id,
-        cohortId: s.cohort_id,
-        cohortName: s.cohort_id === 'foundations_sem1' ? 'Ilm Foundations • Semester 1' : 'Ilm Intensives',
-        enrolledCount: 142,
-        topic: s.course?.title ? `${s.course.title} Lecture` : 'Lecture Topic',
-        instructorId: s.instructor_id,
-        instructorName: s.instructor?.name || 'Instructor',
-        dayOfWeek: s.day_of_week,
-        startTime: s.start_time ? s.start_time.slice(0, 5) : '18:30',
-        endTime: s.end_time ? s.end_time.slice(0, 5) : '19:30',
-        durationMinutes: 60,
-        scheduleType: 'recurring',
-        status: s.status === 'cancelled' ? 'cancelled' : 'scheduled',
-        modality: s.modality,
-        meetLink: s.meet_link || '',
-        campusRoom: s.campus_room || '',
-        roomCapacity: 35,
-      })));
-    }
-  }, [sbSchedule]);
+    if (!sbScheduleLoaded || !Array.isArray(sbSchedule)) return;
+
+    const courseById = {};
+    (Array.isArray(sbCourses) ? sbCourses : []).forEach((c) => {
+      courseById[c.id] = c;
+    });
+    const batchById = {};
+    (Array.isArray(sbBatches) ? sbBatches : []).forEach((b) => {
+      batchById[b.id] = b;
+    });
+
+    setScheduleSlots(
+      sbSchedule.map((s) => {
+        const matchedCourse = courseById[s.course_id];
+        const matchedBatch = batchById[s.cohort_id];
+        const realEnrolledCount = matchedCourse
+          ? matchedCourse.enrolledCount
+          : (Array.isArray(sbStudents)
+              ? sbStudents.filter((st) => st.cohort_id === s.cohort_id).length
+              : 0);
+
+        const cohortLabel = matchedBatch?.name
+          ? matchedBatch.name
+          : s.cohort_id === 'foundations_sem1'
+          ? 'Ilm Foundations • Semester 1'
+          : 'Ilm Intensives';
+
+        return {
+          id: s.id,
+          courseId: s.course_id,
+          courseTitle: s.course?.title || matchedCourse?.title || s.course_id,
+          cohortId: s.cohort_id,
+          cohortName: cohortLabel,
+          enrolledCount: realEnrolledCount,
+          topic: s.course?.title ? `${s.course.title} Lecture` : 'Lecture Session',
+          instructorId: s.instructor_id,
+          instructorName: s.instructor?.name || matchedCourse?.instructor || 'Instructor',
+          dayOfWeek: s.day_of_week,
+          startTime: s.start_time ? s.start_time.slice(0, 5) : '18:30',
+          endTime: s.end_time ? s.end_time.slice(0, 5) : '19:30',
+          durationMinutes: 60,
+          scheduleType: 'recurring',
+          status: s.status === 'cancelled' ? 'cancelled' : 'scheduled',
+          modality: s.modality,
+          meetLink: s.meet_link || '',
+          campusRoom: s.campus_room || '',
+          roomCapacity: 35,
+        };
+      })
+    );
+  }, [sbSchedule, sbScheduleLoaded, sbCourses, sbBatches, sbStudents]);
 
   // Roster Management Modal State
   const [rosterModalCourse, setRosterModalCourse] = useState(null);
@@ -350,7 +452,9 @@ export default function AdminDashboard() {
   // Roster Modal Handlers
   const handleOpenRosterModal = (course) => {
     setRosterModalCourse(course);
-    const enrolledIds = getCourseEnrolledStudentIds(course.id, course.category);
+    const enrolledIds = Array.isArray(course.enrolledStudentIds)
+      ? course.enrolledStudentIds
+      : getCourseEnrolledStudentIds(course.id, course.category);
     setRosterSelectedStudentIds(enrolledIds);
     setRosterSearch('');
     setIsRosterAddStudentOpen(false);
@@ -380,10 +484,22 @@ export default function AdminDashboard() {
     setRosterSelectedStudentIds((prev) => prev.filter((id) => !idsToRemove.has(id)));
   };
 
-  const handleSaveRoster = () => {
+  const handleSaveRoster = async () => {
     if (!rosterModalCourse) return;
     updateCourseEnrollment(rosterModalCourse.id, rosterSelectedStudentIds);
-    setCourses(getAllCourses());
+    const res = await syncCourseEnrollmentsSupabase(
+      rosterModalCourse.id,
+      rosterModalCourse.pathway_id || rosterModalCourse.category,
+      null,
+      rosterSelectedStudentIds
+    );
+    if (!res.success) {
+      alert(res.error || 'Failed to sync course roster with database.');
+    }
+    await Promise.all([
+      refetchSbCourses ? refetchSbCourses() : Promise.resolve(),
+      refetchSbStudents ? refetchSbStudents() : Promise.resolve(),
+    ]);
     handleCloseRosterModal();
   };
 
@@ -391,19 +507,21 @@ export default function AdminDashboard() {
     e.preventDefault();
     if (!rosterNewStudent.name.trim() || !rosterNewStudent.email.trim()) return;
 
-    const programName = rosterModalCourse?.category === 'foundations'
-      ? 'ilm Foundations'
-      : (rosterModalCourse?.title || 'Ilm Essentials');
+    const isFoundations = (rosterModalCourse?.category || rosterModalCourse?.pathway_id) === 'foundations';
+    const programName = isFoundations ? 'Ilm Foundations' : 'Ilm Intensives';
 
     const createdStudent = await saveStudent({
       name: rosterNewStudent.name.trim(),
       email: rosterNewStudent.email.trim(),
       program: programName,
+      cohort_id: isFoundations ? 'foundations_sem1' : 'cohort_2026',
       format: rosterNewStudent.format || 'online',
     });
 
-    setStudents(getAllStudents());
-    setRosterSelectedStudentIds((prev) => [...prev, createdStudent.id]);
+    if (refetchSbStudents) await refetchSbStudents();
+    if (createdStudent?.id) {
+      setRosterSelectedStudentIds((prev) => Array.from(new Set([...prev, createdStudent.id])));
+    }
     setRosterNewStudent({ name: '', email: '', format: 'online' });
     setIsRosterAddStudentOpen(false);
   };
@@ -536,6 +654,8 @@ export default function AdminDashboard() {
       ? studentFormData.selectedCourses.join(', ')
       : (studentFormData.semester || 'Semester 1');
 
+    const targetCohortId = isIntensive ? 'cohort_2026' : 'foundations_sem1';
+
     const payload = {
       ...(editingStudent ? { id: editingStudent.id } : {}),
       name: studentFormData.name.trim(),
@@ -543,35 +663,50 @@ export default function AdminDashboard() {
       phone: studentFormData.phone.trim(),
       ...(chosenPassword ? { password: chosenPassword } : {}),
       mustChangePassword: studentFormData.mustChangePassword,
+      cohort_id: targetCohortId,
       program: studentFormData.program,
       semester: finalSemester,
       selectedCourses: isIntensive ? (studentFormData.selectedCourses || []) : [],
       format: studentFormData.format,
       feeStatus: editingStudent ? (editingStudent.feeStatus || 'Pending') : 'Pending',
       progress: editingStudent ? (Number(studentFormData.progress) || 0) : 0,
-      attendance: editingStudent ? (studentFormData.attendance || '100%') : '100%',
+      attendance: editingStudent ? (studentFormData.attendance || '—') : '—',
     };
 
     const saved = await saveStudent(payload);
+    const studentId = saved?.id || payload.id;
 
-    // If intensive courses are selected, sync student into those course rosters
-    if (isIntensive && Array.isArray(studentFormData.selectedCourses) && studentFormData.selectedCourses.length > 0) {
-      const studentId = saved?.id || payload.id;
-      if (studentId) {
-        studentFormData.selectedCourses.forEach((courseTitle) => {
-          const matchCourse = courses.find((c) => c.title.toLowerCase() === courseTitle.toLowerCase());
-          if (matchCourse) {
-            const currentRoster = getCourseEnrolledStudentIds(matchCourse.id, matchCourse.category);
-            if (!currentRoster.includes(studentId)) {
-              updateCourseEnrollment(matchCourse.id, [...currentRoster, studentId]);
-            }
-          }
-        });
-        setCourses(getAllCourses());
+    // Sync student's enrollments in PostgreSQL public.enrollments
+    if (studentId) {
+      let targetCourseIds = [];
+      if (isIntensive) {
+        const selectedTitlesLower = (studentFormData.selectedCourses || []).map((t) => t.toLowerCase());
+        targetCourseIds = courses
+          .filter((c) => selectedTitlesLower.includes((c.title || '').toLowerCase()))
+          .map((c) => c.id);
+      } else {
+        const targetSemNum = parseInt(String(studentFormData.semester || '1').replace(/\D/g, ''), 10) || 1;
+        targetCourseIds = courses
+          .filter(
+            (c) =>
+              (c.category === 'foundations' || c.pathway_id === 'foundations') &&
+              (Number(c.semester_number) || 1) === targetSemNum
+          )
+          .map((c) => c.id);
       }
+
+      await syncStudentEnrollmentsSupabase({
+        studentId,
+        pathwayId: isIntensive ? 'intensives' : 'foundations',
+        cohortId: targetCohortId,
+        courseIds: targetCourseIds,
+      });
     }
 
-    setStudents(getAllStudents());
+    await Promise.all([
+      refetchSbStudents ? refetchSbStudents() : Promise.resolve(),
+      refetchSbCourses ? refetchSbCourses() : Promise.resolve(),
+    ]);
     setIsStudentModalOpen(false);
 
     // Show credential distribution card for newly created students OR when admin resets an existing student's password
@@ -587,10 +722,19 @@ export default function AdminDashboard() {
     setEditingStudent(null);
   };
 
-  const handleDeleteStudent = (studentId, studentName) => {
-    if (window.confirm(`Are you sure you want to remove student "${studentName}"? This will also remove them from active enrollments.`)) {
-      const updated = deleteStudent(studentId);
-      setStudents(updated);
+  const handleDeleteStudent = async (studentId, studentName) => {
+    const targetStd = students.find((s) => s.id === studentId);
+    if (window.confirm(`Are you sure you want to remove student "${studentName}"? This will permanently delete their account and enrollments from the database.`)) {
+      const res = await deleteStudentSupabase(studentId, targetStd?.email || '');
+      if (!res.success) {
+        alert(res.error || 'Failed to delete student from database.');
+        return;
+      }
+      deleteStudent(studentId);
+      await Promise.all([
+        refetchSbStudents ? refetchSbStudents() : Promise.resolve(),
+        refetchSbCourses ? refetchSbCourses() : Promise.resolve(),
+      ]);
     }
   };
 
@@ -614,56 +758,55 @@ export default function AdminDashboard() {
   const [attendanceToast, setAttendanceToast] = useState('');
   const [attendanceFilterStatus, setAttendanceFilterStatus] = useState('all');
   const [attendanceFormatFilter, setAttendanceFormatFilter] = useState('all'); // 'all' | 'onsite' | 'online'
-  const [attendanceSessions, setAttendanceSessions] = useState(() => getAttendanceSessions());
+  const [attendanceSessions, setAttendanceSessions] = useState([]);
   const [attendanceSectionTab, setAttendanceSectionTab] = useState('courses'); // 'courses' | 'sessions'
   const [attendanceSectionSearch, setAttendanceSectionSearch] = useState('');
   const [attendanceSectionCourseFilter, setAttendanceSectionCourseFilter] = useState('all');
   const [attendanceSectionPathwayFilter, setAttendanceSectionPathwayFilter] = useState('all');
   const [attendanceSectionStandingFilter, setAttendanceSectionStandingFilter] = useState('all');
 
-  // Synchronize Supabase Attendance Sessions
+  // Synchronize Attendance Sessions strictly from PostgreSQL (no ghost mock sessions)
   useEffect(() => {
-    if (Array.isArray(sbAttendanceSessions) && sbAttendanceSessions.length > 0) {
-      setAttendanceSessions((prev) => {
-        const sbIds = new Set(sbAttendanceSessions.map((s) => s.id));
-        const localOnly = prev.filter((s) => !sbIds.has(s.id));
-        return [...sbAttendanceSessions, ...localOnly];
-      });
+    if (sbAttendanceLoaded && Array.isArray(sbAttendanceSessions)) {
+      setAttendanceSessions(sbAttendanceSessions);
     }
-  }, [sbAttendanceSessions]);
+  }, [sbAttendanceSessions, sbAttendanceLoaded]);
 
-  // Listen for global attendance updates across components
-  useEffect(() => {
-    const handleAttendanceUpdate = () => {
-      setAttendanceSessions(getAttendanceSessions());
-      setStudents(getAllStudents());
-    };
-    window.addEventListener('ilm-attendance-updated', handleAttendanceUpdate);
-    return () => window.removeEventListener('ilm-attendance-updated', handleAttendanceUpdate);
-  }, []);
+  // Helper to resolve live course lessons & enrolled student IDs from PostgreSQL courses state
+  const getCourseLessonsFromState = (courseId) => {
+    if (!courseId) return [];
+    const matched = courses.find((c) => c.id === courseId);
+    if (matched && Array.isArray(matched.modules) && matched.modules.length > 0) {
+      return matched.modules.flatMap((m) => m.lessons || []).filter(Boolean);
+    }
+    try {
+      const detail = getCourseDetailById(courseId);
+      if (detail && Array.isArray(detail.modules)) {
+        return detail.modules.flatMap((m) => m.lessons || []).filter(Boolean);
+      }
+    } catch (_) {}
+    return [];
+  };
+
+  const getCourseEnrolledIdsFromState = (course) => {
+    if (!course) return [];
+    if (Array.isArray(course.enrolledStudentIds)) return course.enrolledStudentIds;
+    return getCourseEnrolledStudentIds(course.id, course.category);
+  };
 
   // Enrolled students for selected course in attendance modal
   const attendanceEnrolledStudents = useMemo(() => {
     if (!attendanceCourseId) return [];
     const course = courses.find((c) => c.id === attendanceCourseId);
     if (!course) return [];
-    const enrolledIds = getCourseEnrolledStudentIds(course.id, course.category);
+    const enrolledIds = getCourseEnrolledIdsFromState(course);
     return students.filter((s) => enrolledIds.includes(s.id));
   }, [attendanceCourseId, courses, students]);
 
   // Lessons for selected course
   const availableCourseLessons = useMemo(() => {
-    if (!attendanceCourseId) return [];
-    try {
-      const detail = getCourseDetailById(attendanceCourseId);
-      if (detail && Array.isArray(detail.modules)) {
-        return detail.modules.flatMap((m) => m.lessons || []).filter(Boolean);
-      }
-    } catch (e) {
-      console.error('Failed to load lessons for course:', e);
-    }
-    return [];
-  }, [attendanceCourseId]);
+    return getCourseLessonsFromState(attendanceCourseId);
+  }, [attendanceCourseId, courses]);
 
   const handleOpenAttendanceModal = (courseId = null, existingSession = null, initialMode = null) => {
     if (existingSession) {
@@ -675,8 +818,7 @@ export default function AdminDashboard() {
       setAttendanceDeliveryMode(existingSession.deliveryMode || 'hybrid');
       setAttendanceRecords(existingSession.records || {});
 
-      const detail = getCourseDetailById(existingSession.courseId);
-      const lessons = detail?.modules?.flatMap((m) => m.lessons || []) || [];
+      const lessons = getCourseLessonsFromState(existingSession.courseId);
       const matchesExisting = lessons.some((l) => l.title === existingSession.topic);
       setIsCustomTopic(!matchesExisting);
       setAttendanceModalMode('rollcall');
@@ -691,14 +833,13 @@ export default function AdminDashboard() {
 
       const today = new Date().toISOString().split('T')[0];
       setAttendanceDate(today);
-      setAttendanceDeliveryMode('hybrid');
+      setAttendanceDeliveryMode(course?.classCategory || 'online');
       setIsCustomTopic(false);
 
-      const detail = getCourseDetailById(selectedCourseId);
-      const lessons = detail?.modules?.flatMap((m) => m.lessons || []) || [];
+      const lessons = getCourseLessonsFromState(selectedCourseId);
       setAttendanceTopic(lessons[0]?.title || `Lesson 1: Introduction`);
 
-      const enrolledIds = course ? getCourseEnrolledStudentIds(course.id, course.category) : [];
+      const enrolledIds = getCourseEnrolledIdsFromState(course);
       const initialRecs = {};
       enrolledIds.forEach((id) => {
         initialRecs[id] = 'present';
@@ -725,7 +866,7 @@ export default function AdminDashboard() {
     setIsCustomTopic(false);
 
     const course = courses.find((c) => c.id === attendanceCourseId);
-    const enrolledIds = course ? getCourseEnrolledStudentIds(course.id, course.category) : [];
+    const enrolledIds = getCourseEnrolledIdsFromState(course);
     const initialRecs = {};
     enrolledIds.forEach((id) => {
       initialRecs[id] = 'present';
@@ -749,8 +890,7 @@ export default function AdminDashboard() {
     setAttendanceDeliveryMode(session.deliveryMode || 'hybrid');
     setAttendanceRecords(session.records || {});
 
-    const detail = getCourseDetailById(session.courseId);
-    const lessons = detail?.modules?.flatMap((m) => m.lessons || []) || [];
+    const lessons = getCourseLessonsFromState(session.courseId);
     const matchesExisting = lessons.some((l) => l.title === session.topic);
     setIsCustomTopic(!matchesExisting);
 
@@ -767,17 +907,15 @@ export default function AdminDashboard() {
     setAttendanceSheetText('');
     setAttendanceParseResult(null);
 
-    // If not editing an existing past session, load lessons and reset roster for new course
     if (!editingAttendanceSessionId) {
       const course = courses.find((c) => c.id === newCourseId);
       const defaultBatch = Array.isArray(sbBatches) ? sbBatches.find((b) => b.pathway_id === course?.category && b.status === 'active') : null;
       if (defaultBatch?.id) setAttendanceCohortId(defaultBatch.id);
 
-      const detail = getCourseDetailById(newCourseId);
-      const lessons = detail?.modules?.flatMap((m) => m.lessons || []) || [];
+      const lessons = getCourseLessonsFromState(newCourseId);
       setAttendanceTopic(lessons[0]?.title || `Lesson 1`);
 
-      const enrolledIds = course ? getCourseEnrolledStudentIds(course.id, course.category) : [];
+      const enrolledIds = getCourseEnrolledIdsFromState(course);
       const initialRecs = {};
       enrolledIds.forEach((id) => {
         initialRecs[id] = 'present';
@@ -890,20 +1028,14 @@ export default function AdminDashboard() {
       records: attendanceRecords,
     };
 
-    // 1. Direct Supabase save (strictly includes cohort_id and upserts on (session_id, student_id))
-    if (isSupabaseConfigured) {
-      try {
-        await saveAttendanceSessionSupabase(sessionPayload);
-        if (refetchSbAttendance) await refetchSbAttendance();
-      } catch (sbErr) {
-        console.warn('Supabase attendance save notice:', sbErr);
-      }
+    // Direct PostgreSQL save (strictly includes cohort_id and upserts on (session_id, student_id))
+    const res = await saveAttendanceSessionSupabase(sessionPayload);
+    if (!res.success) {
+      alert(res.error || 'Failed to save attendance session to database.');
+      return;
     }
+    if (refetchSbAttendance) await refetchSbAttendance();
 
-    // 2. Synchronize local storage & student records
-    await saveAttendanceSession(sessionPayload);
-    setStudents(getAllStudents());
-    setAttendanceSessions(getAttendanceSessions());
     setAttendanceToast('Attendance saved & session logs synced successfully!');
     setTimeout(() => {
       setAttendanceToast('');
@@ -914,17 +1046,12 @@ export default function AdminDashboard() {
 
   const handleDeleteAttendanceSession = async (sessionId) => {
     if (window.confirm('Are you sure you want to delete this attendance session? All student rates will be recalculated.')) {
-      if (isSupabaseConfigured) {
-        try {
-          await deleteAttendanceSessionSupabase(sessionId);
-          if (refetchSbAttendance) await refetchSbAttendance();
-        } catch (sbErr) {
-          console.warn('Supabase attendance delete notice:', sbErr);
-        }
+      const res = await deleteAttendanceSessionSupabase(sessionId);
+      if (!res.success) {
+        alert(res.error || 'Failed to delete attendance session from database.');
+        return;
       }
-      await deleteAttendanceSession(sessionId);
-      setStudents(getAllStudents());
-      setAttendanceSessions(getAttendanceSessions());
+      if (refetchSbAttendance) await refetchSbAttendance();
       setAttendanceToast('Session deleted and attendance rates updated.');
       setTimeout(() => setAttendanceToast(''), 3000);
     }
@@ -934,9 +1061,9 @@ export default function AdminDashboard() {
   const [instructorSearch, setInstructorSearch] = useState('');
   const [instructors, setInstructors] = useState(() => getAllInstructors());
 
-  // Synchronize instructors with Supabase live records and dynamic course assignments
+  // Synchronize instructors strictly from Supabase PostgreSQL and dynamic course assignments
   useEffect(() => {
-    if (sbInstructors && sbInstructors.length > 0) {
+    if (sbInstructorsLoaded && Array.isArray(sbInstructors)) {
       setInstructors(
         sbInstructors.map((inst) => {
           const assigned = courses
@@ -949,7 +1076,7 @@ export default function AdminDashboard() {
         })
       );
     }
-  }, [sbInstructors, courses]);
+  }, [sbInstructors, sbInstructorsLoaded, courses]);
 
   const [isInstructorModalOpen, setIsInstructorModalOpen] = useState(false);
   const [editingInstructor, setEditingInstructor] = useState(null);
@@ -1030,16 +1157,16 @@ export default function AdminDashboard() {
       avatar: instructorFormData.avatar.trim() || undefined,
     };
 
-    saveInstructor(payload);
-    setInstructors(getAllInstructors());
+    // Sync to Supabase PostgreSQL first
+    const res = await saveInstructorSupabase(payload);
+    if (!res.success) {
+      alert(res.error || 'Failed to save faculty member to database.');
+      return;
+    }
+    saveInstructor(res.data || payload);
+    if (refetchSbInstructors) await refetchSbInstructors();
     setIsInstructorModalOpen(false);
     setEditingInstructor(null);
-
-    // Sync to Supabase PostgreSQL
-    const res = await saveInstructorSupabase(payload);
-    if (res.success && refetchSbInstructors) {
-      refetchSbInstructors();
-    }
   };
 
   const handleDeleteInstructor = async (instId, instName) => {
@@ -1049,23 +1176,22 @@ export default function AdminDashboard() {
         alert(res.error || 'Failed to delete faculty member from database.');
         return;
       }
-      if (refetchSbInstructors) refetchSbInstructors();
-      const updated = deleteInstructor(instId);
-      setInstructors(updated);
+      deleteInstructor(instId);
+      if (refetchSbInstructors) await refetchSbInstructors();
     }
   };
 
   const handleToggleInstructorStatus = async (instId, currentStatus) => {
     const newStatus = currentStatus === 'Active' ? 'On Leave' : 'Active';
     const found = instructors.find((i) => i.id === instId);
-    saveInstructor({ id: instId, status: newStatus });
-    setInstructors(getAllInstructors());
-
     if (found) {
       const res = await saveInstructorSupabase({ ...found, status: newStatus });
-      if (res.success && refetchSbInstructors) {
-        refetchSbInstructors();
+      if (!res.success) {
+        alert(res.error || 'Failed to update faculty status in database.');
+        return;
       }
+      saveInstructor({ ...found, status: newStatus });
+      if (refetchSbInstructors) await refetchSbInstructors();
     }
   };
 
@@ -1292,12 +1418,17 @@ export default function AdminDashboard() {
     setTimeout(() => setAccountsToast(null), 5000);
   };
 
-  // Manual Toggle Individual Student Video Restriction
-  const handleToggleStudentVideo = (studentId, studentName, currentlyRestricted) => {
+  // Manual Toggle Individual Student Video Restriction (Synced to PostgreSQL)
+  const handleToggleStudentVideo = async (studentId, studentName, currentlyRestricted) => {
     const adminName = user?.name || 'Administrator';
     const newStatus = !currentlyRestricted;
     setStudentVideoRestriction(studentId, newStatus, adminName);
-    setStudents(getAllStudents());
+
+    const res = await setStudentVideoRestrictionSupabase(studentId, newStatus);
+    if (!res.success) {
+      console.warn('Video restriction DB update warning:', res.error);
+    }
+    if (refetchSbStudents) await refetchSbStudents();
 
     setAccountsToast({
       type: newStatus ? 'warning' : 'success',
@@ -1309,32 +1440,36 @@ export default function AdminDashboard() {
     setTimeout(() => setAccountsToast(null), 4000);
   };
 
-  // Bulk Restrict Overdue Students Action
-  const handleConfirmBulkRestrict = () => {
+  // Bulk Restrict Overdue Students Action (Synced to PostgreSQL)
+  const handleConfirmBulkRestrict = async () => {
     const adminName = user?.name || 'Administrator';
-    const result = restrictAllOverdueStudents(adminName);
-    setStudents(getAllStudents());
+    const targetIds = overdueEligibleStudents.map((s) => s.id);
+    restrictAllOverdueStudents(adminName);
+    await bulkSetStudentVideoRestrictionSupabase(targetIds, true);
+    if (refetchSbStudents) await refetchSbStudents();
     setShowBulkRestrictModal(false);
 
     setAccountsToast({
       type: 'warning',
       title: 'Bulk Video Restriction Applied',
-      message: `Restricted course video access for ${result.restrictedCount} overdue student account(s). In-app notifications sent.`,
+      message: `Restricted course video access for ${targetIds.length} overdue student account(s).`,
     });
     setTimeout(() => setAccountsToast(null), 5000);
   };
 
-  // Bulk Restore All Restricted Students Action
-  const handleConfirmBulkRestore = () => {
+  // Bulk Restore All Restricted Students Action (Synced to PostgreSQL)
+  const handleConfirmBulkRestore = async () => {
     const adminName = user?.name || 'Administrator';
-    const result = restoreAllRestrictedStudents(adminName);
-    setStudents(getAllStudents());
+    const targetIds = restrictedStudentsList.map((s) => s.id);
+    restoreAllRestrictedStudents(adminName);
+    await bulkSetStudentVideoRestrictionSupabase(targetIds, false);
+    if (refetchSbStudents) await refetchSbStudents();
     setShowBulkRestoreModal(false);
 
     setAccountsToast({
       type: 'success',
       title: 'Course Video Access Restored',
-      message: `Restored course video access for ${result.restoredCount} student account(s). In-app notifications sent.`,
+      message: `Restored course video access for ${targetIds.length} student account(s).`,
     });
     setTimeout(() => setAccountsToast(null), 5000);
   };
@@ -1901,7 +2036,11 @@ export default function AdminDashboard() {
         ? courses.find((c) => c.id === studentCourseFilter)
         : null;
     const enrolledInCourseSet = selectedCourseObj
-      ? new Set(getCourseEnrolledStudentIds(selectedCourseObj.id, selectedCourseObj.category))
+      ? new Set(
+          Array.isArray(selectedCourseObj.enrolledStudentIds)
+            ? selectedCourseObj.enrolledStudentIds
+            : getCourseEnrolledStudentIds(selectedCourseObj.id, selectedCourseObj.category)
+        )
       : null;
 
     const activePathway =
@@ -1929,9 +2068,12 @@ export default function AdminDashboard() {
           (targetName && stdProg.includes(targetName)) ||
           (targetSlug && stdProg.includes(targetSlug));
 
-        const matchesCourseInPathway = studentFilterCourses.some((c) =>
-          getCourseEnrolledStudentIds(c.id, c.category).includes(s.id)
-        );
+        const matchesCourseInPathway = studentFilterCourses.some((c) => {
+          const cRoster = Array.isArray(c.enrolledStudentIds)
+            ? c.enrolledStudentIds
+            : getCourseEnrolledStudentIds(c.id, c.category);
+          return cRoster.includes(s.id);
+        });
         if (!matchesProg && !matchesCourseInPathway) return false;
       }
 
@@ -2091,16 +2233,16 @@ export default function AdminDashboard() {
       slug,
       id: editingPathway?.id || slug,
     };
+    // Sync to Supabase PostgreSQL first
+    const res = await savePathwaySupabase(payload);
+    if (!res.success) {
+      setPathwayFormError(res.error || 'Failed to save pathway to database.');
+      return;
+    }
     savePathway(payload);
-    setPathways(getAllPathways());
+    if (refetchSbPathways) await refetchSbPathways();
     setIsPathwayModalOpen(false);
     setEditingPathway(null);
-
-    // Sync to Supabase PostgreSQL
-    const res = await savePathwaySupabase(payload);
-    if (res.success && refetchSbPathways) {
-      refetchSbPathways();
-    }
   };
 
   const handleDeletePathway = async (id, name) => {
@@ -2253,12 +2395,11 @@ export default function AdminDashboard() {
   // Handle course status toggle
   const handleToggleStatus = async (courseId, currentStatus) => {
     const nextStatus = currentStatus === 'Active' ? 'Upcoming' : currentStatus === 'Upcoming' ? 'Draft' : 'Active';
+    updateCourseStatus(courseId, nextStatus);
     const res = await updateCourseStatusSupabase(courseId, nextStatus.toLowerCase());
     if (res.success && refetchSbCourses) {
-      refetchSbCourses();
+      await refetchSbCourses();
     }
-    const updated = updateCourseStatus(courseId, nextStatus);
-    setCourses(updated);
   };
 
   const getFormatIcon = (c) => {
@@ -2272,8 +2413,10 @@ export default function AdminDashboard() {
   // ==========================================
   // Class Schedule Planner State & Handlers
   // ==========================================
-  const [scheduleSlots, setScheduleSlots] = useState(() => getScheduleSlots());
-  const [scheduleNotifications, setScheduleNotifications] = useState(() => getScheduleNotifications());
+  const [scheduleSlots, setScheduleSlots] = useState([]);
+  const [scheduleNotifications, setScheduleNotifications] = useState(() =>
+    getScheduleNotifications().filter((n) => !['notif_001', 'notif_002', 'notif_003'].includes(n.id))
+  );
   const [isScheduleDrawerOpen, setIsScheduleDrawerOpen] = useState(false);
   const [editingScheduleSlot, setEditingScheduleSlot] = useState(null);
   const [scheduleViewMode, setScheduleViewMode] = useState('agenda'); // 'agenda' | 'weekly_grid'
@@ -2284,21 +2427,6 @@ export default function AdminDashboard() {
   const [scheduleToast, setScheduleToast] = useState(null);
   const [isAuditLogExpanded, setIsAuditLogExpanded] = useState(false);
   const [copiedSlotId, setCopiedSlotId] = useState(null);
-
-  // Keep schedule slots synced across windows and updates
-  useEffect(() => {
-    const handleSync = (e) => {
-      if (!e || !e.key || e.key === 'ilm_schedule_slots') {
-        setScheduleSlots(getScheduleSlots());
-      }
-    };
-    window.addEventListener('ilm_schedule_updated', handleSync);
-    window.addEventListener('storage', handleSync);
-    return () => {
-      window.removeEventListener('ilm_schedule_updated', handleSync);
-      window.removeEventListener('storage', handleSync);
-    };
-  }, []);
 
   const activeWeeklySlots = useMemo(
     () => scheduleSlots.filter((s) => s.status !== 'cancelled'),
@@ -2370,32 +2498,25 @@ export default function AdminDashboard() {
   const handleSaveScheduleSlot = async (slotData, notificationData) => {
     if (isSupabaseConfigured) {
       try {
-        let instId = 'inst_001';
-        const instName = (slotData.instructorName || '').toLowerCase();
-        if (instName.includes('mutee')) instId = 'inst_001';
-        else if (instName.includes('salman')) instId = 'inst_002';
-        else if (instName.includes('zubair')) instId = 'inst_003';
-        else if (instName.includes('hamid')) instId = 'inst_004';
-        else if (instName.includes('ahmed khan')) instId = 'inst_005';
-        else if (instName.includes('saeed')) instId = 'inst_006';
-        else if (instName.includes('muhammad ali')) instId = 'inst_007';
-        else if (instName.includes('raja zia')) instId = 'inst_008';
-
-        let cId = slotData.courseId || 'crs_found_01';
-        if (cId === 'crs_001') cId = 'crs_found_01';
-        else if (cId === 'crs_002') cId = 'crs_found_02';
-        else if (cId === 'crs_003') cId = 'crs_found_03';
-        else if (cId === 'crs_004') cId = 'crs_found_04';
-        else if (cId === 'crs_005') cId = 'crs_found_05';
-        else if (cId === 'crs_006') cId = 'crs_found_06';
+        const matchedInst = instructors.find(
+          (i) =>
+            (slotData.instructorId && i.id === slotData.instructorId) ||
+            (slotData.instructorName && i.name.toLowerCase() === slotData.instructorName.toLowerCase())
+        );
+        const matchedCourse = courses.find((c) => c.id === slotData.courseId) || courses[0];
+        const instId = matchedInst?.id || matchedCourse?.instructor_id || instructors[0]?.id || 'inst_001';
+        const cId = matchedCourse?.id || slotData.courseId || 'crs_found_01';
 
         const startTime = slotData.startTime.length === 5 ? `${slotData.startTime}:00` : slotData.startTime;
         const endTime = slotData.endTime.length === 5 ? `${slotData.endTime}:00` : slotData.endTime;
 
+        const validCohortIds = new Set((Array.isArray(sbBatches) ? sbBatches : []).map((b) => b.id));
+        const resolvedCohortId = validCohortIds.has(slotData.cohortId) ? slotData.cohortId : 'foundations_sem1';
+
         const slotPayload = {
           course_id: cId,
           instructor_id: instId,
-          cohort_id: slotData.cohortId,
+          cohort_id: resolvedCohortId,
           day_of_week: slotData.dayOfWeek,
           start_time: startTime,
           end_time: endTime,
@@ -2428,19 +2549,18 @@ export default function AdminDashboard() {
       }
     }
 
-    const { record, updatedSlots } = saveScheduleSlot(slotData);
-    setScheduleSlots(updatedSlots);
-    refetchSbSchedule?.();
+    saveScheduleSlot(slotData);
+    if (refetchSbSchedule) await refetchSbSchedule();
 
     if (notificationData) {
       const { updatedNotifs } = recordScheduleNotification(notificationData);
-      setScheduleNotifications(updatedNotifs);
+      setScheduleNotifications(updatedNotifs.filter((n) => !['notif_001', 'notif_002', 'notif_003'].includes(n.id)));
       setScheduleToast({
         message: `✓ Lecture schedule saved! Notification broadcasted to ${notificationData.recipientCount} students in ${notificationData.cohortName} via ${notificationData.channels.map(c => c === 'in_app' ? 'Portal' : c === 'email' ? 'Email' : 'WhatsApp').join(', ')}.`,
       });
     } else {
       setScheduleToast({
-        message: `✓ Lecture slot "${record.courseTitle}" saved successfully.`,
+        message: `✓ Lecture slot "${slotData.courseTitle}" saved successfully.`,
       });
     }
 
@@ -2454,11 +2574,14 @@ export default function AdminDashboard() {
   const handleDeleteScheduleSlotItem = async (slotId, courseTitle) => {
     if (window.confirm(`Are you sure you want to remove the lecture slot for "${courseTitle}"?`)) {
       if (isSupabaseConfigured && slotId?.includes('-')) {
-        await supabase.from('schedule_slots').delete().eq('id', slotId);
+        const { error } = await supabase.from('schedule_slots').delete().eq('id', slotId);
+        if (error) {
+          alert(error.message || 'Failed to delete schedule slot from database.');
+          return;
+        }
       }
-      const updated = deleteScheduleSlot(slotId);
-      setScheduleSlots(updated);
-      refetchSbSchedule?.();
+      deleteScheduleSlot(slotId);
+      if (refetchSbSchedule) await refetchSbSchedule();
       setScheduleToast({
         message: `✓ Lecture slot removed from timetable.`,
       });
@@ -2478,7 +2601,7 @@ export default function AdminDashboard() {
       customNote: 'Looking forward to seeing everyone in class!',
     };
     const { updatedNotifs } = recordScheduleNotification(broadcastData);
-    setScheduleNotifications(updatedNotifs);
+    setScheduleNotifications(updatedNotifs.filter((n) => !['notif_001', 'notif_002', 'notif_003'].includes(n.id)));
     setScheduleToast({
       message: `✓ Reminder sent to ${slot.enrolledCount} enrolled students in ${slot.cohortName} via Portal, Email & WhatsApp!`,
     });
@@ -2498,7 +2621,7 @@ export default function AdminDashboard() {
   // ==========================================
   // E-LIBRARY MANAGEMENT STATE & HANDLERS
   // ==========================================
-  const [libraryList, setLibraryList] = useState(() => getLibraryItems());
+  const [libraryList, setLibraryList] = useState([]);
   const [librarySearch, setLibrarySearch] = useState('');
   const [libraryCategoryFilter, setLibraryCategoryFilter] = useState('all');
   const [libraryTypeFilter, setLibraryTypeFilter] = useState('all');
@@ -2507,6 +2630,7 @@ export default function AdminDashboard() {
   const [isLibraryDeleteModalOpen, setIsLibraryDeleteModalOpen] = useState(false);
   const [libraryItemToDelete, setLibraryItemToDelete] = useState(null);
   const [libraryFormError, setLibraryFormError] = useState('');
+  const [isUploadingLibraryPdf, setIsUploadingLibraryPdf] = useState(false);
 
   const initialLibraryForm = {
     title: '',
@@ -2515,6 +2639,7 @@ export default function AdminDashboard() {
     type: 'reference',
     pages: '',
     fileSize: '',
+    fileSizeBytes: 0,
     language: 'Arabic / English',
     description: '',
     featured: false,
@@ -2524,22 +2649,9 @@ export default function AdminDashboard() {
   };
   const [libraryFormData, setLibraryFormData] = useState(initialLibraryForm);
 
-  // Synchronize library items dynamically on custom & storage events
-  React.useEffect(() => {
-    const handleUpdate = () => {
-      setLibraryList(getLibraryItems());
-    };
-    window.addEventListener('ilm-library-updated', handleUpdate);
-    window.addEventListener('storage', handleUpdate);
-    return () => {
-      window.removeEventListener('ilm-library-updated', handleUpdate);
-      window.removeEventListener('storage', handleUpdate);
-    };
-  }, []);
-
-  // Synchronize library items with Supabase catalog
+  // Synchronize library items strictly from Supabase PostgreSQL (even when 0 rows exist)
   useEffect(() => {
-    if (Array.isArray(sbLibraryItems) && sbLibraryItems.length > 0) {
+    if (sbLibraryLoaded && Array.isArray(sbLibraryItems)) {
       const mapped = sbLibraryItems.map((sb) => ({
         id: sb.id,
         title: sb.title,
@@ -2552,15 +2664,16 @@ export default function AdminDashboard() {
         downloadUrl: sb.storage_path,
         externalUrl: sb.storage_path,
         storagePath: sb.storage_path,
-        fileSize: sb.file_size_bytes ? `${(sb.file_size_bytes / (1024 * 1024)).toFixed(1)} MB` : '15 MB',
+        fileSize: sb.file_size_bytes ? `${(sb.file_size_bytes / (1024 * 1024)).toFixed(1)} MB` : '',
+        fileSizeBytes: Number(sb.file_size_bytes) || 0,
         isDownloadAllowed: sb.is_download_allowed,
-        featured: sb.featured,
+        featured: Boolean(sb.featured),
         status: sb.status || 'published',
-        description: sb.title_arabic ? `${sb.title_arabic} — Canonical text` : '',
+        description: sb.title_arabic || '',
       }));
       setLibraryList(mapped);
     }
-  }, [sbLibraryItems]);
+  }, [sbLibraryItems, sbLibraryLoaded]);
 
   const handleOpenAddLibraryModal = () => {
     setEditingLibraryItem(null);
@@ -2578,15 +2691,44 @@ export default function AdminDashboard() {
       type: item.type || 'reference',
       pages: item.pages ?? '',
       fileSize: item.fileSize || '',
+      fileSizeBytes: item.fileSizeBytes || 0,
       language: item.language || 'Arabic / English',
-      description: item.description || '',
+      description: item.description || item.titleArabic || '',
       featured: Boolean(item.featured),
-      downloadUrl: item.downloadUrl || '',
-      externalUrl: item.externalUrl || '',
+      downloadUrl: item.downloadUrl || item.storagePath || '',
+      externalUrl: item.externalUrl && item.externalUrl.startsWith('http') ? item.externalUrl : '',
       status: item.status || 'published',
     });
     setLibraryFormError('');
     setIsLibraryModalOpen(true);
+  };
+
+  const handleLibraryPdfFileUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsUploadingLibraryPdf(true);
+    setLibraryFormError('');
+    const res = await uploadLibraryFileSupabase(file);
+    setIsUploadingLibraryPdf(false);
+    if (!res.success) {
+      setLibraryFormError(`PDF upload failed: ${res.error}`);
+      return;
+    }
+    setLibraryFormData((prev) => ({
+      ...prev,
+      title: prev.title.trim() ? prev.title : file.name.replace(/\.[^/.]+$/, ''),
+      downloadUrl: res.storagePath,
+      fileSize: res.formattedSize,
+      fileSizeBytes: res.fileSizeBytes,
+    }));
+  };
+
+  const handleOpenLibraryLink = async (pathOrUrl) => {
+    if (!pathOrUrl) return;
+    const resolved = await resolveLibraryPdfUrl(pathOrUrl);
+    if (resolved) {
+      window.open(resolved, '_blank', 'noopener,noreferrer');
+    }
   };
 
   const handleSaveLibrarySubmit = async (e) => {
@@ -2597,20 +2739,16 @@ export default function AdminDashboard() {
     }
 
     try {
-      if (isSupabaseConfigured) {
-        await saveLibraryItemSupabase({
-          ...(editingLibraryItem ? { id: editingLibraryItem.id } : {}),
-          ...libraryFormData,
-          storage_path: libraryFormData.downloadUrl || libraryFormData.externalUrl || libraryFormData.storagePath || '',
-        });
-        if (refetchLibrary) await refetchLibrary();
-      }
-      saveLibraryItem({
+      const res = await saveLibraryItemSupabase({
         ...(editingLibraryItem ? { id: editingLibraryItem.id } : {}),
         ...libraryFormData,
-        pages: libraryFormData.pages ? Number(libraryFormData.pages) : 0,
+        storage_path: libraryFormData.downloadUrl || libraryFormData.externalUrl || libraryFormData.storagePath || '',
       });
-      setLibraryList(getLibraryItems());
+      if (!res.success) {
+        setLibraryFormError('Failed to save library resource: ' + (res.error || 'Database error'));
+        return;
+      }
+      if (refetchLibrary) await refetchLibrary();
       setIsLibraryModalOpen(false);
       setEditingLibraryItem(null);
     } catch (err) {
@@ -2619,12 +2757,12 @@ export default function AdminDashboard() {
   };
 
   const handleToggleLibraryFeatured = async (id, currentFeatured) => {
-    if (isSupabaseConfigured) {
-      await supabase.from('library_items').update({ featured: !currentFeatured }).eq('id', id);
-      if (refetchLibrary) await refetchLibrary();
+    const res = await toggleLibraryFeaturedSupabase(id, currentFeatured);
+    if (!res.success) {
+      alert(res.error || 'Failed to update featured flag in database.');
+      return;
     }
-    const updated = toggleLibraryItemFeatured(id);
-    setLibraryList(updated);
+    if (refetchLibrary) await refetchLibrary();
   };
 
   const handleOpenDeleteLibraryModal = (item) => {
@@ -2634,12 +2772,12 @@ export default function AdminDashboard() {
 
   const handleConfirmDeleteLibrary = async () => {
     if (libraryItemToDelete) {
-      if (isSupabaseConfigured) {
-        await deleteLibraryItemSupabase(libraryItemToDelete.id);
-        if (refetchLibrary) await refetchLibrary();
+      const res = await deleteLibraryItemSupabase(libraryItemToDelete.id);
+      if (!res.success) {
+        alert(res.error || 'Failed to delete library resource from database.');
+        return;
       }
-      const updated = deleteLibraryItem(libraryItemToDelete.id);
-      setLibraryList(updated);
+      if (refetchLibrary) await refetchLibrary();
       setIsLibraryDeleteModalOpen(false);
       setLibraryItemToDelete(null);
     }
@@ -2674,7 +2812,7 @@ export default function AdminDashboard() {
   // ==========================================
   // DAILY REFLECTIONS & QUOTES STATE & ACTIONS
   // ==========================================
-  const [quotesList, setQuotesList] = useState(() => getDailyQuotes());
+  const [quotesList, setQuotesList] = useState([]);
   const [quoteSearch, setQuoteSearch] = useState('');
   const [quoteTypeFilter, setQuoteTypeFilter] = useState('all');
   const [isQuoteModalOpen, setIsQuoteModalOpen] = useState(false);
@@ -2692,12 +2830,12 @@ export default function AdminDashboard() {
   };
   const [quoteFormData, setQuoteFormData] = useState(initialQuoteForm);
 
-  // Sync quotes with Supabase
+  // Sync quotes strictly from Supabase PostgreSQL (even when 0 rows exist)
   useEffect(() => {
-    if (Array.isArray(sbQuotes) && sbQuotes.length > 0) {
+    if (sbQuotesLoaded && Array.isArray(sbQuotes)) {
       setQuotesList(sbQuotes);
     }
-  }, [sbQuotes]);
+  }, [sbQuotes, sbQuotesLoaded]);
 
   const handleOpenAddQuoteModal = () => {
     setEditingQuote(null);
@@ -2711,7 +2849,7 @@ export default function AdminDashboard() {
     setQuoteFormData({
       text: quote.text || '',
       source: quote.source || '',
-      type: quote.type || 'hadith',
+      type: quote.type === 'scholarly' ? 'scholar' : (quote.type || 'hadith'),
       active: quote.active !== false,
       pinned: Boolean(quote.pinned),
     });
@@ -2736,18 +2874,15 @@ export default function AdminDashboard() {
     }
 
     try {
-      if (isSupabaseConfigured) {
-        await saveQuoteSupabase({
-          ...(editingQuote ? { id: editingQuote.id } : {}),
-          ...quoteFormData,
-        });
-        if (refetchQuotes) await refetchQuotes();
-      }
-      saveDailyQuote({
-        ...(editingQuote ? { id: editingQuote.id, createdAt: editingQuote.createdAt } : {}),
+      const res = await saveQuoteSupabase({
+        ...(editingQuote ? { id: editingQuote.id } : {}),
         ...quoteFormData,
       });
-      setQuotesList(getDailyQuotes());
+      if (!res.success) {
+        setQuoteFormError(res.error || 'Failed to save quote to database.');
+        return;
+      }
+      if (refetchQuotes) await refetchQuotes();
       setIsQuoteModalOpen(false);
       setEditingQuote(null);
     } catch (err) {
@@ -2756,21 +2891,21 @@ export default function AdminDashboard() {
   };
 
   const handleToggleQuotePinned = async (id, currentPinned) => {
-    if (isSupabaseConfigured) {
-      await supabase.from('daily_quotes').update({ pinned: !currentPinned }).eq('id', id);
-      if (refetchQuotes) await refetchQuotes();
+    const res = await pinQuoteSupabase(id, !Boolean(currentPinned));
+    if (!res.success) {
+      alert(res.error || 'Failed to update pinned quote in database.');
+      return;
     }
-    const updated = toggleQuotePinned(id);
-    setQuotesList(updated);
+    if (refetchQuotes) await refetchQuotes();
   };
 
   const handleToggleQuoteStatus = async (id, currentActive) => {
-    if (isSupabaseConfigured) {
-      await toggleQuoteStatusSupabase(id, currentActive);
-      if (refetchQuotes) await refetchQuotes();
+    const res = await toggleQuoteStatusSupabase(id, Boolean(currentActive));
+    if (!res.success) {
+      alert(res.error || 'Failed to toggle quote status in database.');
+      return;
     }
-    const updated = toggleQuoteStatus(id);
-    setQuotesList(updated);
+    if (refetchQuotes) await refetchQuotes();
   };
 
   const handleOpenDeleteQuoteModal = (quote) => {
@@ -2780,12 +2915,12 @@ export default function AdminDashboard() {
 
   const handleConfirmDeleteQuote = async () => {
     if (quoteToDelete) {
-      if (isSupabaseConfigured) {
-        await deleteQuoteSupabase(quoteToDelete.id);
-        if (refetchQuotes) await refetchQuotes();
+      const res = await deleteQuoteSupabase(quoteToDelete.id);
+      if (!res.success) {
+        alert(res.error || 'Failed to delete quote from database.');
+        return;
       }
-      const updated = deleteDailyQuote(quoteToDelete.id);
-      setQuotesList(updated);
+      if (refetchQuotes) await refetchQuotes();
       setIsQuoteDeleteModalOpen(false);
       setQuoteToDelete(null);
     }
@@ -2800,7 +2935,10 @@ export default function AdminDashboard() {
         q.text?.toLowerCase().includes(query) ||
         q.source?.toLowerCase().includes(query);
 
-      const matchesType = quoteTypeFilter === 'all' || q.type === quoteTypeFilter;
+      const matchesType =
+        quoteTypeFilter === 'all' ||
+        q.type === quoteTypeFilter ||
+        (quoteTypeFilter === 'scholar' && (q.type === 'scholarly' || q.type === 'wisdom'));
       return matchesSearch && matchesType;
     });
   }, [quotesList, quoteSearch, quoteTypeFilter]);
@@ -3301,6 +3439,14 @@ export default function AdminDashboard() {
                               >
                                 <Eye size={14} />
                               </Link>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteCourse(c.id, c.title)}
+                                className="p-1.5 rounded-lg text-ink-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                                title="Delete course"
+                              >
+                                <Trash2 size={14} />
+                              </button>
                             </div>
                           </td>
                         </tr>
@@ -3318,6 +3464,10 @@ export default function AdminDashboard() {
           <LectureAccessSection
             initialAcademicYear={courseYearFilter || 2026}
             availableYears={pathwayCalendarYears}
+            coursesProp={courses}
+            studentsProp={students}
+            pathwaysProp={pathways}
+            onOverridesChanged={refetchSbAccessOverrides}
             onShowToast={(msg) => {
               setAccessToast({ title: 'Access Updated', message: msg });
               setTimeout(() => setAccessToast(null), 4000);
@@ -3655,8 +3805,10 @@ export default function AdminDashboard() {
                   <div>
                     <div className="text-[10px] font-bold uppercase tracking-wider text-ink-400">Total Enrolled Students</div>
                     <div className="flex items-baseline gap-2">
-                      <span className="text-lg font-bold text-ink-900 font-heading">1,248</span>
-                      <span className="text-[11px] text-emerald-700 font-medium">+12% this semester</span>
+                      <span className="text-lg font-bold text-ink-900 font-heading">{students.length.toLocaleString()}</span>
+                      <span className="text-[11px] text-emerald-700 font-medium">
+                        {students.filter((s) => !s.isVideoRestricted).length} active accounts
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -4970,7 +5122,7 @@ export default function AdminDashboard() {
                       </thead>
                       <tbody className="divide-y divide-sand-200">
                         {filteredAttendanceCourses.map((c) => {
-                          const enrolledIds = getCourseEnrolledStudentIds(c.id, c.category);
+                          const enrolledIds = getCourseEnrolledIdsFromState(c);
                           const courseSessions = attendanceSessions.filter((s) => s.courseId === c.id);
 
                           let courseAvg = null;
@@ -5001,7 +5153,7 @@ export default function AdminDashboard() {
                               </td>
                               <td className="py-3 px-4 whitespace-nowrap">
                                 <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-sand-100 text-ink-700 border border-sand-200">
-                                  {c.deliveryMode || 'Hybrid'}
+                                  {c.classCategory === 'onsite' ? 'Onsite' : c.classCategory === 'hybrid' ? 'Hybrid' : 'Online'}
                                 </span>
                               </td>
                               <td className="py-3 px-4 text-xs font-semibold text-ink-800 whitespace-nowrap">
@@ -6891,17 +7043,20 @@ export default function AdminDashboard() {
                             <button
                               type="button"
                               onClick={() => {
+                                const firstCrs = courses[0] || { id: 'crs_found_01', title: "Qur'ānic Arabic", instructor: 'Dr. Mutee Ur Rehman', enrolledCount: 0 };
                                 setEditingScheduleSlot({
                                   dayOfWeek: day,
                                   startTime: '18:00',
-                                  endTime: '20:30',
+                                  endTime: '19:30',
                                   cohortId: 'foundations_sem1',
                                   cohortName: 'Ilm Foundations • Semester 1',
-                                  enrolledCount: 15,
-                                  courseId: 'crs_adm_01',
-                                  courseTitle: "Tafsīr-ul-Qur'ān",
+                                  enrolledCount: firstCrs.enrolledCount || 0,
+                                  courseId: firstCrs.id,
+                                  courseTitle: firstCrs.title,
+                                  instructorId: firstCrs.instructor_id,
+                                  instructorName: firstCrs.instructor,
                                   modality: 'online_meet',
-                                  meetLink: 'https://meet.google.com/ilm-live-class',
+                                  meetLink: 'https://meet.google.com/cbh-ywhg-upu',
                                   campusRoom: 'Room 204 • Main Academic Block',
                                   roomCapacity: 35,
                                 });
@@ -7080,7 +7235,8 @@ export default function AdminDashboard() {
                       <option value="all">All Resource Types</option>
                       <option value="reference">Reference Works</option>
                       <option value="textbook">Course Textbooks</option>
-                      <option value="course-material">Study Materials</option>
+                      <option value="workbook">Study Materials / Workbooks</option>
+                      <option value="primary_source">Primary Classical Sources</option>
                     </select>
                   </div>
                 </div>
@@ -7190,7 +7346,7 @@ export default function AdminDashboard() {
                               <td className="py-3.5 px-3 text-center">
                                 <button
                                   type="button"
-                                  onClick={() => handleToggleLibraryFeatured(item.id)}
+                                  onClick={() => handleToggleLibraryFeatured(item.id, isFeatured)}
                                   title={isFeatured ? 'Featured on e-Library — click to unfeature' : 'Click to feature on e-Library home'}
                                   className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                                     isFeatured
@@ -7208,29 +7364,27 @@ export default function AdminDashboard() {
                               {/* Access Links */}
                               <td className="py-3.5 px-3 whitespace-nowrap">
                                 <div className="flex items-center gap-1.5">
-                                  {item.downloadUrl ? (
-                                    <a
-                                      href={item.downloadUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="p-1 rounded-md text-primary-700 hover:bg-primary-50 transition-colors"
-                                      title="Test Download Link"
-                                    >
-                                      <Download size={14} />
-                                    </a>
+                                  {item.storagePath || item.downloadUrl ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenLibraryLink(item.storagePath || item.downloadUrl)}
+                                        className="p-1 rounded-md text-primary-700 hover:bg-primary-50 transition-colors cursor-pointer"
+                                        title="Download / Open PDF from Storage"
+                                      >
+                                        <Download size={14} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenLibraryLink(item.storagePath || item.externalUrl)}
+                                        className="p-1 rounded-md text-ink-500 hover:bg-sand-100 transition-colors cursor-pointer"
+                                        title="Open Resource in New Tab"
+                                      >
+                                        <ExternalLink size={14} />
+                                      </button>
+                                    </>
                                   ) : (
                                     <span className="text-[10px] text-ink-300">No link</span>
-                                  )}
-                                  {item.externalUrl && (
-                                    <a
-                                      href={item.externalUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="p-1 rounded-md text-ink-500 hover:bg-sand-100 transition-colors"
-                                      title="Test Online Link"
-                                    >
-                                      <ExternalLink size={14} />
-                                    </a>
                                   )}
                                 </div>
                               </td>
@@ -7408,7 +7562,7 @@ export default function AdminDashboard() {
                       { id: 'all', label: 'All Quotes' },
                       { id: 'hadith', label: 'Hadith' },
                       { id: 'quran', label: 'Quran' },
-                      { id: 'scholarly', label: 'Scholarly' },
+                      { id: 'scholar', label: 'Scholarly' },
                     ].map((tab) => (
                       <button
                         key={tab.id}
@@ -7497,7 +7651,7 @@ export default function AdminDashboard() {
                               <td className="py-3.5 px-3 text-center whitespace-nowrap">
                                 <button
                                   type="button"
-                                  onClick={() => handleToggleQuotePinned(q.id)}
+                                  onClick={() => handleToggleQuotePinned(q.id, isPinned)}
                                   title={isPinned ? "Currently pinned today — click to unpin" : "Pin as today's active quote for all students"}
                                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                                     isPinned
@@ -7512,14 +7666,19 @@ export default function AdminDashboard() {
 
                               {/* Status */}
                               <td className="py-3.5 px-3 whitespace-nowrap">
-                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                  q.active !== false
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-sand-200 text-ink-600'
-                                }`}>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleQuoteStatus(q.id, q.active !== false)}
+                                  title="Click to toggle Active / Archived rotation status"
+                                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold transition-colors cursor-pointer ${
+                                    q.active !== false
+                                      ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                                      : 'bg-sand-200 text-ink-600 hover:bg-sand-300'
+                                  }`}
+                                >
                                   <span className={`w-1.5 h-1.5 rounded-full ${q.active !== false ? 'bg-emerald-500' : 'bg-ink-400'}`} />
                                   {q.active !== false ? 'Active' : 'Archived'}
-                                </span>
+                                </button>
                               </td>
 
                               {/* Actions */}
@@ -8638,7 +8797,8 @@ export default function AdminDashboard() {
                     >
                       <option value="reference">Reference Work</option>
                       <option value="textbook">Textbook</option>
-                      <option value="course-material">Study Material</option>
+                      <option value="workbook">Study Material / Workbook</option>
+                      <option value="primary_source">Primary Classical Source</option>
                     </select>
                   </div>
                   <div className="space-y-1">
@@ -8687,13 +8847,26 @@ export default function AdminDashboard() {
                   </div>
                 </div>
 
-                <div className="space-y-1">
-                  <label className="font-semibold text-ink-700">PDF Download URL</label>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="font-semibold text-ink-700">PDF Storage Path or URL</label>
+                    <label className="inline-flex items-center gap-1 text-[11px] font-bold text-primary-900 hover:underline cursor-pointer">
+                      <UploadCloud size={12} />
+                      <span>{isUploadingLibraryPdf ? 'Uploading PDF...' : 'Upload PDF to Storage'}</span>
+                      <input
+                        type="file"
+                        accept=".pdf,application/pdf"
+                        onChange={handleLibraryPdfFileUpload}
+                        disabled={isUploadingLibraryPdf}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
                   <input
-                    type="url"
+                    type="text"
                     value={libraryFormData.downloadUrl}
                     onChange={(e) => setLibraryFormData({ ...libraryFormData, downloadUrl: e.target.value })}
-                    placeholder="https://archive.org/... or cloud PDF link"
+                    placeholder="catalog/book.pdf or https://archive.org/..."
                     className="w-full px-3 py-2 border border-sand-300 rounded-xl bg-white text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                   />
                 </div>
@@ -8870,7 +9043,7 @@ export default function AdminDashboard() {
                     >
                       <option value="hadith">Hadith</option>
                       <option value="quran">Quran Ayah</option>
-                      <option value="scholarly">Scholarly Wisdom</option>
+                      <option value="scholar">Scholarly Wisdom</option>
                     </select>
                   </div>
                 </div>
@@ -8969,6 +9142,10 @@ export default function AdminDashboard() {
           initialSlot={editingScheduleSlot}
           allSlots={scheduleSlots}
           onSaveSlot={handleSaveScheduleSlot}
+          courses={courses}
+          instructors={instructors}
+          batches={sbBatches}
+          students={students}
         />
 
         {/* PRINTABLE OFFICIAL FEE INVOICE / RECEIPT MODAL */}
