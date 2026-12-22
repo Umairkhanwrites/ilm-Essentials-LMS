@@ -82,51 +82,69 @@ export default function PaginationBar({
 
   return (
     <div
-      className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 px-1 text-xs text-ink-600 ${className}`}
+      className={`mt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-sand-50/70 border border-sand-200/80 text-xs text-ink-600 ${className}`}
     >
-      {/* Left: Range summary + Rows per page */}
-      <div className="flex items-center gap-3 flex-wrap">
+      {/* Left: Range summary */}
+      <div className="flex items-center gap-2 text-xs text-ink-500">
         <span>
-          Showing <strong className="text-ink-900">{startIdx}–{endIdx}</strong> of{' '}
-          <strong className="text-ink-900">{totalItems.toLocaleString()}</strong> {itemLabel}
+          Showing{' '}
+          <strong className="font-semibold text-ink-900">
+            {startIdx}–{endIdx}
+          </strong>{' '}
+          of{' '}
+          <strong className="font-semibold text-ink-900">
+            {totalItems.toLocaleString()}
+          </strong>{' '}
+          {itemLabel}
         </span>
-
-        {onPageSizeChange && (
-          <div className="inline-flex items-center gap-1.5">
-            <span className="text-ink-400">Show:</span>
-            <select
-              value={pageSize}
-              onChange={(e) => onPageSizeChange(Number(e.target.value))}
-              aria-label={`Rows per page for ${itemLabel}`}
-              className="h-7 px-2 rounded-lg border border-sand-200 bg-white text-xs font-semibold text-ink-800 focus:outline-none focus:ring-2 focus:ring-primary-500/20 cursor-pointer"
-            >
-              {pageSizeOptions.map((opt) => (
-                <option key={opt} value={opt}>
-                  {opt} / page
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
       </div>
 
-      {/* Right: Page controls */}
-      {totalPages > 1 && (
-        <div className="flex items-center gap-1 self-end sm:self-auto">
+      {/* Right: Per-page segmented pills + Page navigation */}
+      <div className="flex items-center justify-between sm:justify-end gap-3 flex-wrap">
+        {onPageSizeChange && (
+          <div className="inline-flex items-center gap-1.5">
+            <span className="text-[11px] font-medium text-ink-400">Per page</span>
+            <div className="inline-flex items-center p-0.5 rounded-lg bg-white border border-sand-200 shadow-2xs">
+              {pageSizeOptions.map((opt) => {
+                const isSelected = opt === pageSize;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => onPageSizeChange(opt)}
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                      isSelected
+                        ? 'bg-primary-900 text-white shadow-2xs'
+                        : 'text-ink-500 hover:text-ink-900 hover:bg-sand-100/70'
+                    }`}
+                  >
+                    {opt}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <div className="hidden sm:block h-4 w-px bg-sand-200" />
+
+        {/* Page Controls (always shown for visual balance) */}
+        <div className="inline-flex items-center gap-1">
           <button
             type="button"
             disabled={page <= 1}
             onClick={() => onPageChange(page - 1)}
-            className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-sand-200 bg-white hover:bg-sand-50 text-ink-700 font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            aria-label="Previous page"
+            className="inline-flex items-center gap-1 h-7 px-2 rounded-lg border border-sand-200 bg-white hover:bg-sand-100/70 text-ink-700 text-[11px] font-semibold disabled:opacity-40 disabled:hover:bg-white disabled:cursor-not-allowed transition-colors cursor-pointer"
           >
             <ChevronLeft size={13} />
-            <span className="hidden sm:inline">Prev</span>
+            <span className="hidden md:inline">Prev</span>
           </button>
 
           {pageNumbers.map((item) => {
             if (typeof item === 'string') {
               return (
-                <span key={item} className="px-1.5 text-ink-400 select-none">
+                <span key={item} className="px-1 text-ink-400 select-none text-[11px]">
                   …
                 </span>
               );
@@ -137,10 +155,10 @@ export default function PaginationBar({
                 key={item}
                 type="button"
                 onClick={() => onPageChange(item)}
-                className={`min-w-[30px] h-8 px-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                className={`min-w-[28px] h-7 px-2 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-primary-900 text-white shadow-2xs'
-                    : 'border border-sand-200 bg-white hover:bg-sand-50 text-ink-700'
+                    : 'border border-sand-200 bg-white hover:bg-sand-100/70 text-ink-700'
                 }`}
               >
                 {item}
@@ -152,13 +170,14 @@ export default function PaginationBar({
             type="button"
             disabled={page >= totalPages}
             onClick={() => onPageChange(page + 1)}
-            className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-sand-200 bg-white hover:bg-sand-50 text-ink-700 font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            aria-label="Next page"
+            className="inline-flex items-center gap-1 h-7 px-2 rounded-lg border border-sand-200 bg-white hover:bg-sand-100/70 text-ink-700 text-[11px] font-semibold disabled:opacity-40 disabled:hover:bg-white disabled:cursor-not-allowed transition-colors cursor-pointer"
           >
-            <span className="hidden sm:inline">Next</span>
+            <span className="hidden md:inline">Next</span>
             <ChevronRight size={13} />
           </button>
         </div>
-      )}
+      </div>
     </div>
   );
 }
