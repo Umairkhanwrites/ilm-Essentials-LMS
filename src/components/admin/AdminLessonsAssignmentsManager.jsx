@@ -31,11 +31,10 @@ import {
   gradeAssignmentSubmissionSupabase,
   purgeSubmissionFileSupabase,
   resolveAssignmentFileUrl,
-  uploadAssignmentPromptFileSupabase,
-  uploadCourseResourceSupabase,
-  deleteCourseResourceSupabase,
-  useCourseResources,
   resolveLibraryPdfUrl,
+  uploadAssignmentPromptFileSupabase,
+  uploadLessonHandoutSupabase,
+  detectVideoDurationMinutes,
 } from '../../hooks/useSupabaseData';
 
 const TYPE_META = {
@@ -53,7 +52,7 @@ const TYPE_META = {
   },
   assessment: {
     label: 'Quiz',
-    fullLabel: 'Quiz / Assessment',
+    fullLabel: 'Quiz',
     icon: FileCheck,
     badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-200',
   },
@@ -121,20 +120,14 @@ export default function AdminLessonsAssignmentsManager({
     assignmentMaxFileSizeMb: 5,
     passingScore: 70,
     quizQuestions: [],
+    handouts: [],
   });
   const [pendingPromptFile, setPendingPromptFile] = useState(null);
-  const [queuedHandouts, setQueuedHandouts] = useState([]);
+  const [isDetectingDuration, setIsDetectingDuration] = useState(false);
+  const [isUploadingHandout, setIsUploadingHandout] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [toastMsg, setToastMsg] = useState('');
-
-  const {
-    resources: existingHandouts,
-    refetch: refetchHandouts,
-  } = useCourseResources(
-    isFormOpen ? formState.courseId : null,
-    isFormOpen && editingItem?.kind === 'lesson' ? editingItem.id : null
-  );
 
   // Submissions Grading Modal State
   const [reviewingAssignment, setReviewingAssignment] = useState(null);
@@ -198,6 +191,7 @@ export default function AdminLessonsAssignmentsManager({
             assignmentSubmissionMode: linkedAsg?.submission_mode || les.assignmentSubmissionMode || 'both',
             assignmentMaxFileSizeMb: Number(linkedAsg?.max_file_size_mb ?? les.assignmentMaxFileSizeMb) || 5,
             submissions: linkedAsg?.submissions || [],
+            resources: Array.isArray(les.resources) ? les.resources : [],
             createdAt: les.created_at || linkedAsg?.created_at || null,
             rawAssignment: linkedAsg,
           });
@@ -296,14 +290,13 @@ export default function AdminLessonsAssignmentsManager({
 
     setEditingItem(null);
     setPendingPromptFile(null);
-    setQueuedHandouts([]);
     setFormState({
       courseId: targetCourseId,
       moduleId: defaultModId,
       newModuleTitle: mods.length === 0 ? 'Module 1' : '',
       type: presetType,
       title: '',
-      durationMinutes: 45,
+      durationMinutes: 0,
       videoUrl: '',
       readingNotes: '',
       assignmentInstructions: '',
@@ -315,6 +308,7 @@ export default function AdminLessonsAssignmentsManager({
       assignmentMaxFileSizeMb: 5,
       passingScore: 70,
       quizQuestions: [],
+      handouts: [],
     });
     setFormError('');
     setIsFormOpen(true);
@@ -324,14 +318,13 @@ export default function AdminLessonsAssignmentsManager({
   const openEditPage = (item) => {
     setEditingItem(item);
     setPendingPromptFile(null);
-    setQueuedHandouts([]);
     setFormState({
       courseId: item.courseId,
       moduleId: item.moduleId || '__new__',
       newModuleTitle: '',
       type: item.type || 'video',
       title: item.title || '',
-      durationMinutes: item.durationMinutes || 45,
+      durationMinutes: item.durationMinutes || 0,
       videoUrl: item.videoUrl || '',
       readingNotes: item.readingNotes || '',
       assignmentInstructions: item.assignmentInstructions || '',
@@ -343,6 +336,7 @@ export default function AdminLessonsAssignmentsManager({
       assignmentMaxFileSizeMb: item.assignmentMaxFileSizeMb || 5,
       passingScore: item.passingScore || 70,
       quizQuestions: Array.isArray(item.quizQuestions) ? item.quizQuestions : [],
+      handouts: Array.isArray(item.resources) ? item.resources : [],
     });
     setFormError('');
     setIsFormOpen(true);
@@ -358,6 +352,62 @@ export default function AdminLessonsAssignmentsManager({
       moduleId: mods.length > 0 ? mods[mods.length - 1].id : '__new__',
       newModuleTitle: mods.length === 0 ? 'Module 1' : '',
     }));
+  };
+
+  const handleVideoUrlChange = async (newUrl) => {
+    setFormState((s) => ({ ...s, videoUrl: newUrl }));
+    const trimmed = String(newUrl || '').trim();
+    if (!trimmed || !trimmed.startsWith('http')) return;
+    setIsDetectingDuration(true);
+    const detected = await detectVideoDurationMinutes(trimmed);
+    setIsDetectingDuration(false);
+    if (detected > 0) {
+      setFormState((s) => ({ ...s, durationMinutes: detected }));
+    }
+  };
+
+  const handleHandoutUpload = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    setFormError('');
+    setIsUploadingHandout(true);
+    const added = [];
+    for (const file of files) {
+      const up = await uploadLessonHandoutSupabase(file, formState.courseId || 'general', 15);
+      if (!up.success) {
+        setFormError(up.error || `Failed to upload ${file.name}`);
+      } else {
+        added.push({
+          id: `tmp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          title: up.title,
+          fileType: up.fileType,
+          type: up.fileType,
+          storagePath: up.storagePath,
+          fileSizeBytes: up.fileSizeBytes,
+          size:
+            up.fileSizeBytes >= 1024 * 1024
+              ? `${(up.fileSizeBytes / (1024 * 1024)).toFixed(1)} MB`
+              : `${Math.max(1, Math.round(up.fileSizeBytes / 1024))} KB`,
+        });
+      }
+    }
+    setIsUploadingHandout(false);
+    if (added.length > 0) {
+      setFormState((s) => ({ ...s, handouts: [...(s.handouts || []), ...added] }));
+    }
+  };
+
+  const handleRemoveHandout = (idx) => {
+    setFormState((s) => ({
+      ...s,
+      handouts: (s.handouts || []).filter((_, i) => i !== idx),
+    }));
+  };
+
+  const handleOpenHandout = async (storagePath) => {
+    const url = await resolveLibraryPdfUrl(storagePath);
+    if (url) window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const handlePromptFileChange = (e) => {
@@ -463,6 +513,17 @@ export default function AdminLessonsAssignmentsManager({
         created_by: adminName,
       });
     } else {
+      // Auto-calculate duration from video metadata, reading word count, or quiz length
+      let computedDuration = Number(formState.durationMinutes) || 0;
+      if (formState.type === 'video' && computedDuration === 0 && formState.videoUrl) {
+        computedDuration = await detectVideoDurationMinutes(formState.videoUrl);
+      } else if (formState.type === 'reading') {
+        const words = String(formState.readingNotes || '').trim().split(/\s+/).filter(Boolean).length;
+        computedDuration = words > 0 ? Math.max(1, Math.ceil(words / 200)) : 5;
+      } else if (formState.type === 'assessment') {
+        computedDuration = Math.max(5, (formState.quizQuestions || []).length * 2);
+      }
+
       res = await saveQuickLessonSupabase({
         id: editingItem?.id || null,
         courseId: formState.courseId,
@@ -470,7 +531,7 @@ export default function AdminLessonsAssignmentsManager({
         newModuleTitle: formState.moduleId === '__new__' ? formState.newModuleTitle : '',
         title: formState.title,
         type: formState.type,
-        durationMinutes: formState.durationMinutes,
+        durationMinutes: computedDuration,
         videoUrl: formState.videoUrl,
         readingNotes: formState.readingNotes,
         assignmentInstructions: formState.assignmentInstructions,
@@ -482,6 +543,7 @@ export default function AdminLessonsAssignmentsManager({
         assignmentMaxFileSizeMb: Number(formState.assignmentMaxFileSizeMb) || 5,
         quizQuestions: formState.quizQuestions,
         passingScore: formState.passingScore,
+        handouts: formState.handouts || [],
         adminName,
       });
     }
@@ -493,30 +555,9 @@ export default function AdminLessonsAssignmentsManager({
       return;
     }
 
-    // Upload any queued Downloadable Handouts & Reading Materials
-    const savedLessonId =
-      editingItem?.kind === 'standalone_assignment' ? null : (res.data?.id || editingItem?.id || null);
-    if (queuedHandouts.length > 0) {
-      for (const h of queuedHandouts) {
-        const hRes = await uploadCourseResourceSupabase({
-          file: h.file,
-          courseId: formState.courseId,
-          lessonId: savedLessonId,
-          title: h.title,
-          maxMb: 15,
-        });
-        if (!hRes.success) {
-          setFormError(`Saved lesson, but handout "${h.title}" failed: ${hRes.error}`);
-          setIsSaving(false);
-          return;
-        }
-      }
-    }
-
     setIsFormOpen(false);
     setPendingPromptFile(null);
-    setQueuedHandouts([]);
-    await Promise.all([refetchAssignments(), refetchHandouts(), onContentChanged?.()]);
+    await Promise.all([refetchAssignments(), onContentChanged?.()]);
     showToast(editingItem ? `Updated "${formState.title}"` : `Published "${formState.title}"`);
   };
 
@@ -722,38 +763,22 @@ export default function AdminLessonsAssignmentsManager({
               </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-              <div className={formState.type === 'assignment' ? 'md:col-span-4' : 'md:col-span-3'}>
-                <label className="block text-xs font-semibold text-ink-800 mb-1">Title *</label>
-                <input
-                  type="text"
-                  value={formState.title}
-                  onChange={(e) => setFormState((s) => ({ ...s, title: e.target.value }))}
-                  placeholder={
-                    formState.type === 'assignment'
-                      ? 'e.g., Week 2 Reflection & Worksheet Assignment'
-                      : formState.type === 'assessment'
-                      ? 'e.g., Module 1 Comprehension Quiz'
-                      : 'e.g., Lesson 5: Rules of Noon Sakinah'
-                  }
-                  className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm"
-                  required
-                />
-              </div>
-              {formState.type !== 'assignment' && (
-                <div>
-                  <label className="block text-xs font-semibold text-ink-800 mb-1">
-                    Duration (minutes)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={formState.durationMinutes}
-                    onChange={(e) => setFormState((s) => ({ ...s, durationMinutes: e.target.value }))}
-                    className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm"
-                  />
-                </div>
-              )}
+            <div>
+              <label className="block text-xs font-semibold text-ink-800 mb-1">Title *</label>
+              <input
+                type="text"
+                value={formState.title}
+                onChange={(e) => setFormState((s) => ({ ...s, title: e.target.value }))}
+                placeholder={
+                  formState.type === 'assignment'
+                    ? 'e.g., Week 2 Reflection & Worksheet Assignment'
+                    : formState.type === 'assessment'
+                    ? 'e.g., Module 1 Comprehension Quiz'
+                    : 'e.g., Lesson 5: Rules of Noon Sakinah'
+                }
+                className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm"
+                required
+              />
             </div>
           </div>
 
@@ -767,13 +792,22 @@ export default function AdminLessonsAssignmentsManager({
             {formState.type === 'video' && (
               <div className="space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold text-ink-800 mb-1">
-                    Bunny Stream / Video Embed URL
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-semibold text-ink-800">
+                      Bunny Stream / Video Embed URL
+                    </label>
+                    <span className="text-[11px] text-ink-500">
+                      {isDetectingDuration
+                        ? 'Detecting video duration...'
+                        : formState.durationMinutes > 0
+                        ? `Duration: ${formState.durationMinutes} min (auto-detected)`
+                        : 'Duration auto-calculated from video'}
+                    </span>
+                  </div>
                   <input
                     type="url"
                     value={formState.videoUrl}
-                    onChange={(e) => setFormState((s) => ({ ...s, videoUrl: e.target.value }))}
+                    onChange={(e) => handleVideoUrlChange(e.target.value)}
                     placeholder="https://iframe.mediadelivery.net/embed/..."
                     className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm"
                   />
@@ -1084,137 +1118,77 @@ export default function AdminLessonsAssignmentsManager({
             )}
           </div>
 
-          {/* 4. Downloadable Handouts & Reading Materials */}
-          <div className="p-5 rounded-2xl bg-white border border-sand-200 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-ink-600">
-                  4. Downloadable Handouts &amp; Reading Materials (Optional)
-                </label>
-                <p className="text-[11px] text-ink-500 mt-0.5">
-                  Attach slides, PDFs, or study sheets (Max 15 MB per file). Students see these automatically in the course&apos;s Resources tab.
-                </p>
+          {/* 4. Downloadable Handouts & Reading Materials (for Video Lectures & Readings) */}
+          {(formState.type === 'video' || formState.type === 'reading') && (
+            <div className="p-5 rounded-2xl bg-white border border-sand-200 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-ink-600">
+                    4. Downloadable Handouts &amp; Reading Materials (Optional)
+                  </label>
+                  <p className="text-[11px] text-ink-500 mt-0.5">
+                    Uploaded PDFs, slides, or notes will automatically appear in the student&apos;s Course Resources tab.
+                  </p>
+                </div>
+                <span className="text-[11px] text-ink-500">Max 15 MB per file</span>
               </div>
-              <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary-50 hover:bg-primary-100 text-primary-900 border border-primary-200 text-xs font-bold transition-colors cursor-pointer">
-                <UploadCloud size={14} />
-                <span>Add Handout / PDF</span>
+
+              {(formState.handouts || []).length > 0 && (
+                <div className="space-y-2">
+                  {(formState.handouts || []).map((h, idx) => (
+                    <div
+                      key={h.id || idx}
+                      className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-sand-50 border border-sand-200 text-xs"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <FileText size={15} className="text-primary-800 shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold text-ink-900 truncate">{h.title}</p>
+                          <p className="text-[11px] text-ink-500 uppercase">
+                            {h.fileType || h.type || 'PDF'} &bull; {h.size || 'Uploaded'}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        {h.storagePath && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenHandout(h.storagePath)}
+                            className="text-primary-800 hover:underline font-semibold cursor-pointer"
+                          >
+                            Preview
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveHandout(idx)}
+                          className="text-red-600 hover:underline font-semibold cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <label className="flex items-center justify-center gap-2 p-5 rounded-xl border border-dashed border-sand-300 bg-sand-50/50 hover:bg-sand-100/70 transition-colors cursor-pointer text-xs font-medium text-ink-700">
+                <UploadCloud size={16} className="text-primary-800" />
+                <span>
+                  {isUploadingHandout
+                    ? 'Uploading handout...'
+                    : 'Click to upload PDF, DOCX, Slides, or Reading Material'}
+                </span>
                 <input
                   type="file"
                   multiple
+                  disabled={isUploadingHandout}
                   className="hidden"
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files || []);
-                    setFormError('');
-                    const next = [];
-                    for (const f of files) {
-                      if (f.size > 15 * 1024 * 1024) {
-                        setFormError(
-                          `Handout "${f.name}" exceeds the 15 MB limit (${(f.size / (1024 * 1024)).toFixed(1)} MB).`
-                        );
-                        continue;
-                      }
-                      next.push({
-                        id: `qh_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-                        file: f,
-                        title: f.name.replace(/\.[^/.]+$/, ''),
-                      });
-                    }
-                    if (next.length > 0) {
-                      setQueuedHandouts((prev) => [...prev, ...next]);
-                    }
-                    e.target.value = '';
-                  }}
+                  onChange={handleHandoutUpload}
                 />
               </label>
             </div>
-
-            {/* Queued New Handouts */}
-            {queuedHandouts.length > 0 && (
-              <div className="space-y-2">
-                {queuedHandouts.map((h) => (
-                  <div
-                    key={h.id}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-emerald-50/50 border border-emerald-200"
-                  >
-                    <div className="flex items-center gap-2 flex-1 min-w-0">
-                      <FileText size={15} className="text-primary-800 shrink-0" />
-                      <input
-                        type="text"
-                        value={h.title}
-                        onChange={(e) =>
-                          setQueuedHandouts((prev) =>
-                            prev.map((item) =>
-                              item.id === h.id ? { ...item, title: e.target.value } : item
-                            )
-                          )
-                        }
-                        className="flex-1 bg-white border border-sand-200 rounded-lg px-2.5 py-1 text-xs font-medium text-ink-900"
-                        placeholder="Handout display title"
-                      />
-                      <span className="text-[11px] text-ink-500 shrink-0">
-                        {(h.file.size / 1024).toFixed(0)} KB
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setQueuedHandouts((prev) => prev.filter((item) => item.id !== h.id))
-                      }
-                      className="text-xs font-semibold text-red-600 hover:underline self-end sm:self-auto cursor-pointer"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Existing Saved Handouts */}
-            {existingHandouts.length > 0 && (
-              <div className="space-y-2">
-                <p className="text-[11px] font-semibold text-ink-500">
-                  Already Attached ({existingHandouts.length})
-                </p>
-                {existingHandouts.map((resItem) => (
-                  <div
-                    key={resItem.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-sand-50 border border-sand-200 text-xs"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <FileText size={14} className="text-primary-800 shrink-0" />
-                      <span className="font-semibold text-ink-900 truncate">{resItem.title}</span>
-                      <span className="text-[11px] text-ink-500 shrink-0">
-                        ({resItem.file_size || 'PDF'})
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-3 shrink-0">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const url = await resolveLibraryPdfUrl(resItem.storage_path);
-                          if (url) window.open(url, '_blank', 'noopener,noreferrer');
-                        }}
-                        className="text-primary-800 hover:underline font-semibold cursor-pointer"
-                      >
-                        Download
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (!window.confirm(`Delete handout "${resItem.title}"?`)) return;
-                          await deleteCourseResourceSupabase(resItem.id, resItem.storage_path);
-                          refetchHandouts();
-                        }}
-                        className="text-red-600 hover:underline font-semibold cursor-pointer"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          )}
 
           {formError && (
             <p className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 px-4 py-3 rounded-xl">

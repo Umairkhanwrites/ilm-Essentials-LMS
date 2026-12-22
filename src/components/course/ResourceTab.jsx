@@ -10,6 +10,7 @@
  * TODO: Track download analytics
  */
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import clsx from 'clsx';
 import {
@@ -76,6 +77,15 @@ const itemVariants = {
 };
 
 export default function ResourceTab({ resources = [] }) {
+  const handleDownload = async (resource) => {
+    const rawTarget = resource.storage_path || resource.storagePath || resource.downloadUrl;
+    if (!rawTarget) return;
+    const url = await resolveLibraryPdfUrl(rawTarget);
+    if (url) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  };
+
   if (resources.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-20 text-center">
@@ -137,17 +147,10 @@ export default function ResourceTab({ resources = [] }) {
                   </p>
                 </div>
 
-                {/* Download button (resolves private Supabase Storage signed URL on click) */}
+                {/* Download button */}
                 <button
                   type="button"
-                  onClick={async () => {
-                    const target = resource.storagePath || resource.downloadUrl;
-                    if (!target) return;
-                    const resolved = await resolveLibraryPdfUrl(target);
-                    if (resolved) {
-                      window.open(resolved, '_blank', 'noopener,noreferrer');
-                    }
-                  }}
+                  onClick={() => handleDownload(resource)}
                   className="flex items-center gap-1.5 text-xs font-semibold text-primary-600
                              hover:text-primary-800 bg-primary-50 hover:bg-primary-100
                              px-3 py-1.5 rounded-lg transition-colors flex-shrink-0 cursor-pointer"
@@ -164,8 +167,8 @@ export default function ResourceTab({ resources = [] }) {
 
       {/* ---- Featured e-Library card ---- */}
       <motion.div variants={itemVariants} initial="hidden" animate="visible">
-        <a
-          href="#"
+        <Link
+          to="/library"
           className="block group"
           aria-label="Open Essentials e-Library"
         >
@@ -198,7 +201,7 @@ export default function ResourceTab({ resources = [] }) {
                          transition-colors"
             />
           </div>
-        </a>
+        </Link>
       </motion.div>
     </div>
   );

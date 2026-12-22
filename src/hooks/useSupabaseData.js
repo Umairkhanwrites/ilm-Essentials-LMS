@@ -93,6 +93,23 @@ export function normalizeSupabaseCourse(c) {
             assignmentAttachmentName: assignmentRow?.attachment_name || null,
             assignmentSubmissionMode: assignmentRow?.submission_mode || 'both',
             assignmentMaxFileSizeMb: Number(assignmentRow?.max_file_size_mb) || 5,
+            resources: Array.isArray(les.resources)
+              ? les.resources.map((r) => ({
+                  id: r.id,
+                  title: r.title,
+                  type: r.file_type || 'pdf',
+                  fileType: r.file_type || 'pdf',
+                  storagePath: r.storage_path,
+                  storage_path: r.storage_path,
+                  size: r.file_size_bytes
+                    ? r.file_size_bytes >= 1024 * 1024
+                      ? `${(r.file_size_bytes / (1024 * 1024)).toFixed(1)} MB`
+                      : `${Math.max(1, Math.round(r.file_size_bytes / 1024))} KB`
+                    : 'Download',
+                  fileSizeBytes: Number(r.file_size_bytes) || 0,
+                  lessonId: r.lesson_id,
+                }))
+              : [],
           };
         });
 
@@ -165,6 +182,7 @@ export function useSupabaseCourses() {
             lessons(
               *,
               assignment:assignments(*),
+              resources:lesson_resources(*),
               quizzes:lesson_quizzes(
                 *,
                 questions:quiz_questions(*)
@@ -3036,18 +3054,19 @@ export function useSupabaseCourseDetail(courseId, studentId = null) {
             *,
             instructor:instructors(*),
             pathway:pathways(*),
-            resources:course_resources(*),
             modules(
               *,
               lessons(
                 *,
                 assignment:assignments(*),
+                resources:lesson_resources(*),
                 quizzes:lesson_quizzes(
                   *,
                   questions:quiz_questions(*)
                 )
               )
-            )
+            ),
+            courseResources:lesson_resources(*)
           `)
           .eq('id', courseId)
           .maybeSingle(),
@@ -3083,6 +3102,19 @@ export function useSupabaseCourseDetail(courseId, studentId = null) {
         const norm = normalizeSupabaseCourse(courseRes.data);
         const enriched = enrichCourseWithProgress(norm, doneSet);
         const instObj = enriched.instructorObj || {};
+        const flatCourseResources = (courseRes.data.courseResources || []).map((r) => ({
+          id: r.id,
+          title: r.title,
+          type: r.file_type || 'pdf',
+          storagePath: r.storage_path,
+          storage_path: r.storage_path,
+          size: r.file_size_bytes
+            ? r.file_size_bytes >= 1024 * 1024
+              ? `${(r.file_size_bytes / (1024 * 1024)).toFixed(1)} MB`
+              : `${Math.max(1, Math.round(r.file_size_bytes / 1024))} KB`
+            : 'PDF',
+          lessonId: r.lesson_id,
+        }));
         setCourse({
           ...enriched,
           instructor: {
@@ -3094,15 +3126,7 @@ export function useSupabaseCourseDetail(courseId, studentId = null) {
             avatar: instObj.avatar_url || null,
           },
           instructorName: instObj.name || enriched.instructor || 'Faculty Scholar',
-          resources: (courseRes.data.resources || []).map((r) => ({
-            id: r.id,
-            title: r.title,
-            type: r.file_type || 'pdf',
-            size: r.file_size || 'PDF',
-            storagePath: r.storage_path,
-            downloadUrl: r.storage_path,
-            lessonId: r.lesson_id || null,
-          })),
+          resources: flatCourseResources,
           discussions: enriched.discussions || [],
         });
       } else {
@@ -3828,6 +3852,7 @@ export async function saveQuickLessonSupabase({
   assignmentMaxFileSizeMb = 5,
   quizQuestions = [],
   passingScore = 70,
+  handouts = null,
   adminName = 'Faculty Administrator',
 }) {
   if (!isSupabaseConfigured || !courseId || !String(title || '').trim()) {
@@ -3983,6 +4008,34 @@ export async function saveQuickLessonSupabase({
       }
     } else {
       await supabase.from('lesson_quizzes').delete().eq('lesson_id', savedLes.id);
+    }
+
+    // Sync Downloadable Handouts & Reading Materials in public.lesson_resources
+    if (Array.isArray(handouts)) {
+      const keepIds = handouts.map((h) => h.id).filter((hid) => UUID_REGEX.test(String(hid || '')));
+      if (keepIds.length > 0) {
+        await supabase
+          .from('lesson_resources')
+          .delete()
+          .eq('lesson_id', savedLes.id)
+          .not('id', 'in', `(${keepIds.join(',')})`);
+      } else {
+        await supabase.from('lesson_resources').delete().eq('lesson_id', savedLes.id);
+      }
+
+      const newRows = handouts
+        .filter((h) => h && h.storagePath && !UUID_REGEX.test(String(h.id || '')))
+        .map((h) => ({
+          course_id: courseId,
+          lesson_id: savedLes.id,
+          title: (h.title || 'Handout').trim(),
+          file_type: h.fileType || h.type || 'pdf',
+          storage_path: h.storagePath,
+          file_size_bytes: Number(h.fileSizeBytes) || 0,
+        }));
+      if (newRows.length > 0) {
+        await supabase.from('lesson_resources').insert(newRows);
+      }
     }
 
     // Auto-notify enrolled students when a brand-new lesson, quiz, or assignment is published
@@ -4199,139 +4252,127 @@ export function useSupabaseNotifications(studentId = null) {
 }
 
 /**
- * Helper: Detect short file type key from filename
+ * Helper: Upload a downloadable lesson handout / reading material into library_docs/handouts/
  */
-function detectResourceFileType(fileName = '') {
-  const ext = String(fileName).split('.').pop()?.toLowerCase() || '';
-  if (ext === 'pdf') return 'pdf';
-  if (['doc', 'docx', 'txt', 'rtf'].includes(ext)) return 'doc';
-  if (['xls', 'xlsx', 'csv'].includes(ext)) return 'xls';
-  if (['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) return 'img';
-  return 'default';
-}
-
-/**
- * Admin Mutation: Upload a downloadable handout / reading material for a course or lesson
- */
-export async function uploadCourseResourceSupabase({
-  file = null,
-  externalUrl = '',
-  courseId,
-  lessonId = null,
-  title = '',
-  maxMb = 15,
-}) {
-  if (!isSupabaseConfigured || !courseId) {
-    return { success: false, error: 'Course ID is required.' };
+export async function uploadLessonHandoutSupabase(file, courseId = 'general', maxMb = 15) {
+  if (!isSupabaseConfigured || !(typeof File !== 'undefined' && file instanceof File)) {
+    return { success: false, error: 'Valid file is required.' };
+  }
+  if (file.size > maxMb * 1024 * 1024) {
+    return {
+      success: false,
+      error: `Handout exceeds the ${maxMb} MB limit (selected file is ${(file.size / (1024 * 1024)).toFixed(1)} MB).`,
+    };
   }
   try {
-    let storagePath = (externalUrl || '').trim();
-    let fileType = 'pdf';
-    let fileSize = 'Link';
-    let finalTitle = String(title || '').trim();
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    const fileType =
+      ext === 'pdf'
+        ? 'pdf'
+        : ['doc', 'docx'].includes(ext)
+        ? 'doc'
+        : ['xls', 'xlsx', 'csv'].includes(ext)
+        ? 'xls'
+        : ['png', 'jpg', 'jpeg', 'webp'].includes(ext)
+        ? 'img'
+        : 'file';
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const storagePath = `handouts/${courseId}/${Date.now()}_${safeName}`;
+    const { error: uploadErr } = await supabase.storage
+      .from('library_docs')
+      .upload(storagePath, file, { upsert: true });
+    if (uploadErr) throw uploadErr;
 
-    if (typeof File !== 'undefined' && file instanceof File) {
-      if (file.size > maxMb * 1024 * 1024) {
-        return {
-          success: false,
-          error: `Handout exceeds the ${maxMb} MB limit (selected file is ${(file.size / (1024 * 1024)).toFixed(1)} MB).`,
-        };
-      }
-      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-      storagePath = `handouts/${courseId}/${Date.now()}_${safeName}`;
-      const { error: upErr } = await supabase.storage
-        .from('library_docs')
-        .upload(storagePath, file, { upsert: true });
-      if (upErr) throw upErr;
-
-      fileType = detectResourceFileType(file.name);
-      fileSize =
-        file.size >= 1024 * 1024
-          ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
-          : `${Math.max(1, Math.round(file.size / 1024))} KB`;
-      if (!finalTitle) finalTitle = file.name.replace(/\.[^/.]+$/, '');
-    }
-
-    if (!storagePath) {
-      return { success: false, error: 'Please attach a file or paste a URL.' };
-    }
-    if (!finalTitle) finalTitle = 'Course Handout';
-
-    const { data, error } = await supabase
-      .from('course_resources')
-      .insert({
-        course_id: courseId,
-        lesson_id: lessonId && UUID_REGEX.test(String(lessonId)) ? lessonId : null,
-        title: finalTitle,
-        file_type: fileType,
-        file_size: fileSize,
-        storage_path: storagePath,
-      })
-      .select()
-      .single();
-
-    if (error) throw error;
-    return { success: true, data };
+    return {
+      success: true,
+      storagePath,
+      title: file.name.replace(/\.[^/.]+$/, ''),
+      fileName: file.name,
+      fileType,
+      fileSizeBytes: file.size,
+    };
   } catch (err) {
-    console.error('Failed to upload course resource:', err);
+    console.error('Failed to upload lesson handout:', err);
     return { success: false, error: err.message };
   }
 }
 
 /**
- * Admin Mutation: Delete a downloadable handout from public.course_resources & storage
+ * Helper: Auto-detect video duration in minutes from direct video URL or Bunny Stream embed via Player.js
  */
-export async function deleteCourseResourceSupabase(resourceId, storagePath = null) {
-  if (!isSupabaseConfigured || !UUID_REGEX.test(String(resourceId || ''))) {
-    return { success: false, error: 'Valid resource UUID required' };
-  }
-  try {
-    if (storagePath && !String(storagePath).startsWith('http://') && !String(storagePath).startsWith('https://')) {
-      await supabase.storage.from('library_docs').remove([storagePath]).catch(() => {});
-    }
-    const { error } = await supabase.from('course_resources').delete().eq('id', resourceId);
-    if (error) throw error;
-    return { success: true };
-  } catch (err) {
-    console.error('Failed to delete course resource:', err);
-    return { success: false, error: err.message };
-  }
-}
-
-/**
- * Hook: Fetch downloadable handouts for a course (optionally filtered to a specific lesson)
- */
-export function useCourseResources(courseId = null, lessonId = null) {
-  const [resources, setResources] = useState([]);
-  const [isLoading, setIsLoading] = useState(false);
-
-  const fetchResources = useCallback(async () => {
-    if (!isSupabaseConfigured || !courseId) {
-      setResources([]);
+export function detectVideoDurationMinutes(rawUrl) {
+  return new Promise((resolve) => {
+    const url = String(rawUrl || '').trim();
+    if (!url) {
+      resolve(0);
       return;
     }
-    try {
-      setIsLoading(true);
-      let query = supabase
-        .from('course_resources')
-        .select('*')
-        .eq('course_id', courseId)
-        .order('created_at', { ascending: false });
-      if (lessonId && UUID_REGEX.test(String(lessonId))) {
-        query = query.eq('lesson_id', lessonId);
-      }
-      const { data, error } = await query;
-      if (!error) setResources(data || []);
-    } catch (err) {
-      console.warn('Error fetching course resources:', err.message);
-    } finally {
-      setIsLoading(false);
+
+    // 1. Direct MP4/WebM/Ogg media file
+    if (/\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(url)) {
+      const video = document.createElement('video');
+      video.preload = 'metadata';
+      const timer = setTimeout(() => {
+        video.src = '';
+        resolve(0);
+      }, 3500);
+      video.onloadedmetadata = () => {
+        clearTimeout(timer);
+        const mins = Number.isFinite(video.duration) && video.duration > 0
+          ? Math.max(1, Math.round(video.duration / 60))
+          : 0;
+        video.src = '';
+        resolve(mins);
+      };
+      video.onerror = () => {
+        clearTimeout(timer);
+        resolve(0);
+      };
+      video.src = url;
+      return;
     }
-  }, [courseId, lessonId]);
 
-  useEffect(() => {
-    fetchResources();
-  }, [fetchResources]);
+    // 2. Bunny Stream iframe embed via Player.js postMessage
+    const bunnyMatch = url.match(/(?:player|iframe)\.mediadelivery\.net\/(?:play|embed)\/(\d+)\/([0-9a-f-]+)/i);
+    if (bunnyMatch && typeof document !== 'undefined') {
+      const embedUrl = `https://iframe.mediadelivery.net/embed/${bunnyMatch[1]}/${bunnyMatch[2]}?autoplay=false&preload=true`;
+      const iframe = document.createElement('iframe');
+      iframe.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px;';
+      iframe.src = embedUrl;
 
-  return { resources, isLoading, refetch: fetchResources };
+      let settled = false;
+      const cleanup = (mins) => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('message', onMsg);
+        clearTimeout(timer);
+        try {
+          iframe.remove();
+        } catch (_) {}
+        resolve(mins);
+      };
+
+      const onMsg = (ev) => {
+        try {
+          const data = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
+          if (!data || data.context !== 'player.js') return;
+          if (data.event === 'ready') {
+            iframe.contentWindow?.postMessage(
+              JSON.stringify({ context: 'player.js', version: '0.0.11', method: 'getDuration' }),
+              '*'
+            );
+          } else if (data.method === 'getDuration' && typeof data.value === 'number' && data.value > 0) {
+            cleanup(Math.max(1, Math.round(data.value / 60)));
+          }
+        } catch (_) {}
+      };
+
+      const timer = setTimeout(() => cleanup(0), 3500);
+      window.addEventListener('message', onMsg);
+      document.body.appendChild(iframe);
+      return;
+    }
+
+    resolve(0);
+  });
 }

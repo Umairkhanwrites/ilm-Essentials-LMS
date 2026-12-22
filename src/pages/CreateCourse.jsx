@@ -2520,7 +2520,7 @@ export default function CreateCourse() {
                                       >
                                         <option value="video">Video Lecture</option>
                                         <option value="reading">Reading Text</option>
-                                        <option value="assessment">Quiz / Assessment</option>
+                                        <option value="assessment">Quiz</option>
                                         <option value="assignment">Assignment</option>
                                       </select>
 
