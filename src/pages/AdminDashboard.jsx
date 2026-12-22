@@ -85,6 +85,7 @@ import {
   Star,
   UploadCloud,
   ClipboardCheck,
+  History,
 } from 'lucide-react';
 
 import Layout from '../components/layout/Layout';
@@ -100,6 +101,7 @@ import YearTabbedCohortView from '../components/admin/YearTabbedCohortView';
 import EnrollStudentModal from '../components/admin/EnrollStudentModal';
 import BulkUploadStudentsModal from '../components/admin/BulkUploadStudentsModal';
 import PaginationBar from '../components/admin/PaginationBar';
+import AdminHistoryTab from '../components/admin/AdminHistoryTab';
 import {
   useSupabaseCourses,
   deleteCourseSupabase,
@@ -3155,6 +3157,7 @@ export default function AdminDashboard() {
                     { id: 'applications', label: 'Admissions', icon: FileCheck, count: Array.isArray(sbApplications) ? sbApplications.filter(a => a.status === 'SUBMITTED' || a.status === 'UNDER_REVIEW').length : 0 },
                     { id: 'quotes', label: 'Quotes', icon: Quote, count: quotesList.length },
                     { id: 'library', label: 'e-Library', icon: Library, count: libraryList.length },
+                    { id: 'history', label: 'History', icon: History },
                   ]
                     .filter((tab) => isTabAllowed(tab.id))
                     .map((tab) => {
@@ -8020,6 +8023,27 @@ export default function AdminDashboard() {
                 })()}
               </div>
             </div>
+          )}
+
+          {/* Tab: Activity History & Revert (Super Admin) */}
+          {activeTab === 'history' && isTabAllowed('history') && (
+            <AdminHistoryTab
+              onAfterRevert={async () => {
+                await Promise.all([
+                  refetchSbCourses?.(),
+                  refetchSbStudents?.(),
+                  refetchSbPathways?.(),
+                  refetchSbBatches?.(),
+                  refetchSbAttendance?.(),
+                  refetchSbInvoices?.(),
+                  refetchSbSchedule?.(),
+                  refetchSbInstructors?.(),
+                  refetchLibrary?.(),
+                  refetchQuotes?.(),
+                  refetchSbAccessOverrides?.(),
+                ]);
+              }}
+            />
           )}
 
             </main>

@@ -8,6 +8,16 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase, isSupabaseConfigured } from '../services/supabase.js';
 import { compressReceiptImage, sanitizeNoBase64 } from '../utils/imageCompression.js';
+import {
+  logAdminActivity,
+  captureRowSnapshot,
+  captureCourseSnapshot,
+  captureLessonSnapshot,
+  capturePathwaySnapshot,
+  captureStudentSnapshot,
+  captureAttendanceSessionSnapshot,
+  captureInstallmentAndInvoiceSnapshot,
+} from '../services/activityHistory.js';
 
 /**
  * Helper: Extract Bunny Stream Library ID & Video GUID from an embed/play URL
@@ -654,6 +664,7 @@ export async function resolveReceiptUrl(pathOrUrl, expiresIn = 3600) {
 export async function approveInstallmentSupabase(installmentId, adminName = 'Administrator') {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
   try {
+    const beforeSnap = await captureInstallmentAndInvoiceSnapshot(installmentId);
     const { data, error } = await supabase
       .from('fee_installments')
       .update({
@@ -665,6 +676,15 @@ export async function approveInstallmentSupabase(installmentId, adminName = 'Adm
       .select();
 
     if (error) throw error;
+    await logAdminActivity({
+      category: 'accounts',
+      actionType: 'update',
+      entityType: 'installment',
+      entityId: installmentId,
+      summary: `Approved fee installment ${beforeSnap?.installment?.title || beforeSnap?.installment?.challan_no || installmentId}`,
+      beforeSnapshot: beforeSnap,
+      afterSnapshot: data?.[0] || null,
+    });
     return { success: true, data };
   } catch (err) {
     console.error('Failed to approve installment in Supabase:', err);
@@ -675,6 +695,7 @@ export async function approveInstallmentSupabase(installmentId, adminName = 'Adm
 export async function rejectInstallmentSupabase(installmentId, reason, adminName = 'Administrator') {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
   try {
+    const beforeSnap = await captureInstallmentAndInvoiceSnapshot(installmentId);
     const { data, error } = await supabase
       .from('fee_installments')
       .update({
@@ -687,6 +708,16 @@ export async function rejectInstallmentSupabase(installmentId, reason, adminName
       .select();
 
     if (error) throw error;
+    await logAdminActivity({
+      category: 'accounts',
+      actionType: 'update',
+      entityType: 'installment',
+      entityId: installmentId,
+      summary: `Rejected fee installment ${beforeSnap?.installment?.title || beforeSnap?.installment?.challan_no || installmentId}`,
+      metadata: { reason },
+      beforeSnapshot: beforeSnap,
+      afterSnapshot: data?.[0] || null,
+    });
     return { success: true, data };
   } catch (err) {
     console.error('Failed to reject installment in Supabase:', err);
@@ -697,6 +728,7 @@ export async function rejectInstallmentSupabase(installmentId, reason, adminName
 export async function voidInstallmentSupabase(installmentId, auditNote = 'Voided by administration') {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
   try {
+    const beforeSnap = await captureInstallmentAndInvoiceSnapshot(installmentId);
     const { data, error } = await supabase
       .from('fee_installments')
       .update({
@@ -710,6 +742,16 @@ export async function voidInstallmentSupabase(installmentId, auditNote = 'Voided
       .select();
 
     if (error) throw error;
+    await logAdminActivity({
+      category: 'accounts',
+      actionType: 'update',
+      entityType: 'installment',
+      entityId: installmentId,
+      summary: `Voided payment for installment ${beforeSnap?.installment?.title || beforeSnap?.installment?.challan_no || installmentId}`,
+      metadata: { auditNote },
+      beforeSnapshot: beforeSnap,
+      afterSnapshot: data?.[0] || null,
+    });
     return { success: true, data };
   } catch (err) {
     console.error('Failed to void installment in Supabase:', err);
@@ -720,6 +762,7 @@ export async function voidInstallmentSupabase(installmentId, auditNote = 'Voided
 export async function applyDiscountSupabase({ invoiceId, discountType, discountValue, discountReason, approvedBy, baseFee = 30000 }) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
   try {
+    const beforeInv = await captureRowSnapshot('invoices', invoiceId);
     const base = Number(baseFee) || 30000;
     const val = Number(discountValue) || 0;
     let discAmt = 0;
@@ -742,6 +785,16 @@ export async function applyDiscountSupabase({ invoiceId, discountType, discountV
       .select();
 
     if (error) throw error;
+    await logAdminActivity({
+      category: 'accounts',
+      actionType: 'update',
+      entityType: 'invoice',
+      entityId: invoiceId,
+      summary: `Applied PKR ${discAmt.toLocaleString()} discount on invoice ${beforeInv?.invoice_no || invoiceId}`,
+      metadata: { discountType, discountValue, discountReason },
+      beforeSnapshot: beforeInv,
+      afterSnapshot: data?.[0] || null,
+    });
     return { success: true, data };
   } catch (err) {
     console.error('Failed to apply discount in Supabase:', err);
@@ -1074,6 +1127,17 @@ export async function saveAttendanceSessionSupabase({
       }
     }
 
+    if (sessionData?.id) {
+      await logAdminActivity({
+        category: 'attendance',
+        actionType: sessionId && UUID_REGEX.test(sessionId) ? 'update' : 'create',
+        entityType: 'attendance_session',
+        entityId: sessionData.id,
+        summary: `${sessionId && UUID_REGEX.test(sessionId) ? 'Updated' : 'Recorded'} attendance session "${sessionData.topic || sessionData.session_date}"`,
+        afterSnapshot: sessionData,
+      });
+    }
+
     return { success: true, session: sessionData };
   } catch (err) {
     console.error('Failed to save attendance session in Supabase:', err);
@@ -1087,9 +1151,22 @@ export async function saveAttendanceSessionSupabase({
 export async function deleteAttendanceSessionSupabase(sessionId) {
   if (!isSupabaseConfigured || !sessionId) return { success: false };
   try {
+    const beforeSnap = UUID_REGEX.test(sessionId)
+      ? await captureAttendanceSessionSnapshot(sessionId)
+      : null;
     if (UUID_REGEX.test(sessionId)) {
       const { error } = await supabase.from('attendance_sessions').delete().eq('id', sessionId);
       if (error) throw error;
+    }
+    if (beforeSnap) {
+      await logAdminActivity({
+        category: 'attendance',
+        actionType: 'delete',
+        entityType: 'attendance_session',
+        entityId: sessionId,
+        summary: `Deleted attendance session "${beforeSnap.session?.topic || beforeSnap.session?.session_date}" (${beforeSnap.records?.length || 0} student records)`,
+        beforeSnapshot: beforeSnap,
+      });
     }
     return { success: true };
   } catch (err) {
@@ -1471,7 +1548,9 @@ export async function saveLibraryItemSupabase(itemData) {
     };
 
     let result;
-    if (itemData.id && UUID_REGEX.test(itemData.id)) {
+    const isEdit = Boolean(itemData.id && UUID_REGEX.test(itemData.id));
+    const beforeLib = isEdit ? await captureRowSnapshot('library_items', itemData.id) : null;
+    if (isEdit) {
       result = await supabase
         .from('library_items')
         .update(payload)
@@ -1487,6 +1566,15 @@ export async function saveLibraryItemSupabase(itemData) {
     }
 
     if (result.error) throw result.error;
+    await logAdminActivity({
+      category: 'library',
+      actionType: isEdit ? 'update' : 'create',
+      entityType: 'library_item',
+      entityId: result.data.id,
+      summary: `${isEdit ? 'Updated' : 'Added'} e-Library resource "${result.data.title}"`,
+      beforeSnapshot: beforeLib,
+      afterSnapshot: result.data,
+    });
     return { success: true, data: result.data };
   } catch (err) {
     console.error('Failed to save library item to Supabase:', err);
@@ -1517,12 +1605,23 @@ export async function toggleLibraryFeaturedSupabase(id, currentFeatured) {
 export async function deleteLibraryItemSupabase(id) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
   try {
+    const beforeLib = await captureRowSnapshot('library_items', id);
     const { error } = await supabase
       .from('library_items')
       .delete()
       .eq('id', id);
 
     if (error) throw error;
+    if (beforeLib) {
+      await logAdminActivity({
+        category: 'library',
+        actionType: 'delete',
+        entityType: 'library_item',
+        entityId: id,
+        summary: `Deleted e-Library resource "${beforeLib.title}"`,
+        beforeSnapshot: beforeLib,
+      });
+    }
     return { success: true };
   } catch (err) {
     console.error('Failed to delete library item from Supabase:', err);
@@ -1619,7 +1718,9 @@ export async function saveQuoteSupabase(quoteData) {
     };
 
     let result;
-    if (quoteData.id && UUID_REGEX.test(quoteData.id)) {
+    const isEdit = Boolean(quoteData.id && UUID_REGEX.test(quoteData.id));
+    const beforeQuote = isEdit ? await captureRowSnapshot('daily_quotes', quoteData.id) : null;
+    if (isEdit) {
       result = await supabase
         .from('daily_quotes')
         .update(payload)
@@ -1635,6 +1736,15 @@ export async function saveQuoteSupabase(quoteData) {
     }
 
     if (result.error) throw result.error;
+    await logAdminActivity({
+      category: 'quotes',
+      actionType: isEdit ? 'update' : 'create',
+      entityType: 'quote',
+      entityId: result.data.id,
+      summary: `${isEdit ? 'Updated' : 'Published'} daily quote (${result.data.source || 'Wisdom'})`,
+      beforeSnapshot: beforeQuote,
+      afterSnapshot: result.data,
+    });
     return { success: true, data: result.data };
   } catch (err) {
     console.error('Failed to save quote in Supabase:', err);
@@ -1692,10 +1802,23 @@ export async function toggleQuoteStatusSupabase(id, currentActive) {
 export async function deleteQuoteSupabase(id) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
   try {
+    const beforeQuote = await captureRowSnapshot('daily_quotes', id);
     const { error } = await supabase
       .from('daily_quotes')
       .delete()
       .eq('id', id);
+
+    if (error) throw error;
+    if (beforeQuote) {
+      await logAdminActivity({
+        category: 'quotes',
+        actionType: 'delete',
+        entityType: 'quote',
+        entityId: id,
+        summary: `Deleted daily quote (${beforeQuote.source || 'Wisdom'})`,
+        beforeSnapshot: beforeQuote,
+      });
+    }
 
     if (error) throw error;
     return { success: true };
@@ -1959,12 +2082,23 @@ export async function deletePathwayIntakeSupabase(batchId) {
       throw new Error(`Cannot delete batch '${batchId}' because it has ${studentCount} active student(s) linked to it. Please archive the batch instead.`);
     }
 
+    const beforeBatch = await captureRowSnapshot('batches', batchId);
     const { error } = await supabase
       .from('batches')
       .delete()
       .eq('id', batchId);
 
     if (error) throw error;
+    if (beforeBatch) {
+      await logAdminActivity({
+        category: 'pathways',
+        actionType: 'delete',
+        entityType: 'batch',
+        entityId: batchId,
+        summary: `Deleted intake batch "${beforeBatch.name}"`,
+        beforeSnapshot: beforeBatch,
+      });
+    }
     return { success: true };
   } catch (err) {
     console.error('Failed to delete pathway intake in Supabase:', err);
@@ -2209,12 +2343,23 @@ export async function deletePathwaySupabase(pathwayId) {
       throw new Error(`Cannot delete pathway '${cleanId}' because ${invCount} invoice(s) still reference it.`);
     }
 
+    const beforePathway = await capturePathwaySnapshot(cleanId);
     const { error } = await supabase
       .from('pathways')
       .delete()
       .eq('id', cleanId);
 
     if (error) throw error;
+    if (beforePathway) {
+      await logAdminActivity({
+        category: 'pathways',
+        actionType: 'delete',
+        entityType: 'pathway',
+        entityId: cleanId,
+        summary: `Deleted academic pathway "${beforePathway.pathway?.name || cleanId}"`,
+        beforeSnapshot: beforePathway,
+      });
+    }
     return { success: true };
   } catch (err) {
     console.error('Failed to delete pathway in Supabase:', err);
@@ -2248,6 +2393,7 @@ export async function saveInstructorSupabase(instructorData) {
       status: instructorData.status === 'On Leave' ? 'On Leave' : 'Active',
     };
 
+    const beforeInst = await captureRowSnapshot('instructors', cleanId);
     const { data, error } = await supabase
       .from('instructors')
       .upsert(payload, { onConflict: 'id' })
@@ -2255,6 +2401,15 @@ export async function saveInstructorSupabase(instructorData) {
       .single();
 
     if (error) throw error;
+    await logAdminActivity({
+      category: 'faculty',
+      actionType: beforeInst ? 'update' : 'create',
+      entityType: 'instructor',
+      entityId: data.id,
+      summary: `${beforeInst ? 'Updated' : 'Added'} faculty scholar "${data.name}"`,
+      beforeSnapshot: beforeInst,
+      afterSnapshot: data,
+    });
     return { success: true, data: normalizeInstructor(data) };
   } catch (err) {
     console.error('Failed to save faculty scholar in Supabase:', err);
@@ -2302,12 +2457,23 @@ export async function deleteInstructorSupabase(instructorId) {
       throw new Error(`Cannot delete scholar because they are scheduled for ${slotCount} timetable lecture slot(s).`);
     }
 
+    const beforeInst = await captureRowSnapshot('instructors', cleanId);
     const { error } = await supabase
       .from('instructors')
       .delete()
       .eq('id', cleanId);
 
     if (error) throw error;
+    if (beforeInst) {
+      await logAdminActivity({
+        category: 'faculty',
+        actionType: 'delete',
+        entityType: 'instructor',
+        entityId: cleanId,
+        summary: `Deleted faculty scholar "${beforeInst.name}"`,
+        beforeSnapshot: beforeInst,
+      });
+    }
     return { success: true };
   } catch (err) {
     console.error('Failed to delete instructor in Supabase:', err);
@@ -2622,6 +2788,18 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
       await syncCourseEnrollmentsSupabase(cleanId, pathwayId, null, courseData.enrolledStudentIds);
     }
 
+    if (courseRow?.id) {
+      await logAdminActivity({
+        category: 'courses',
+        actionType: courseData?.id ? 'update' : 'create',
+        entityType: 'course',
+        entityId: courseRow.id,
+        summary: `${courseData?.id ? 'Updated' : 'Created'} course "${courseRow.title}"`,
+        afterSnapshot: courseRow,
+        isReversible: !courseData?.id,
+      });
+    }
+
     return { success: true, data: courseRow };
   } catch (err) {
     console.error('Failed to save course in Supabase:', err);
@@ -2661,13 +2839,26 @@ export async function deleteCourseSupabase(courseId) {
       throw new Error(`Cannot delete course '${cleanId}' because it is linked to ${batchCount} intake batch(es).`);
     }
 
-    // 3. Delete from courses (cascades to modules, lessons, enrollments, schedule_slots)
+    // 3. Capture full pre-delete snapshot (course + modules + lessons + quizzes + assignments + handouts + enrollments + schedule)
+    const beforeCourseSnap = await captureCourseSnapshot(cleanId);
+
+    // 4. Delete from courses (cascades to modules, lessons, enrollments, schedule_slots)
     const { error } = await supabase
       .from('courses')
       .delete()
       .eq('id', cleanId);
 
     if (error) throw error;
+    if (beforeCourseSnap) {
+      await logAdminActivity({
+        category: 'courses',
+        actionType: 'delete',
+        entityType: 'course',
+        entityId: cleanId,
+        summary: `Deleted course "${beforeCourseSnap.course?.title || cleanId}" (${beforeCourseSnap.modules?.length || 0} modules, ${beforeCourseSnap.lessons?.length || 0} lessons, ${beforeCourseSnap.enrollments?.length || 0} enrollments)`,
+        beforeSnapshot: beforeCourseSnap,
+      });
+    }
     return { success: true };
   } catch (err) {
     console.error('Failed to delete course in Supabase:', err);
@@ -2685,6 +2876,7 @@ export async function updateCourseStatusSupabase(courseId, newStatus) {
     const cleanStatus = (newStatus || 'active').toLowerCase();
     const validStatus = ['active', 'upcoming', 'draft'].includes(cleanStatus) ? cleanStatus : 'active';
 
+    const beforeCourse = await captureRowSnapshot('courses', cleanId);
     const { data, error } = await supabase
       .from('courses')
       .update({ status: validStatus })
@@ -2693,6 +2885,15 @@ export async function updateCourseStatusSupabase(courseId, newStatus) {
       .single();
 
     if (error) throw error;
+    await logAdminActivity({
+      category: 'courses',
+      actionType: 'update',
+      entityType: 'course',
+      entityId: cleanId,
+      summary: `Changed status of "${data?.title || cleanId}" from ${beforeCourse?.status || 'unknown'} to ${validStatus}`,
+      beforeSnapshot: beforeCourse,
+      afterSnapshot: data,
+    });
     return { success: true, data };
   } catch (err) {
     console.error('Failed to update course status in Supabase:', err);
@@ -2706,6 +2907,9 @@ export async function updateCourseStatusSupabase(courseId, newStatus) {
 export async function deleteStudentSupabase(studentId, studentEmail = '') {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
   try {
+    const beforeSnap = UUID_REGEX.test(String(studentId || ''))
+      ? await captureStudentSnapshot(studentId)
+      : null;
     const { data, error } = await supabase.functions.invoke('provision-student', {
       body: {
         action: 'delete',
@@ -2715,6 +2919,16 @@ export async function deleteStudentSupabase(studentId, studentEmail = '') {
     });
     if (error) throw error;
     if (data?.error) throw new Error(data.error);
+    if (beforeSnap) {
+      await logAdminActivity({
+        category: 'students',
+        actionType: 'delete',
+        entityType: 'student',
+        entityId: studentId,
+        summary: `Deleted student account "${beforeSnap.student?.name || studentEmail}" (${beforeSnap.student?.email || studentEmail})`,
+        beforeSnapshot: beforeSnap,
+      });
+    }
     return { success: true, data };
   } catch (err) {
     console.error('Failed to delete student from Supabase:', err);
@@ -2731,6 +2945,7 @@ export async function setStudentVideoRestrictionSupabase(studentId, isRestricted
     if (!UUID_REGEX.test(String(studentId))) {
       return { success: false, error: 'Non-UUID student ID' };
     }
+    const beforeStd = await captureRowSnapshot('students', studentId);
     const { data, error } = await supabase
       .from('students')
       .update({ is_video_restricted: Boolean(isRestricted) })
@@ -2738,6 +2953,15 @@ export async function setStudentVideoRestrictionSupabase(studentId, isRestricted
       .select()
       .single();
     if (error) throw error;
+    await logAdminActivity({
+      category: 'students',
+      actionType: 'video_restriction',
+      entityType: 'student',
+      entityId: studentId,
+      summary: `${isRestricted ? 'Restricted' : 'Restored'} video access for "${data?.name || studentId}"`,
+      beforeSnapshot: beforeStd,
+      afterSnapshot: data,
+    });
     return { success: true, data };
   } catch (err) {
     console.error('Failed to update student video restriction in Supabase:', err);
@@ -2753,11 +2977,22 @@ export async function bulkSetStudentVideoRestrictionSupabase(studentIds = [], is
   try {
     const validUuids = (studentIds || []).filter((id) => UUID_REGEX.test(String(id)));
     if (validUuids.length === 0) return { success: true, count: 0 };
+    const { data: beforeRows } = await supabase
+      .from('students')
+      .select('id, name, is_video_restricted')
+      .in('id', validUuids);
     const { error } = await supabase
       .from('students')
       .update({ is_video_restricted: Boolean(isRestricted) })
       .in('id', validUuids);
     if (error) throw error;
+    await logAdminActivity({
+      category: 'students',
+      actionType: 'bulk_video_restriction',
+      entityType: 'student',
+      summary: `Bulk ${isRestricted ? 'restricted' : 'restored'} video access for ${validUuids.length} students`,
+      beforeSnapshot: { students: beforeRows || [] },
+    });
     return { success: true, count: validUuids.length };
   } catch (err) {
     console.error('Failed to bulk update video restriction in Supabase:', err);
@@ -2906,6 +3141,7 @@ export async function enrollStudentCoursesSupabase({
   courseIds = [],
   cohortId = null,
   deliveryMode = 'online',
+  skipActivityLog = false,
 }) {
   if (!isSupabaseConfigured || !UUID_REGEX.test(String(studentId || ''))) {
     return { success: false, error: 'Valid student UUID required' };
@@ -2965,6 +3201,18 @@ export async function enrollStudentCoursesSupabase({
       .upsert(rows, { onConflict: 'student_id,course_id,cohort_id' })
       .select();
     if (error) throw error;
+    if (!skipActivityLog && Array.isArray(data) && data.length > 0) {
+      const stdSnap = await captureRowSnapshot('students', studentId);
+      await logAdminActivity({
+        category: 'students',
+        actionType: 'enroll',
+        entityType: 'enrollment',
+        entityId: data[0].id,
+        summary: `Enrolled "${stdSnap?.name || studentId}" in ${data.length} course(s) (${normalizedMode === 'onsite' ? 'On-site' : 'Online'})`,
+        metadata: { studentId, courseIds: cleanCourseIds, deliveryMode: normalizedMode },
+        afterSnapshot: { enrollment_ids: data.map((e) => e.id) },
+      });
+    }
     return { success: true, enrollments: data || [], count: rows.length };
   } catch (err) {
     console.error('Failed to enroll student in courses:', err);
@@ -2980,6 +3228,7 @@ export async function updateEnrollmentDeliveryModeSupabase(enrollmentId, deliver
     return { success: false, error: 'Valid enrollment UUID required' };
   }
   try {
+    const beforeEnr = await captureRowSnapshot('enrollments', enrollmentId);
     const normalizedMode = deliveryMode === 'onsite' || deliveryMode === 'on-site' ? 'onsite' : 'online';
     const { data, error } = await supabase
       .from('enrollments')
@@ -2988,6 +3237,15 @@ export async function updateEnrollmentDeliveryModeSupabase(enrollmentId, deliver
       .select()
       .single();
     if (error) throw error;
+    await logAdminActivity({
+      category: 'students',
+      actionType: 'update',
+      entityType: 'enrollment',
+      entityId: enrollmentId,
+      summary: `Switched student course group from ${beforeEnr?.delivery_mode || 'online'} to ${normalizedMode}`,
+      beforeSnapshot: beforeEnr,
+      afterSnapshot: data,
+    });
     return { success: true, enrollment: data };
   } catch (err) {
     console.error('Failed to update enrollment delivery mode:', err);
@@ -3003,11 +3261,22 @@ export async function removeEnrollmentSupabase(enrollmentId) {
     return { success: false, error: 'Valid enrollment UUID required' };
   }
   try {
+    const beforeEnr = await captureRowSnapshot('enrollments', enrollmentId);
     const { error } = await supabase
       .from('enrollments')
       .delete()
       .eq('id', enrollmentId);
     if (error) throw error;
+    if (beforeEnr) {
+      await logAdminActivity({
+        category: 'students',
+        actionType: 'unenroll',
+        entityType: 'enrollment',
+        entityId: enrollmentId,
+        summary: `Removed student enrollment from course "${beforeEnr.course_id}"`,
+        beforeSnapshot: beforeEnr,
+      });
+    }
     return { success: true };
   } catch (err) {
     console.error('Failed to remove enrollment:', err);
@@ -3785,8 +4054,19 @@ export async function deleteAssignmentSupabase(assignmentId) {
     return { success: false, error: 'Valid assignment UUID required' };
   }
   try {
+    const beforeAsg = await captureRowSnapshot('assignments', assignmentId);
     const { error } = await supabase.from('assignments').delete().eq('id', assignmentId);
     if (error) throw error;
+    if (beforeAsg) {
+      await logAdminActivity({
+        category: 'lessons',
+        actionType: 'delete',
+        entityType: 'assignment',
+        entityId: assignmentId,
+        summary: `Deleted assignment "${beforeAsg.title}"`,
+        beforeSnapshot: beforeAsg,
+      });
+    }
     try {
       window.dispatchEvent(new Event('ilm-assignments-updated'));
     } catch (_) {}
@@ -4216,6 +4496,18 @@ export async function saveQuickLessonSupabase({
       window.dispatchEvent(new Event('ilm-course-progress-updated'));
     } catch (_) {}
 
+    if (savedLes?.id) {
+      await logAdminActivity({
+        category: 'lessons',
+        actionType: lessonId && UUID_REGEX.test(lessonId) ? 'update' : 'create',
+        entityType: 'lesson',
+        entityId: savedLes.id,
+        summary: `${lessonId && UUID_REGEX.test(lessonId) ? 'Updated' : 'Published'} lesson "${savedLes.title}"`,
+        afterSnapshot: savedLes,
+        isReversible: !(lessonId && UUID_REGEX.test(lessonId)),
+      });
+    }
+
     return { success: true, data: savedLes };
   } catch (err) {
     console.error('Failed to save quick lesson:', err);
@@ -4231,8 +4523,19 @@ export async function deleteLessonSupabase(lessonId) {
     return { success: false, error: 'Valid lesson UUID required' };
   }
   try {
+    const beforeSnap = await captureLessonSnapshot(lessonId);
     const { error } = await supabase.from('lessons').delete().eq('id', lessonId);
     if (error) throw error;
+    if (beforeSnap) {
+      await logAdminActivity({
+        category: 'lessons',
+        actionType: 'delete',
+        entityType: 'lesson',
+        entityId: lessonId,
+        summary: `Deleted lesson "${beforeSnap.lesson?.title || lessonId}"`,
+        beforeSnapshot: beforeSnap,
+      });
+    }
     try {
       window.dispatchEvent(new Event('ilm-assignments-updated'));
       window.dispatchEvent(new Event('ilm-course-progress-updated'));
@@ -4476,6 +4779,14 @@ export async function saveCourseHandoutSupabase({
       .select()
       .single();
     if (error) throw error;
+    await logAdminActivity({
+      category: 'lessons',
+      actionType: 'create',
+      entityType: 'handout',
+      entityId: data.id,
+      summary: `Published handout "${data.title}" (${courseId})`,
+      afterSnapshot: data,
+    });
     return { success: true, resource: data };
   } catch (err) {
     console.error('Failed to save course handout:', err);
@@ -4491,11 +4802,22 @@ export async function deleteCourseHandoutSupabase(resourceId) {
     return { success: false, error: 'Resource ID is required.' };
   }
   try {
+    const beforeRes = await captureRowSnapshot('lesson_resources', resourceId);
     const { error } = await supabase
       .from('lesson_resources')
       .delete()
       .eq('id', resourceId);
     if (error) throw error;
+    if (beforeRes) {
+      await logAdminActivity({
+        category: 'lessons',
+        actionType: 'delete',
+        entityType: 'handout',
+        entityId: resourceId,
+        summary: `Deleted handout "${beforeRes.title}"`,
+        beforeSnapshot: beforeRes,
+      });
+    }
     return { success: true };
   } catch (err) {
     console.error('Failed to delete course handout:', err);

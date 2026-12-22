@@ -16,6 +16,7 @@ import {
   Info,
 } from 'lucide-react';
 import { generateTemporaryPassword, saveStudent } from '../../services/courseStorage';
+import { logAdminActivity } from '../../services/activityHistory';
 
 const TEMPLATE_HEADERS = [
   'full_name',
@@ -413,6 +414,8 @@ export default function BulkUploadStudentsModal({
     let failed = 0;
     const errors = [];
     const credentialsRows = [];
+    const createdStudentIds = [];
+    const createdEnrollmentIds = [];
     const portalUrl = `${window.location.origin}/login`;
 
     // Process in small batches of 3 to avoid overwhelming self-hosted Edge Functions
@@ -449,7 +452,10 @@ export default function BulkUploadStudentsModal({
             }
 
             if (row.alreadyExists) updated++;
-            else created++;
+            else {
+              created++;
+              createdStudentIds.push(studentId);
+            }
 
             if (autoEnroll && selectedCourseIds.length > 0 && onEnrollStudent) {
               const enrRes = await onEnrollStudent({
@@ -458,9 +464,15 @@ export default function BulkUploadStudentsModal({
                 courseIds: selectedCourseIds,
                 cohortId: selectedCohortId || null,
                 deliveryMode: effectiveMode,
+                skipActivityLog: true,
               });
               if (enrRes?.success === false) {
                 throw new Error(enrRes.error || 'Account created, but course enrollment failed.');
+              }
+              if (Array.isArray(enrRes?.enrollments)) {
+                enrRes.enrollments.forEach((e) => {
+                  if (e?.id) createdEnrollmentIds.push(e.id);
+                });
               }
               enrolled++;
             }
@@ -483,6 +495,33 @@ export default function BulkUploadStudentsModal({
           }
         })
       );
+    }
+
+    // Record a single grouped, reversible batch entry in Admin Activity History
+    if (created > 0 || updated > 0 || createdEnrollmentIds.length > 0) {
+      await logAdminActivity({
+        category: 'students',
+        actionType: 'bulk_import',
+        entityType: 'bulk_students',
+        summary: `Bulk CSV import (${fileName || 'sheet'}): ${created} new, ${updated} updated${
+          autoEnroll && createdEnrollmentIds.length > 0
+            ? `, ${createdEnrollmentIds.length} enrollments in ${selectedCourseTitles || 'selected courses'}`
+            : ''
+        }`,
+        metadata: {
+          fileName: fileName || '',
+          createdCount: created,
+          updatedCount: updated,
+          enrolledStudentsCount: enrolled,
+          enrollmentRowsCount: createdEnrollmentIds.length,
+          courses: selectedCourseTitles,
+        },
+        afterSnapshot: {
+          created_student_ids: createdStudentIds,
+          created_enrollment_ids: createdEnrollmentIds,
+        },
+        isReversible: createdStudentIds.length > 0 || createdEnrollmentIds.length > 0,
+      });
     }
 
     setImportSummary({
