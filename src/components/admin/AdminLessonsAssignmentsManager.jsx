@@ -770,7 +770,7 @@ export default function AdminLessonsAssignmentsManager({
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-500 hover:text-primary-900 mb-1.5 cursor-pointer"
             >
               <ArrowLeft size={14} />
-              <span>Back to Lessons &amp; Assignments</span>
+              <span>Back to Lessons</span>
             </button>
             <h2 className="font-heading text-2xl font-bold text-ink-900">
               Add Downloadable Handout / Reading Material
@@ -938,7 +938,7 @@ export default function AdminLessonsAssignmentsManager({
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-500 hover:text-primary-900 mb-1.5 cursor-pointer"
             >
               <ArrowLeft size={14} />
-              <span>Back to Lessons &amp; Assignments</span>
+              <span>Back to Lessons</span>
             </button>
             <h2 className="font-heading text-2xl font-bold text-ink-900">
               {editingItem ? 'Edit Course Content' : 'Create New Lesson or Assignment'}
@@ -1522,7 +1522,7 @@ export default function AdminLessonsAssignmentsManager({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="font-heading text-2xl font-bold text-ink-900">
-            Lessons &amp; Assignments
+            Lessons
           </h2>
           <p className="text-xs sm:text-sm text-ink-500 mt-0.5">
             Quickly publish lectures, readings, quizzes, or assignments to any course and track your complete content history.

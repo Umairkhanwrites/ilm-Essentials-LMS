@@ -3137,7 +3137,7 @@ export default function AdminDashboard() {
                     { id: 'courses', label: 'Course Management', icon: BookOpen, count: courses.length },
                     {
                       id: 'assignments',
-                      label: 'Lessons & Assignments',
+                      label: 'Lessons',
                       icon: FileText,
                       count:
                         courses.reduce(
