@@ -1,5 +1,5 @@
 -- ============================================================================
--- Persist Course Learning Objectives in public.courses
+-- Persist Course Learning Objectives directly in public.courses
 -- ============================================================================
 
 ALTER TABLE public.courses

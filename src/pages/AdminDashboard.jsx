@@ -97,6 +97,7 @@ import LectureAccessSection from '../components/admin/LectureAccessSection';
 import MinimalDropdown from '../components/admin/MinimalDropdown';
 import IntakeModal from '../components/admin/IntakeModal';
 import YearTabbedCohortView from '../components/admin/YearTabbedCohortView';
+import EnrollStudentModal from '../components/admin/EnrollStudentModal';
 import {
   useSupabaseCourses,
   deleteCourseSupabase,
@@ -105,8 +106,9 @@ import {
   deleteStudentSupabase,
   setStudentVideoRestrictionSupabase,
   bulkSetStudentVideoRestrictionSupabase,
-  syncCourseEnrollmentsSupabase,
-  syncStudentEnrollmentsSupabase,
+  enrollStudentCoursesSupabase,
+  updateEnrollmentDeliveryModeSupabase,
+  removeEnrollmentSupabase,
   useSupabaseSchedule,
   useSupabaseInvoices,
   useSupabaseBatches,
@@ -238,6 +240,7 @@ export default function AdminDashboard() {
   const [studentYearFilter, setStudentYearFilter] = useState(2026);
   const [studentPathwayFilter, setStudentPathwayFilter] = useState('all');
   const [studentCourseFilter, setStudentCourseFilter] = useState('all');
+  const [studentGroupFilter, setStudentGroupFilter] = useState('all'); // 'all' | 'online' | 'onsite' | 'unenrolled'
   const [students, setStudents] = useState(() => getAllStudents());
 
   // Courses filter & persistent state
@@ -298,26 +301,38 @@ export default function AdminDashboard() {
       const enrolledCourseIds = Array.from(new Set(activeEnrolls.map((e) => e.course_id).filter(Boolean)));
       const enrolledCourseObjs = enrolledCourseIds.map((cid) => courseById[cid]).filter(Boolean);
 
-      const batch = batchById[s.cohort_id] || null;
-      const hasFoundationsEnrollment = enrolledCourseObjs.some((c) => c.category === 'foundations');
-      const hasOnlyIntensiveEnrollments =
-        enrolledCourseObjs.length > 0 && enrolledCourseObjs.every((c) => c.category !== 'foundations');
+      const structuredEnrollments = activeEnrolls.map((e) => {
+        const crs = courseById[e.course_id];
+        const pth = pathwayById[e.pathway_id] || (crs ? pathwayById[crs.category] : null);
+        return {
+          id: e.id,
+          courseId: e.course_id,
+          courseTitle: crs?.title || e.course_id,
+          pathwayId: e.pathway_id || crs?.pathway_id || crs?.category || '',
+          pathwayName: pth?.name || e.pathway_id || '',
+          cohortId: e.cohort_id || '',
+          deliveryMode: e.delivery_mode === 'onsite' ? 'onsite' : 'online',
+          status: e.status || 'active',
+        };
+      });
 
-      let programName = 'Ilm Foundations';
-      if (hasOnlyIntensiveEnrollments || (s.cohort_id === 'cohort_2026' && !hasFoundationsEnrollment)) {
-        const firstPathway = enrolledCourseObjs[0] ? pathwayById[enrolledCourseObjs[0].category] : null;
-        programName = firstPathway?.name || 'Ilm Intensives';
+      const batch = s.cohort_id ? (batchById[s.cohort_id] || null) : null;
+      const distinctPathwayNames = Array.from(
+        new Set(structuredEnrollments.map((e) => e.pathwayName).filter(Boolean))
+      );
+
+      let programName = 'Unenrolled';
+      if (distinctPathwayNames.length > 0) {
+        programName = distinctPathwayNames.join(', ');
       } else if (batch?.pathway_id && pathwayById[batch.pathway_id]) {
         programName = pathwayById[batch.pathway_id].name;
       }
 
-      const isIntensiveProgram = programName.toLowerCase().includes('intensive');
-      const selectedCourses = isIntensiveProgram
-        ? enrolledCourseObjs.map((c) => c.title)
-        : [];
-      const semesterLabel = isIntensiveProgram
-        ? (selectedCourses.join(', ') || 'Modular')
-        : `Semester ${batch?.semester || 1}`;
+      const selectedCourses = enrolledCourseObjs.map((c) => c.title);
+      const semesterLabel =
+        structuredEnrollments.length === 0
+          ? 'Not enrolled yet'
+          : (selectedCourses.join(', ') || `Semester ${batch?.semester || 1}`);
 
       // Real fee status from PostgreSQL invoices
       const studentInvoices = Array.isArray(sbInvoices)
@@ -352,20 +367,36 @@ export default function AdminDashboard() {
       return {
         id: s.id,
         uid: s.id,
+        rollNumber: s.roll_number || '',
+        roll_number: s.roll_number || '',
         name: s.name,
         email: s.email,
         phone: s.phone || '',
-        cohort_id: s.cohort_id || 'foundations_sem1',
+        gender: s.gender || '',
+        city: s.city || '',
+        country: s.country || '',
+        timezone: s.timezone || '',
+        dateOfBirth: s.date_of_birth || '',
+        date_of_birth: s.date_of_birth || '',
+        cnic: s.cnic || '',
+        guardianName: s.guardian_name || '',
+        guardian_name: s.guardian_name || '',
+        guardianPhone: s.guardian_phone || '',
+        guardian_phone: s.guardian_phone || '',
+        cohort_id: s.cohort_id || null,
         program: programName,
         semester: semesterLabel,
         selectedCourses,
         enrolledCourseIds,
-        format: s.format || 'online',
+        enrollments: structuredEnrollments,
+        format: s.format || null,
         progress: 0,
         feeStatus,
         attendance: attendanceDisplay,
         enrolledDate: s.created_at ? s.created_at.slice(0, 10) : '2026-01-15',
-        academicYear: batch?.start_date ? Number(batch.start_date.slice(0, 4)) : 2026,
+        academicYear: batch?.start_date
+          ? Number(batch.start_date.slice(0, 4))
+          : (s.created_at ? Number(s.created_at.slice(0, 4)) : 2026),
         isVideoRestricted: Boolean(s.is_video_restricted),
       };
     });
@@ -430,108 +461,55 @@ export default function AdminDashboard() {
     );
   }, [sbSchedule, sbScheduleLoaded, sbCourses, sbBatches, sbStudents]);
 
-  // Roster Management Modal State
-  const [rosterModalCourse, setRosterModalCourse] = useState(null);
-  const [rosterSelectedStudentIds, setRosterSelectedStudentIds] = useState([]);
-  const [rosterSearch, setRosterSearch] = useState('');
-  const [isRosterAddStudentOpen, setIsRosterAddStudentOpen] = useState(false);
-  const [rosterNewStudent, setRosterNewStudent] = useState({
-    name: '',
-    email: '',
-    format: 'online',
-  });
+  // Enroll Student Modal State & Handlers (Course + Pathway + Online/On-site Group)
+  const [isEnrollModalOpen, setIsEnrollModalOpen] = useState(false);
+  const [enrollModalStudentId, setEnrollModalStudentId] = useState('');
 
-  // Filter students inside Roster Modal
-  const rosterFilteredStudents = useMemo(() => {
-    if (!rosterSearch.trim()) return students;
-    const term = rosterSearch.toLowerCase();
-    return students.filter((s) => {
-      return (
-        s.name.toLowerCase().includes(term) ||
-        s.email.toLowerCase().includes(term) ||
-        s.program.toLowerCase().includes(term)
-      );
+  const handleOpenEnrollModal = (studentId = '') => {
+    setEnrollModalStudentId(studentId || '');
+    setIsEnrollModalOpen(true);
+  };
+
+  const handleEnrollStudentSubmit = async ({ studentId, pathwayId, courseIds, cohortId, deliveryMode }) => {
+    const res = await enrollStudentCoursesSupabase({
+      studentId,
+      pathwayId,
+      courseIds,
+      cohortId,
+      deliveryMode,
     });
-  }, [students, rosterSearch]);
-
-  // Roster Modal Handlers
-  const handleOpenRosterModal = (course) => {
-    setRosterModalCourse(course);
-    const enrolledIds = Array.isArray(course.enrolledStudentIds)
-      ? course.enrolledStudentIds
-      : getCourseEnrolledStudentIds(course.id, course.category);
-    setRosterSelectedStudentIds(enrolledIds);
-    setRosterSearch('');
-    setIsRosterAddStudentOpen(false);
-  };
-
-  const handleCloseRosterModal = () => {
-    setRosterModalCourse(null);
-    setRosterSelectedStudentIds([]);
-    setIsRosterAddStudentOpen(false);
-  };
-
-  const handleToggleRosterStudent = (studentId) => {
-    setRosterSelectedStudentIds((prev) =>
-      prev.includes(studentId)
-        ? prev.filter((id) => id !== studentId)
-        : [...prev, studentId]
-    );
-  };
-
-  const handleSelectAllRoster = () => {
-    const idsToAdd = rosterFilteredStudents.map((s) => s.id);
-    setRosterSelectedStudentIds((prev) => Array.from(new Set([...prev, ...idsToAdd])));
-  };
-
-  const handleDeselectAllRoster = () => {
-    const idsToRemove = new Set(rosterFilteredStudents.map((s) => s.id));
-    setRosterSelectedStudentIds((prev) => prev.filter((id) => !idsToRemove.has(id)));
-  };
-
-  const handleSaveRoster = async () => {
-    if (!rosterModalCourse) return;
-    updateCourseEnrollment(rosterModalCourse.id, rosterSelectedStudentIds);
-    const res = await syncCourseEnrollmentsSupabase(
-      rosterModalCourse.id,
-      rosterModalCourse.pathway_id || rosterModalCourse.category,
-      null,
-      rosterSelectedStudentIds
-    );
-    if (!res.success) {
-      alert(res.error || 'Failed to sync course roster with database.');
+    if (res.success) {
+      await Promise.all([
+        refetchSbStudents ? refetchSbStudents() : Promise.resolve(),
+        refetchSbCourses ? refetchSbCourses() : Promise.resolve(),
+      ]);
     }
-    await Promise.all([
-      refetchSbCourses ? refetchSbCourses() : Promise.resolve(),
-      refetchSbStudents ? refetchSbStudents() : Promise.resolve(),
-    ]);
-    handleCloseRosterModal();
+    return res;
   };
 
-  const handleAddStudentToRoster = async (e) => {
-    e.preventDefault();
-    if (!rosterNewStudent.name.trim() || !rosterNewStudent.email.trim()) return;
-
-    const isFoundations = (rosterModalCourse?.category || rosterModalCourse?.pathway_id) === 'foundations';
-    const programName = isFoundations ? 'Ilm Foundations' : 'Ilm Intensives';
-
-    const createdStudent = await saveStudent({
-      name: rosterNewStudent.name.trim(),
-      email: rosterNewStudent.email.trim(),
-      program: programName,
-      cohort_id: isFoundations ? 'foundations_sem1' : 'cohort_2026',
-      format: rosterNewStudent.format || 'online',
-    });
-
-    if (refetchSbStudents) await refetchSbStudents();
-    if (createdStudent?.id) {
-      setRosterSelectedStudentIds((prev) => Array.from(new Set([...prev, createdStudent.id])));
+  const handleUpdateEnrollmentMode = async (enrollmentId, nextMode) => {
+    const res = await updateEnrollmentDeliveryModeSupabase(enrollmentId, nextMode);
+    if (res.success) {
+      await Promise.all([
+        refetchSbStudents ? refetchSbStudents() : Promise.resolve(),
+        refetchSbCourses ? refetchSbCourses() : Promise.resolve(),
+      ]);
     }
-    setRosterNewStudent({ name: '', email: '', format: 'online' });
-    setIsRosterAddStudentOpen(false);
+    return res;
   };
 
-  // Student Account Modal State & Handlers
+  const handleRemoveStudentEnrollment = async (enrollmentId) => {
+    const res = await removeEnrollmentSupabase(enrollmentId);
+    if (res.success) {
+      await Promise.all([
+        refetchSbStudents ? refetchSbStudents() : Promise.resolve(),
+        refetchSbCourses ? refetchSbCourses() : Promise.resolve(),
+      ]);
+    }
+    return res;
+  };
+
+  // Student Account Modal State & Handlers (Identity-Only)
   const [isStudentModalOpen, setIsStudentModalOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState(null);
   const [showStudentPassword, setShowStudentPassword] = useState(false);
@@ -540,53 +518,43 @@ export default function AdminDashboard() {
 
   const [studentFormData, setStudentFormData] = useState({
     name: '',
+    rollNumber: '',
     email: '',
     phone: '',
+    gender: '',
+    city: '',
+    country: '',
+    timezone: '',
+    dateOfBirth: '',
+    cnic: '',
+    guardianName: '',
+    guardianPhone: '',
     password: '',
     mustChangePassword: true,
-    program: 'Ilm Foundations',
-    semester: 'Semester 1',
-    selectedCourses: [],
-    format: 'online',
-    feeStatus: 'Pending',
     progress: 0,
-    attendance: '100%',
+    attendance: '—',
   });
-
-  const availableIntensiveCourses = useMemo(() => {
-    const list = courses.filter((c) => {
-      const cat = (c.category || '').toLowerCase();
-      const prog = (c.program || '').toLowerCase();
-      return (
-        cat === 'intensives' ||
-        cat === 'ilm-intensives' ||
-        cat.includes('intensive') ||
-        prog.includes('intensive')
-      );
-    });
-    if (list.length > 0) return list;
-    return [
-      { id: 'crs_202', title: 'The Prophetic Biography (Sīrah)', instructor: 'Muhammad Ali' },
-      { id: 'crs_adm_06', title: 'Decoding Isms & Modern Ideologies', instructor: 'Raja Zia ul Haq' },
-    ];
-  }, [courses]);
 
   const handleOpenAddStudent = () => {
     setEditingStudent(null);
     setShowStudentPassword(true);
     setStudentFormData({
       name: '',
+      rollNumber: '',
       email: '',
       phone: '',
+      gender: '',
+      city: '',
+      country: '',
+      timezone: '',
+      dateOfBirth: '',
+      cnic: '',
+      guardianName: '',
+      guardianPhone: '',
       password: '',
       mustChangePassword: true,
-      program: 'Ilm Foundations',
-      semester: 'Semester 1',
-      selectedCourses: [],
-      format: 'online',
-      feeStatus: 'Pending',
       progress: 0,
-      attendance: '100%',
+      attendance: '—',
     });
     setIsStudentModalOpen(true);
   };
@@ -595,30 +563,27 @@ export default function AdminDashboard() {
     setEditingStudent(student);
     setShowStudentPassword(false);
 
-    let existingSelectedCourses = [];
-    if (Array.isArray(student.selectedCourses)) {
-      existingSelectedCourses = student.selectedCourses;
-    } else if (student.program === 'Ilm Intensives' && student.semester && student.semester !== 'Intensive') {
-      existingSelectedCourses = student.semester.split(',').map((s) => s.trim()).filter(Boolean);
-    }
-
     // Auto-calculate telemetry from real logs
     const attStats = calculateStudentAttendanceStats(student.id);
     const progStats = calculateStudentProgressStats(student.id);
-    const calculatedAttendance = attStats.hasRecords ? attStats.rate : (student.attendance || '95%');
+    const calculatedAttendance = attStats.hasRecords ? attStats.rate : (student.attendance || '—');
     const calculatedProgress = progStats.totalLessons > 0 ? progStats.progress : (student.progress ?? 0);
 
     setStudentFormData({
       name: student.name || '',
+      rollNumber: student.rollNumber || student.roll_number || '',
       email: student.email || '',
       phone: student.phone || '',
+      gender: student.gender || '',
+      city: student.city || '',
+      country: student.country || '',
+      timezone: student.timezone || '',
+      dateOfBirth: student.dateOfBirth || student.date_of_birth || '',
+      cnic: student.cnic || '',
+      guardianName: student.guardianName || student.guardian_name || '',
+      guardianPhone: student.guardianPhone || student.guardian_phone || '',
       password: '',
       mustChangePassword: student.mustChangePassword !== undefined ? Boolean(student.mustChangePassword) : false,
-      program: student.program === 'Ilm Intensives' ? 'Ilm Intensives' : 'Ilm Foundations',
-      semester: student.semester || 'Semester 1',
-      selectedCourses: existingSelectedCourses,
-      format: student.format || 'online',
-      feeStatus: student.feeStatus || 'Pending',
       progress: calculatedProgress,
       attendance: calculatedAttendance,
     });
@@ -638,12 +603,6 @@ export default function AdminDashboard() {
     e.preventDefault();
     if (!studentFormData.name.trim() || !studentFormData.email.trim()) return;
 
-    const isIntensive = studentFormData.program === 'Ilm Intensives';
-    if (isIntensive && (!studentFormData.selectedCourses || studentFormData.selectedCourses.length === 0)) {
-      alert('Please select at least one course under Ilm Intensives.');
-      return;
-    }
-
     const defaultPassFromName = studentFormData.email.includes('@')
       ? `${studentFormData.email.split('@')[0].trim()}123`
       : 'student123';
@@ -655,58 +614,27 @@ export default function AdminDashboard() {
       ? typedPassword
       : (typedPassword || defaultPassFromName);
 
-    const finalSemester = isIntensive
-      ? studentFormData.selectedCourses.join(', ')
-      : (studentFormData.semester || 'Semester 1');
-
-    const targetCohortId = isIntensive ? 'cohort_2026' : 'foundations_sem1';
-
     const payload = {
       ...(editingStudent ? { id: editingStudent.id } : {}),
       name: studentFormData.name.trim(),
       email: studentFormData.email.trim(),
       phone: studentFormData.phone.trim(),
+      gender: studentFormData.gender || null,
+      city: studentFormData.city.trim() || null,
+      country: studentFormData.country.trim() || null,
+      timezone: studentFormData.timezone.trim() || null,
+      date_of_birth: studentFormData.dateOfBirth || null,
+      cnic: studentFormData.cnic.trim() || null,
+      guardian_name: studentFormData.guardianName.trim() || null,
+      guardian_phone: studentFormData.guardianPhone.trim() || null,
       ...(chosenPassword ? { password: chosenPassword } : {}),
       mustChangePassword: studentFormData.mustChangePassword,
-      cohort_id: targetCohortId,
-      program: studentFormData.program,
-      semester: finalSemester,
-      selectedCourses: isIntensive ? (studentFormData.selectedCourses || []) : [],
-      format: studentFormData.format,
       feeStatus: editingStudent ? (editingStudent.feeStatus || 'Pending') : 'Pending',
       progress: editingStudent ? (Number(studentFormData.progress) || 0) : 0,
       attendance: editingStudent ? (studentFormData.attendance || '—') : '—',
     };
 
     const saved = await saveStudent(payload);
-    const studentId = saved?.id || payload.id;
-
-    // Sync student's enrollments in PostgreSQL public.enrollments
-    if (studentId) {
-      let targetCourseIds = [];
-      if (isIntensive) {
-        const selectedTitlesLower = (studentFormData.selectedCourses || []).map((t) => t.toLowerCase());
-        targetCourseIds = courses
-          .filter((c) => selectedTitlesLower.includes((c.title || '').toLowerCase()))
-          .map((c) => c.id);
-      } else {
-        const targetSemNum = parseInt(String(studentFormData.semester || '1').replace(/\D/g, ''), 10) || 1;
-        targetCourseIds = courses
-          .filter(
-            (c) =>
-              (c.category === 'foundations' || c.pathway_id === 'foundations') &&
-              (Number(c.semester_number) || 1) === targetSemNum
-          )
-          .map((c) => c.id);
-      }
-
-      await syncStudentEnrollmentsSupabase({
-        studentId,
-        pathwayId: isIntensive ? 'intensives' : 'foundations',
-        cohortId: targetCohortId,
-        courseIds: targetCourseIds,
-      });
-    }
 
     await Promise.all([
       refetchSbStudents ? refetchSbStudents() : Promise.resolve(),
@@ -718,6 +646,7 @@ export default function AdminDashboard() {
     if (!editingStudent || isPasswordResetOnEdit) {
       setCreatedCredentialsModal({
         name: payload.name,
+        rollNumber: saved?.rollNumber || saved?.roll_number || '',
         email: payload.email,
         password: saved?.temporaryPassword || chosenPassword,
         mustChange: payload.mustChangePassword,
@@ -799,13 +728,24 @@ export default function AdminDashboard() {
     return getCourseEnrolledStudentIds(course.id, course.category);
   };
 
-  // Enrolled students for selected course in attendance modal
+  // Enrolled students for selected course in attendance modal (enriched with course-level Online/On-site group)
   const attendanceEnrolledStudents = useMemo(() => {
     if (!attendanceCourseId) return [];
     const course = courses.find((c) => c.id === attendanceCourseId);
     if (!course) return [];
     const enrolledIds = getCourseEnrolledIdsFromState(course);
-    return students.filter((s) => enrolledIds.includes(s.id));
+    return students
+      .filter((s) => enrolledIds.includes(s.id))
+      .map((s) => {
+        const courseEnr = Array.isArray(s.enrollments)
+          ? s.enrollments.find((e) => e.courseId === attendanceCourseId)
+          : null;
+        const groupMode = courseEnr?.deliveryMode || (s.format === 'onsite' ? 'onsite' : 'online');
+        return {
+          ...s,
+          courseDeliveryMode: groupMode,
+        };
+      });
   }, [attendanceCourseId, courses, students]);
 
   // Lessons for selected course
@@ -939,7 +879,7 @@ export default function AdminDashboard() {
   const handleMarkAllAttendance = (status, formatTarget = 'all') => {
     const updated = { ...attendanceRecords };
     attendanceEnrolledStudents.forEach((std) => {
-      const format = (std.format || 'online').toLowerCase();
+      const format = (std.courseDeliveryMode || std.format || 'online').toLowerCase();
       if (formatTarget === 'all' || format.includes(formatTarget)) {
         updated[std.id] = status;
       }
@@ -2034,7 +1974,7 @@ export default function AdminDashboard() {
     }
   }, [attendanceFilterCourses, attendanceCourseFilter]);
 
-  // Filter students by Year, Program, Course & Search
+  // Filter students by Year, Program, Course, Group (Online/On-site/Unenrolled) & Search
   const filteredStudents = useMemo(() => {
     const selectedCourseObj =
       studentCourseFilter !== 'all'
@@ -2054,6 +1994,8 @@ export default function AdminDashboard() {
         : null;
 
     return students.filter((s) => {
+      const stdEnrolls = Array.isArray(s.enrollments) ? s.enrollments : [];
+
       if (studentYearFilter !== 'all') {
         const stdYear =
           s.academicYear ||
@@ -2063,27 +2005,37 @@ export default function AdminDashboard() {
       }
 
       if (studentPathwayFilter !== 'all') {
-        const stdProg = (s.program || '').toLowerCase();
         const targetId = studentPathwayFilter.toLowerCase();
         const targetSlug = (activePathway?.slug || studentPathwayFilter).toLowerCase();
         const targetName = (activePathway?.name || '').toLowerCase();
-        const matchesProg =
-          stdProg === targetId ||
-          stdProg === targetSlug ||
-          (targetName && stdProg.includes(targetName)) ||
-          (targetSlug && stdProg.includes(targetSlug));
-
+        const matchesEnrollmentPathway = stdEnrolls.some((e) => {
+          const epId = (e.pathwayId || '').toLowerCase();
+          const epName = (e.pathwayName || '').toLowerCase();
+          return epId === targetId || epId === targetSlug || (targetName && epName.includes(targetName));
+        });
         const matchesCourseInPathway = studentFilterCourses.some((c) => {
           const cRoster = Array.isArray(c.enrolledStudentIds)
             ? c.enrolledStudentIds
             : getCourseEnrolledStudentIds(c.id, c.category);
           return cRoster.includes(s.id);
         });
-        if (!matchesProg && !matchesCourseInPathway) return false;
+        if (!matchesEnrollmentPathway && !matchesCourseInPathway) return false;
       }
 
       if (enrolledInCourseSet && !enrolledInCourseSet.has(s.id)) {
         return false;
+      }
+
+      if (studentGroupFilter !== 'all') {
+        if (studentGroupFilter === 'unenrolled') {
+          if (stdEnrolls.length > 0) return false;
+        } else {
+          const scopedEnrolls = studentCourseFilter !== 'all'
+            ? stdEnrolls.filter((e) => e.courseId === studentCourseFilter)
+            : stdEnrolls;
+          const matchesMode = scopedEnrolls.some((e) => e.deliveryMode === studentGroupFilter);
+          if (!matchesMode) return false;
+        }
       }
 
       const term = studentSearch.toLowerCase();
@@ -2091,9 +2043,10 @@ export default function AdminDashboard() {
       return (
         s.name.toLowerCase().includes(term) ||
         s.email.toLowerCase().includes(term) ||
+        (s.rollNumber && s.rollNumber.toLowerCase().includes(term)) ||
+        (s.phone && s.phone.toLowerCase().includes(term)) ||
         (s.program && s.program.toLowerCase().includes(term)) ||
-        (s.semester && s.semester.toLowerCase().includes(term)) ||
-        (Array.isArray(s.selectedCourses) && s.selectedCourses.some((c) => c.toLowerCase().includes(term)))
+        stdEnrolls.some((e) => (e.courseTitle || '').toLowerCase().includes(term))
       );
     });
   }, [
@@ -2102,6 +2055,7 @@ export default function AdminDashboard() {
     studentYearFilter,
     studentPathwayFilter,
     studentCourseFilter,
+    studentGroupFilter,
     courses,
     pathways,
     studentFilterCourses,
@@ -3444,12 +3398,17 @@ export default function AdminDashboard() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => handleOpenRosterModal(c)}
-                                className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold border border-emerald-200/60 transition-colors cursor-pointer"
-                                title="Manage enrolled students roster for this course"
+                                onClick={() => {
+                                  setStudentPathwayFilter('all');
+                                  setStudentCourseFilter(c.id);
+                                  setStudentGroupFilter('all');
+                                  setActiveTab('students');
+                                }}
+                                className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-sand-100 hover:bg-sand-200 text-ink-700 font-semibold border border-sand-200 transition-colors cursor-pointer"
+                                title="View enrolled students for this course on the Students page"
                               >
                                 <Users size={12} />
-                                <span>Roster ({c.enrolledCount || 0})</span>
+                                <span>{c.enrolledCount || 0} Students</span>
                               </button>
                               <Link
                                 to={`/admin/courses/edit/${c.id}`}
@@ -3858,7 +3817,7 @@ export default function AdminDashboard() {
 
               {/* Filters, Search & Actions Bar */}
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                {/* Academic Year, Program & Course Dropdowns */}
+                {/* Academic Year, Program, Course & Group Dropdowns */}
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <MinimalDropdown
                     value={studentYearFilter}
@@ -3883,20 +3842,34 @@ export default function AdminDashboard() {
                     onChange={setStudentCourseFilter}
                     options={studentCourseOptions}
                     placeholder="All Courses"
-                    className="w-44 shrink-0"
+                    className="w-40 shrink-0"
                     menuWidth="w-64"
                     title="Filter by Course"
                   />
+                  <MinimalDropdown
+                    value={studentGroupFilter}
+                    onChange={setStudentGroupFilter}
+                    options={[
+                      { value: 'all', label: 'All Groups' },
+                      { value: 'online', label: 'Online Group' },
+                      { value: 'onsite', label: 'On-site Group' },
+                      { value: 'unenrolled', label: 'Unenrolled' },
+                    ]}
+                    placeholder="All Groups"
+                    className="w-36 shrink-0"
+                    menuWidth="w-44"
+                    title="Filter by Course Delivery Group (Online / On-site)"
+                  />
                 </div>
 
-                <div className="flex items-center gap-2.5">
-                  <div className="relative w-56 sm:w-64">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <div className="relative w-52 sm:w-56">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-ink-400" />
                     <input
                       type="text"
                       value={studentSearch}
                       onChange={(e) => setStudentSearch(e.target.value)}
-                      placeholder="Search students..."
+                      placeholder="Search name, roll #, email..."
                       className="w-full h-9 pl-9 pr-4 py-2 rounded-xl border border-sand-200 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500"
                     />
                   </div>
@@ -3906,19 +3879,26 @@ export default function AdminDashboard() {
                     className="inline-flex items-center gap-1.5 h-9 px-3.5 py-2 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold transition-all shadow-sm cursor-pointer whitespace-nowrap"
                   >
                     <UserPlus size={14} />
-                    Add New Student
+                    Create New Student
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenEnrollModal('')}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-all shadow-sm cursor-pointer whitespace-nowrap"
+                  >
+                    <GraduationCap size={14} />
+                    Enroll Student
                   </button>
                 </div>
               </div>
 
               {/* Students Table */}
               <div className="overflow-x-auto rounded-xl border border-sand-200">
-                <table className="w-full text-left text-sm min-w-[860px]">
+                <table className="w-full text-left text-sm min-w-[920px]">
                   <thead className="bg-sand-100/70 text-ink-700 text-xs font-semibold uppercase tracking-wider border-b border-sand-200">
                     <tr>
                       <th className="py-3 px-3.5">Student</th>
-                      <th className="py-3 px-3">Enrolled Program</th>
-                      <th className="py-3 px-3">Mode</th>
+                      <th className="py-3 px-3">Enrolled Courses &amp; Group</th>
                       <th className="py-3 px-3">Curriculum Progress</th>
                       <th className="py-3 px-3">Attendance</th>
                       <th className="py-3 px-3">Fee Status</th>
@@ -3927,23 +3907,62 @@ export default function AdminDashboard() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-sand-100 text-ink-800">
-                    {filteredStudents.map((std) => (
+                    {filteredStudents.map((std) => {
+                      const stdEnrolls = Array.isArray(std.enrollments) ? std.enrollments : [];
+                      return (
                       <tr key={std.id} className="group hover:bg-sand-50/70 transition-colors">
                         <td className="py-3.5 px-3.5">
-                          <div className="font-semibold text-ink-900">{std.name}</div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-semibold text-ink-900">{std.name}</span>
+                            {std.rollNumber && (
+                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-sand-100 text-ink-700 border border-sand-200">
+                                {std.rollNumber}
+                              </span>
+                            )}
+                            {std.gender && (
+                              <span
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                                  std.gender === 'female'
+                                    ? 'bg-purple-50 text-purple-800 border border-purple-200'
+                                    : 'bg-sky-50 text-sky-800 border border-sky-200'
+                                }`}
+                              >
+                                {std.gender === 'female' ? 'Sister' : 'Brother'}
+                              </span>
+                            )}
+                          </div>
                           <div className="text-xs text-ink-500">{std.email}</div>
                           {std.phone && <div className="text-[11px] text-ink-400">{std.phone}</div>}
                         </td>
-                        <td className="py-3.5 px-3">
-                          <div className="text-xs font-semibold text-ink-800">{std.program}</div>
-                          <div className="text-[11px] text-ink-500 line-clamp-2" title={Array.isArray(std.selectedCourses) && std.selectedCourses.length > 0 ? std.selectedCourses.join(', ') : (std.semester || 'Semester 1')}>
-                            {Array.isArray(std.selectedCourses) && std.selectedCourses.length > 0
-                              ? std.selectedCourses.join(', ')
-                              : (std.semester || 'Semester 1')}
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-3 text-xs capitalize text-ink-600 whitespace-nowrap">
-                          {std.format?.replace('-', ' ') || 'Online'}
+                        <td className="py-3.5 px-3 max-w-[280px]">
+                          {stdEnrolls.length === 0 ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sand-100 text-ink-500 border border-sand-200">
+                              Not enrolled yet
+                            </span>
+                          ) : (
+                            <div className="flex flex-wrap gap-1.5">
+                              {stdEnrolls.map((enr) => {
+                                const isOnsite = enr.deliveryMode === 'onsite';
+                                return (
+                                  <span
+                                    key={enr.id || `${enr.courseId}-${enr.cohortId}`}
+                                    title={`${enr.pathwayName || 'Pathway'} — ${enr.courseTitle} (${isOnsite ? 'On-site' : 'Online'})`}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold border ${
+                                      isOnsite
+                                        ? 'bg-amber-50 text-amber-900 border-amber-200'
+                                        : 'bg-sky-50 text-sky-900 border-sky-200'
+                                    }`}
+                                  >
+                                    <span className="truncate max-w-[140px]">{enr.courseTitle}</span>
+                                    <span className="opacity-50">·</span>
+                                    <span className="text-[10px] font-bold uppercase">
+                                      {isOnsite ? 'On-site' : 'Online'}
+                                    </span>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3.5 px-3 whitespace-nowrap">
                           <div className="flex items-center gap-2">
@@ -3957,7 +3976,7 @@ export default function AdminDashboard() {
                           </div>
                         </td>
                         <td className="py-3.5 px-3 font-semibold text-xs text-ink-800 whitespace-nowrap">
-                          {std.attendance || '95%'}
+                          {std.attendance || '—'}
                         </td>
                         <td className="py-3.5 px-3 whitespace-nowrap">
                           <span
@@ -4016,6 +4035,14 @@ export default function AdminDashboard() {
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               type="button"
+                              onClick={() => handleOpenEnrollModal(std.id)}
+                              className="p-1.5 rounded-lg text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50 transition-colors cursor-pointer"
+                              title="Enroll student in course / manage groups"
+                            >
+                              <GraduationCap size={14} />
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => handleOpenEditStudent(std)}
                               className="p-1.5 rounded-lg text-ink-600 hover:text-ink-950 hover:bg-sand-100 transition-colors cursor-pointer"
                               title="Edit student account"
@@ -4033,11 +4060,12 @@ export default function AdminDashboard() {
                           </div>
                         </td>
                       </tr>
-                    ))}
+                    );
+                    })}
                     {filteredStudents.length === 0 && (
                       <tr>
                         <td colSpan={7} className="py-8 text-center text-xs text-ink-500">
-                          No student accounts found matching your search.
+                          No student accounts found matching your filters.
                         </td>
                       </tr>
                     )}
@@ -4090,17 +4118,17 @@ export default function AdminDashboard() {
             if (isAttendanceModalOpen) {
               const currentCourse = courses.find((c) => c.id === attendanceCourseId) || courses[0];
               const totalEnrolled = attendanceEnrolledStudents.length;
-              const onsiteEnrolled = attendanceEnrolledStudents.filter((s) => (s.format || '').toLowerCase().includes('onsite')).length;
-              const onlineEnrolled = attendanceEnrolledStudents.filter((s) => (s.format || '').toLowerCase().includes('online')).length;
+              const onsiteEnrolled = attendanceEnrolledStudents.filter((s) => (s.courseDeliveryMode || 'online') === 'onsite').length;
+              const onlineEnrolled = attendanceEnrolledStudents.filter((s) => (s.courseDeliveryMode || 'online') === 'online').length;
               const presentCount = attendanceEnrolledStudents.filter((s) => (attendanceRecords[s.id] || 'present') === 'present').length;
               const lateCount = attendanceEnrolledStudents.filter((s) => attendanceRecords[s.id] === 'late').length;
               const absentCount = attendanceEnrolledStudents.filter((s) => attendanceRecords[s.id] === 'absent').length;
               const currentRatePct = totalEnrolled > 0 ? Math.round(((presentCount + lateCount * 0.75) / totalEnrolled) * 100) : 0;
 
               const filteredAttendanceStudents = attendanceEnrolledStudents.filter((s) => {
-                const fmt = (s.format || 'online').toLowerCase();
+                const fmt = (s.courseDeliveryMode || 'online').toLowerCase();
                 if (attendanceFormatFilter === 'all') return true;
-                return fmt.includes(attendanceFormatFilter);
+                return fmt === attendanceFormatFilter;
               });
 
               const thisCourseSessions = attendanceSessions.filter((s) => s.courseId === attendanceCourseId);
@@ -4838,8 +4866,14 @@ export default function AdminDashboard() {
                                         <div className="min-w-0">
                                           <div className="flex items-center gap-1.5">
                                             <span className="text-xs font-bold text-ink-900 truncate">{std.name}</span>
-                                            <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-sand-100 text-ink-600 uppercase">
-                                              {std.format || 'online'}
+                                            <span
+                                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                                std.courseDeliveryMode === 'onsite'
+                                                  ? 'bg-amber-100 text-amber-900'
+                                                  : 'bg-sky-100 text-sky-900'
+                                              }`}
+                                            >
+                                              {std.courseDeliveryMode === 'onsite' ? 'On-site' : 'Online'}
                                             </span>
                                           </div>
                                           <div className="text-[11px] text-ink-400 truncate">{std.email}</div>
@@ -7757,294 +7791,59 @@ export default function AdminDashboard() {
           </div>
         </div>
 
-        {/* Course Student Roster & Enrollment Management Modal */}
-        {rosterModalCourse && (
-          <div className="fixed inset-0 bg-primary-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4 sm:p-6 animate-fadeIn">
-            <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[92vh] flex flex-col overflow-hidden border border-sand-200">
-              {/* Modal Header */}
-              <div className="px-6 py-5 bg-sand-50/80 border-b border-sand-200 flex items-center justify-between">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-md uppercase tracking-wider bg-gold-100 text-gold-900 border border-gold-300">
-                      {rosterModalCourse.category === 'foundations' ? 'ilm Foundations' : 'Intensive'}
-                    </span>
-                    <span className="text-xs text-ink-500 font-medium">Course Roster Management</span>
-                  </div>
-                  <h3 className="text-lg font-bold text-ink-900 mt-1 line-clamp-1">
-                    {rosterModalCourse.title}
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleCloseRosterModal}
-                  className="p-1.5 rounded-lg text-ink-400 hover:text-ink-700 hover:bg-sand-200/60 transition-colors cursor-pointer"
-                >
-                  <X size={20} />
-                </button>
-              </div>
+        {/* ENROLL STUDENT IN COURSE & PATHWAY MODAL */}
+        <EnrollStudentModal
+          isOpen={isEnrollModalOpen}
+          onClose={() => setIsEnrollModalOpen(false)}
+          students={students}
+          pathways={pathways}
+          courses={courses}
+          batches={sbBatches}
+          initialStudentId={enrollModalStudentId}
+          onEnrollSubmit={handleEnrollStudentSubmit}
+          onUpdateDeliveryMode={handleUpdateEnrollmentMode}
+          onRemoveEnrollment={handleRemoveStudentEnrollment}
+        />
 
-              {/* Modal Body */}
-              <div className="p-6 overflow-y-auto space-y-4 flex-1">
-                {/* Cohort Notice if Foundations */}
-                {rosterModalCourse.category === 'foundations' && (
-                  <div className="p-3.5 rounded-xl bg-primary-50/60 border border-primary-100 flex items-start gap-3">
-                    <CheckCircle className="w-5 h-5 text-primary-700 shrink-0 mt-0.5" />
-                    <div className="text-xs text-primary-900">
-                      <strong className="font-bold">Main Program Enrollment Active:</strong> Students enrolled in
-                      the <span className="font-semibold text-primary-800">ilm Foundations</span> cohort have access
-                      to this course included in their primary program tuition. You can selectively deselect any student or add custom students below.
-                    </div>
-                  </div>
-                )}
-
-                {/* Search & Actions Bar */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-                  <div className="relative flex-1">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-ink-400" />
-                    <input
-                      type="text"
-                      value={rosterSearch}
-                      onChange={(e) => setRosterSearch(e.target.value)}
-                      placeholder="Search roster by student name, email, or program..."
-                      className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl border border-sand-200 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-2 self-end sm:self-auto">
-                    <button
-                      type="button"
-                      onClick={handleSelectAllRoster}
-                      className="text-xs px-2.5 py-1.5 font-semibold text-ink-700 hover:text-ink-900 bg-sand-100 hover:bg-sand-200 rounded-lg transition-colors cursor-pointer"
-                    >
-                      Select All
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleDeselectAllRoster}
-                      className="text-xs px-2.5 py-1.5 font-semibold text-ink-700 hover:text-ink-900 bg-sand-100 hover:bg-sand-200 rounded-lg transition-colors cursor-pointer"
-                    >
-                      Deselect All
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const cid = rosterModalCourse.id;
-                        handleCloseRosterModal();
-                        handleOpenAttendanceModal(cid);
-                      }}
-                      className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors cursor-pointer"
-                      title="Take or upload attendance for this course"
-                    >
-                      <ClipboardCheck size={13} />
-                      Mark Attendance
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIsRosterAddStudentOpen(!isRosterAddStudentOpen)}
-                      className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 font-bold text-white bg-primary-900 hover:bg-primary-800 rounded-lg shadow-sm transition-all cursor-pointer"
-                    >
-                      <UserPlus size={13} />
-                      {isRosterAddStudentOpen ? 'Cancel' : '+ Add Student'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Collapsible Add Student Inline Form */}
-                {isRosterAddStudentOpen && (
-                  <form
-                    onSubmit={handleAddStudentToRoster}
-                    className="p-4 rounded-xl bg-gold-50/50 border border-gold-200/80 space-y-3"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-gold-950 uppercase tracking-wide">
-                        Add New Student & Enroll in Course
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setIsRosterAddStudentOpen(false)}
-                        className="text-ink-400 hover:text-ink-600 text-xs"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      <input
-                        type="text"
-                        required
-                        placeholder="Student Full Name *"
-                        value={rosterNewStudent.name}
-                        onChange={(e) => setRosterNewStudent({ ...rosterNewStudent, name: e.target.value })}
-                        className="px-3 py-1.5 text-xs rounded-lg border border-gold-200 bg-white focus:outline-none focus:ring-1 focus:ring-gold-500"
-                      />
-                      <input
-                        type="email"
-                        required
-                        placeholder="Email Address *"
-                        value={rosterNewStudent.email}
-                        onChange={(e) => setRosterNewStudent({ ...rosterNewStudent, email: e.target.value })}
-                        className="px-3 py-1.5 text-xs rounded-lg border border-gold-200 bg-white focus:outline-none focus:ring-1 focus:ring-gold-500"
-                      />
-                      <select
-                        value={rosterNewStudent.format}
-                        onChange={(e) => setRosterNewStudent({ ...rosterNewStudent, format: e.target.value })}
-                        className="px-3 py-1.5 text-xs rounded-lg border border-gold-200 bg-white focus:outline-none focus:ring-1 focus:ring-gold-500"
-                      >
-                        <option value="online">Online</option>
-                        <option value="onsite">Onsite (DHA Lahore)</option>
-                        <option value="hybrid">Online & Onsite (Hybrid)</option>
-                      </select>
-                    </div>
-
-                    <div className="flex justify-end">
-                      <button
-                        type="submit"
-                        className="px-3 py-1.5 text-xs font-bold text-primary-950 bg-gold-500 hover:bg-gold-400 rounded-lg shadow-sm transition-colors cursor-pointer"
-                      >
-                        Save & Enroll Student
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                {/* Roster Counter */}
-                <div className="flex items-center justify-between text-xs text-ink-500 pt-1">
-                  <span>
-                    Enrolled:{' '}
-                    <strong className="text-emerald-700 font-bold">{rosterSelectedStudentIds.length}</strong> of{' '}
-                    <span className="font-semibold text-ink-700">{students.length}</span> students
-                  </span>
-                  <span>Click any student row or checkbox to toggle enrollment status</span>
-                </div>
-
-                {/* Students Roster Table */}
-                <div className="border border-sand-200 rounded-xl overflow-hidden max-h-[360px] overflow-y-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-sand-100 text-ink-700 font-bold uppercase tracking-wider sticky top-0 z-10 border-b border-sand-200">
-                      <tr>
-                        <th className="py-2.5 px-3 w-10 text-center">Enrolled</th>
-                        <th className="py-2.5 px-3">Student Name & Email</th>
-                        <th className="py-2.5 px-3">Program Track</th>
-                        <th className="py-2.5 px-3">Mode</th>
-                        <th className="py-2.5 px-3 text-right">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-sand-100">
-                      {rosterFilteredStudents.map((std) => {
-                        const isEnrolled = rosterSelectedStudentIds.includes(std.id);
-                        return (
-                          <tr
-                            key={std.id}
-                            onClick={() => handleToggleRosterStudent(std.id)}
-                            className={`cursor-pointer transition-colors ${
-                              isEnrolled ? 'bg-emerald-50/50 hover:bg-emerald-50' : 'hover:bg-sand-50'
-                            }`}
-                          >
-                            <td className="py-2.5 px-3 text-center" onClick={(e) => e.stopPropagation()}>
-                              <input
-                                type="checkbox"
-                                checked={isEnrolled}
-                                onChange={() => handleToggleRosterStudent(std.id)}
-                                className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer accent-emerald-600"
-                              />
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <div className="font-semibold text-ink-900">{std.name}</div>
-                              <div className="text-[11px] text-ink-500">{std.email}</div>
-                            </td>
-                            <td className="py-2.5 px-3 text-ink-700 font-medium">
-                              {std.program}
-                            </td>
-                            <td className="py-2.5 px-3 capitalize text-ink-600">
-                              {std.format?.replace('-', ' ') || 'Online'}
-                            </td>
-                            <td className="py-2.5 px-3 text-right">
-                              <span
-                                className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-bold ${
-                                  isEnrolled
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-sand-100 text-ink-400'
-                                }`}
-                              >
-                                {isEnrolled ? (
-                                  <>
-                                    <Check size={11} />
-                                    Enrolled
-                                  </>
-                                ) : (
-                                  'Not Enrolled'
-                                )}
-                              </span>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                      {rosterFilteredStudents.length === 0 && (
-                        <tr>
-                          <td colSpan={5} className="py-8 text-center text-ink-500 text-xs">
-                            No students match your search criteria.
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {/* Modal Footer */}
-              <div className="px-6 py-4 bg-sand-50/80 border-t border-sand-200 flex items-center justify-between">
-                <div className="text-xs text-ink-600">
-                  Total Enrolled in Course:{' '}
-                  <strong className="text-ink-900 font-bold">{rosterSelectedStudentIds.length}</strong>
-                </div>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={handleCloseRosterModal}
-                    className="px-4 py-2 text-xs font-semibold text-ink-600 hover:text-ink-900 hover:bg-sand-200 rounded-xl transition-colors cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSaveRoster}
-                    className="px-4 py-2 text-xs font-bold text-white bg-primary-900 hover:bg-primary-800 rounded-xl shadow-sm transition-all cursor-pointer flex items-center gap-1.5"
-                  >
-                    <Check size={14} />
-                    Save Roster ({rosterSelectedStudentIds.length} Enrolled)
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ADD / EDIT STUDENT MODAL */}
+        {/* ADD / EDIT STUDENT MODAL (Identity & Profile Only) */}
         {isStudentModalOpen && (
           <div className="fixed inset-0 bg-primary-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-sand-200 overflow-hidden">
-              <div className="px-6 py-4 bg-sand-50 border-b border-sand-200 flex items-center justify-between">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-xl w-full max-h-[92vh] flex flex-col border border-sand-200 overflow-hidden">
+              <div className="px-6 py-4 bg-sand-50 border-b border-sand-200 flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-2">
                   <div className="p-1.5 rounded-lg bg-primary-100 text-primary-900">
                     <UserPlus size={16} />
                   </div>
                   <div>
                     <h3 className="text-sm font-bold text-ink-900">
-                      {editingStudent ? 'Edit Student Account' : 'Add New Student Account'}
+                      {editingStudent ? 'Edit Student Account' : 'Create New Student Account'}
                     </h3>
-                    <p className="text-[11px] text-ink-500">Configure academic track and delivery format.</p>
+                    <p className="text-[11px] text-ink-500">
+                      Student identity &amp; contact profile. Enroll in courses and Online/On-site groups separately.
+                    </p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setIsStudentModalOpen(false)}
-                  className="p-1 rounded-lg text-ink-400 hover:text-ink-700 hover:bg-sand-200/60"
+                  className="p-1 rounded-lg text-ink-400 hover:text-ink-700 hover:bg-sand-200/60 cursor-pointer"
                 >
                   <X size={18} />
                 </button>
               </div>
 
-              <form onSubmit={handleSaveStudentForm} className="p-6 space-y-3.5">
+              <form onSubmit={handleSaveStudentForm} className="p-6 overflow-y-auto space-y-4 flex-1">
+                {/* Auto-Generated Roll Number Banner */}
+                <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-sand-50 border border-sand-200 text-xs">
+                  <span className="font-semibold text-ink-600">Roll Number / Student ID</span>
+                  <span className="font-mono font-bold text-primary-900 bg-white px-2.5 py-0.5 rounded-md border border-sand-200">
+                    {editingStudent
+                      ? (studentFormData.rollNumber || 'Assigned on sync')
+                      : 'Auto-generated (e.g. ILM-2026-0042)'}
+                  </span>
+                </div>
+
+                {/* Core Identity Fields */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="text-xs font-bold text-ink-700 block mb-1">
@@ -8077,7 +7876,7 @@ export default function AdminDashboard() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="text-xs font-bold text-ink-700 block mb-1">
-                      Phone Number
+                      WhatsApp / Mobile Number
                     </label>
                     <input
                       type="text"
@@ -8089,125 +7888,108 @@ export default function AdminDashboard() {
                   </div>
                   <div>
                     <label className="text-xs font-bold text-ink-700 block mb-1">
-                      Academic Pathway *
+                      Gender <span className="font-normal text-ink-400">(Optional — Brothers / Sisters)</span>
                     </label>
                     <select
-                      value={studentFormData.program}
-                      onChange={(e) => {
-                        const newProg = e.target.value;
-                        setStudentFormData({
-                          ...studentFormData,
-                          program: newProg,
-                          selectedCourses:
-                            newProg === 'Ilm Intensives' && (!studentFormData.selectedCourses || studentFormData.selectedCourses.length === 0)
-                              ? [availableIntensiveCourses[0]?.title].filter(Boolean)
-                              : studentFormData.selectedCourses,
-                        });
-                      }}
-                      className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20 font-semibold text-ink-900"
+                      value={studentFormData.gender}
+                      onChange={(e) => setStudentFormData({ ...studentFormData, gender: e.target.value })}
+                      className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     >
-                      <option value="Ilm Foundations">Ilm Foundations</option>
-                      <option value="Ilm Intensives">Ilm Intensives</option>
+                      <option value="">Not specified</option>
+                      <option value="male">Brother (Male)</option>
+                      <option value="female">Sister (Female)</option>
                     </select>
                   </div>
                 </div>
 
-                {studentFormData.program === 'Ilm Foundations' ? (
+                {/* Optional Demographic & ID Details */}
+                <div className="pt-2 border-t border-sand-200 space-y-3">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-ink-500">
+                    Optional Profile Details
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="text-xs font-semibold text-ink-700 block mb-1">City</label>
+                      <input
+                        type="text"
+                        value={studentFormData.city}
+                        onChange={(e) => setStudentFormData({ ...studentFormData, city: e.target.value })}
+                        placeholder="e.g. Lahore"
+                        className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-ink-700 block mb-1">Country</label>
+                      <input
+                        type="text"
+                        value={studentFormData.country}
+                        onChange={(e) => setStudentFormData({ ...studentFormData, country: e.target.value })}
+                        placeholder="e.g. Pakistan"
+                        className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-ink-700 block mb-1">Timezone</label>
+                      <input
+                        type="text"
+                        value={studentFormData.timezone}
+                        onChange={(e) => setStudentFormData({ ...studentFormData, timezone: e.target.value })}
+                        placeholder="e.g. PKT (UTC+5)"
+                        className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                      />
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="text-xs font-bold text-ink-700 block mb-1">
-                        Semester *
-                      </label>
-                      <select
-                        value={studentFormData.semester}
-                        onChange={(e) => setStudentFormData({ ...studentFormData, semester: e.target.value })}
-                        className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20"
-                      >
-                        <option value="Semester 1">Semester 1</option>
-                        <option value="Semester 2">Semester 2</option>
-                        <option value="Graduated">Graduated</option>
-                      </select>
+                      <label className="text-xs font-semibold text-ink-700 block mb-1">Date of Birth</label>
+                      <input
+                        type="date"
+                        value={studentFormData.dateOfBirth}
+                        onChange={(e) => setStudentFormData({ ...studentFormData, dateOfBirth: e.target.value })}
+                        className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                      />
                     </div>
                     <div>
-                      <label className="text-xs font-bold text-ink-700 block mb-1">
-                        Format
-                      </label>
-                      <select
-                        value={studentFormData.format}
-                        onChange={(e) => setStudentFormData({ ...studentFormData, format: e.target.value })}
-                        className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20"
-                      >
-                        <option value="online">Online</option>
-                        <option value="onsite">Onsite (DHA)</option>
-                        <option value="hybrid">Hybrid</option>
-                      </select>
+                      <label className="text-xs font-semibold text-ink-700 block mb-1">CNIC / National ID</label>
+                      <input
+                        type="text"
+                        value={studentFormData.cnic}
+                        onChange={(e) => setStudentFormData({ ...studentFormData, cnic: e.target.value })}
+                        placeholder="e.g. 35202-1234567-1"
+                        className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                      />
                     </div>
                   </div>
-                ) : (
-                  <div className="space-y-3">
-                    <div>
-                      <label className="text-xs font-bold text-ink-700 block mb-1">
-                        Format
-                      </label>
-                      <select
-                        value={studentFormData.format}
-                        onChange={(e) => setStudentFormData({ ...studentFormData, format: e.target.value })}
-                        className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20"
-                      >
-                        <option value="online">Online</option>
-                        <option value="onsite">Onsite (DHA)</option>
-                        <option value="hybrid">Hybrid</option>
-                      </select>
-                    </div>
 
-                    <div className="space-y-1.5 p-3 rounded-xl bg-sand-50/80 border border-sand-200">
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-xs font-bold text-ink-800 block">
-                          Select Courses under Ilm Intensives *
-                        </label>
-                        <span className="text-[10px] text-ink-500">
-                          {studentFormData.selectedCourses?.length || 0} selected
-                        </span>
-                      </div>
-                      <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                        {availableIntensiveCourses.map((c) => {
-                          const isChecked = (studentFormData.selectedCourses || []).includes(c.title);
-                          return (
-                            <label
-                              key={c.id || c.title}
-                              className={`flex items-center justify-between p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
-                                isChecked
-                                  ? 'bg-emerald-50 border-emerald-300 text-emerald-950 font-semibold'
-                                  : 'bg-white border-sand-200 text-ink-700 hover:bg-sand-50'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2">
-                                <input
-                                  type="checkbox"
-                                  checked={isChecked}
-                                  onChange={() => {
-                                    const curr = studentFormData.selectedCourses || [];
-                                    const next = isChecked
-                                      ? curr.filter((t) => t !== c.title)
-                                      : [...curr, c.title];
-                                    setStudentFormData({ ...studentFormData, selectedCourses: next });
-                                  }}
-                                  className="rounded text-primary-700 focus:ring-primary-500 cursor-pointer accent-primary-700"
-                                />
-                                <span>{c.title}</span>
-                              </div>
-                              {c.instructor && (
-                                <span className="text-[10px] text-ink-400 font-normal">
-                                  {c.instructor}
-                                </span>
-                              )}
-                            </label>
-                          );
-                        })}
-                      </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-semibold text-ink-700 block mb-1">
+                        Guardian / Emergency Contact Name
+                      </label>
+                      <input
+                        type="text"
+                        value={studentFormData.guardianName}
+                        onChange={(e) => setStudentFormData({ ...studentFormData, guardianName: e.target.value })}
+                        placeholder="e.g. Muhammad Qasim"
+                        className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-ink-700 block mb-1">
+                        Guardian / Emergency Phone
+                      </label>
+                      <input
+                        type="text"
+                        value={studentFormData.guardianPhone}
+                        onChange={(e) => setStudentFormData({ ...studentFormData, guardianPhone: e.target.value })}
+                        placeholder="+92 300 7654321"
+                        className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                      />
                     </div>
                   </div>
-                )}
+                </div>
 
                 {/* Auto-calculated Progress and Attendance Telemetry (Read-only) */}
                 {editingStudent && (
@@ -8357,6 +8139,12 @@ export default function AdminDashboard() {
                   <span className="text-ink-500">Student Name:</span>
                   <span className="font-bold text-ink-900">{createdCredentialsModal.name}</span>
                 </div>
+                {createdCredentialsModal.rollNumber && (
+                  <div className="flex justify-between">
+                    <span className="text-ink-500">Roll Number:</span>
+                    <span className="font-mono font-bold text-primary-900">{createdCredentialsModal.rollNumber}</span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="text-ink-500">Login Email:</span>
                   <span className="font-bold text-ink-900">{createdCredentialsModal.email}</span>

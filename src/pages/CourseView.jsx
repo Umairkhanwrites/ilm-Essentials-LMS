@@ -704,22 +704,22 @@ export default function CourseView() {
                       </p>
                     </div>
 
-                    {/* What you'll learn — synced strictly from public.courses.learning_objectives */}
+                    {/* Learning Objectives (synced strictly from PostgreSQL public.courses.learning_objectives) */}
                     {(() => {
-                      const outcomes =
+                      const objectives =
                         Array.isArray(course.learningObjectives) && course.learningObjectives.length > 0
                           ? course.learningObjectives
                           : Array.isArray(course.learningOutcomes) && course.learningOutcomes.length > 0
                           ? course.learningOutcomes
                           : [];
-                      if (outcomes.length === 0) return null;
+                      if (objectives.length === 0) return null;
                       return (
                         <div className="p-5 rounded-xl bg-sand-50 border border-sand-200">
                           <h4 className="font-heading text-base font-bold text-ink-900 mb-3">
-                            Learning Outcomes
+                            Learning Objectives
                           </h4>
                           <ul className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-sm text-ink-700">
-                            {outcomes.map((outcome, idx) => (
+                            {objectives.map((outcome, idx) => (
                               <li key={idx} className="flex items-start gap-2">
                                 <span className="text-primary-600 font-bold mt-0.5 shrink-0">✓</span>
                                 <span>{outcome}</span>

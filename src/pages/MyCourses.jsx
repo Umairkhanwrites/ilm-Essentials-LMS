@@ -148,8 +148,14 @@ export function MyCourses() {
         {/* Course Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredCourses.map((course, index) => {
-            const FormatIcon = formatIcons[course.format] || BookOpen;
-            const format = courseFormats[course.format];
+            const effectiveFormatKey =
+              course.enrollmentDeliveryMode === 'onsite'
+                ? 'on-site'
+                : course.enrollmentDeliveryMode === 'online'
+                ? 'live-online'
+                : course.format;
+            const FormatIcon = formatIcons[effectiveFormatKey] || formatIcons[course.format] || BookOpen;
+            const format = courseFormats[effectiveFormatKey] || courseFormats[course.format];
             const allCourseLessons = (course.modules || []).flatMap((m) => m.lessons || []);
             const nextAccessibleLesson = allCourseLessons.find((l) => !l.completed);
             const targetUrl = nextAccessibleLesson?.id

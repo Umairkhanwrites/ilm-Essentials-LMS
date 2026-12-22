@@ -75,6 +75,14 @@ serve(async (req) => {
       must_change_password,
       name,
       phone,
+      gender,
+      city,
+      country,
+      timezone,
+      date_of_birth,
+      cnic,
+      guardian_name,
+      guardian_phone,
       format,
       cohort_id,
       is_video_restricted,
@@ -229,21 +237,46 @@ serve(async (req) => {
         ? "hybrid"
         : format === "online" || format === "live-online"
         ? "online"
-        : (existingProfile?.format || "online");
+        : (existingProfile?.format ?? null);
 
-    const studentRow = {
+    const normalizedGender =
+      gender === "male" || gender === "female"
+        ? gender
+        : gender === "" || gender === null
+        ? null
+        : (existingProfile?.gender ?? null);
+
+    const cleanOptStr = (val: unknown, fallback: string | null = null) => {
+      if (val === undefined) return fallback;
+      const trimmed = String(val ?? "").trim();
+      return trimmed.length > 0 ? trimmed : null;
+    };
+
+    const studentRow: Record<string, unknown> = {
       id: targetAuthUser.id,
       email: cleanEmail || targetAuthUser.email,
       name: name || existingProfile?.name || "Student",
-      phone: phone ?? existingProfile?.phone ?? "+92 300 0000000",
+      phone: cleanOptStr(phone, existingProfile?.phone ?? null),
       role: existingProfile?.role || "student",
-      cohort_id: cohort_id || existingProfile?.cohort_id || "foundations_sem1",
+      cohort_id: cohort_id !== undefined ? (cohort_id || null) : (existingProfile?.cohort_id ?? null),
       format: normalizedFormat,
+      gender: normalizedGender,
+      city: cleanOptStr(city, existingProfile?.city ?? null),
+      country: cleanOptStr(country, existingProfile?.country ?? null),
+      timezone: cleanOptStr(timezone, existingProfile?.timezone ?? null),
+      date_of_birth: cleanOptStr(date_of_birth, existingProfile?.date_of_birth ?? null),
+      cnic: cleanOptStr(cnic, existingProfile?.cnic ?? null),
+      guardian_name: cleanOptStr(guardian_name, existingProfile?.guardian_name ?? null),
+      guardian_phone: cleanOptStr(guardian_phone, existingProfile?.guardian_phone ?? null),
       is_video_restricted:
         is_video_restricted !== undefined
           ? Boolean(is_video_restricted)
           : Boolean(existingProfile?.is_video_restricted ?? false),
     };
+
+    if (existingProfile?.roll_number) {
+      studentRow.roll_number = existingProfile.roll_number;
+    }
 
     const { data: student, error: stdErr } = await supabaseAdmin
       .from("students")

@@ -191,7 +191,7 @@ export function useSupabaseCourses() {
               )
             )
           ),
-          enrollments(id, student_id, cohort_id, pathway_id, status)
+          enrollments(id, student_id, cohort_id, pathway_id, status, delivery_mode)
         `)
         .order('id', { ascending: true });
 
@@ -271,7 +271,7 @@ export function useSupabaseStudents() {
         .from('students')
         .select(`
           *,
-          enrollments(id, course_id, pathway_id, cohort_id, status)
+          enrollments(id, course_id, pathway_id, cohort_id, status, delivery_mode)
         `)
         .eq('role', 'student')
         .order('name', { ascending: true });
@@ -2409,12 +2409,6 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
       if (sMatch) semNum = parseInt(sMatch[0], 10) || 1;
     }
 
-    const cleanObjectives = Array.isArray(courseData.learningObjectives)
-      ? courseData.learningObjectives.map((o) => String(o || '').trim()).filter(Boolean)
-      : Array.isArray(courseData.learning_objectives)
-      ? courseData.learning_objectives.map((o) => String(o || '').trim()).filter(Boolean)
-      : undefined;
-
     const coursePayload = {
       id: cleanId,
       pathway_id: pathwayId,
@@ -2427,7 +2421,11 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
       tuition_fee: tuitionFee,
       status,
       semester: semNum,
-      ...(cleanObjectives !== undefined ? { learning_objectives: cleanObjectives } : {}),
+      learning_objectives: Array.isArray(courseData.learningObjectives)
+        ? courseData.learningObjectives.map((o) => String(o || '').trim()).filter(Boolean)
+        : Array.isArray(courseData.learning_objectives)
+        ? courseData.learning_objectives.map((o) => String(o || '').trim()).filter(Boolean)
+        : [],
     };
 
     // 1. Upsert course record
@@ -2834,6 +2832,7 @@ export async function syncStudentEnrollmentsSupabase({
   pathwayId = 'foundations',
   cohortId = 'foundations_sem1',
   courseIds = [],
+  deliveryMode = 'online',
 }) {
   if (!isSupabaseConfigured || !UUID_REGEX.test(String(studentId || ''))) {
     return { success: false, error: 'Valid student UUID required' };
@@ -2844,6 +2843,8 @@ export async function syncStudentEnrollmentsSupabase({
       await supabase.from('enrollments').delete().eq('student_id', studentId);
       return { success: true, count: 0 };
     }
+
+    const normalizedMode = deliveryMode === 'onsite' || deliveryMode === 'on-site' ? 'onsite' : 'online';
 
     // Look up pathway_id for each course
     const { data: crsRows } = await supabase
@@ -2866,6 +2867,7 @@ export async function syncStudentEnrollmentsSupabase({
       course_id: cid,
       pathway_id: coursePathwayMap[cid] || pathwayId,
       cohort_id: cohortId || 'foundations_sem1',
+      delivery_mode: normalizedMode,
       status: 'active',
     }));
 
@@ -2876,6 +2878,126 @@ export async function syncStudentEnrollmentsSupabase({
     return { success: true, count: rows.length };
   } catch (err) {
     console.error('Failed to sync student enrollments in Supabase:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Mutation: Enroll an existing student into one or more courses under a pathway
+ * with an explicit course-level delivery mode ('online' | 'onsite').
+ * Additive (does NOT delete the student's enrollments in other courses/pathways).
+ */
+export async function enrollStudentCoursesSupabase({
+  studentId,
+  pathwayId,
+  courseIds = [],
+  cohortId = null,
+  deliveryMode = 'online',
+}) {
+  if (!isSupabaseConfigured || !UUID_REGEX.test(String(studentId || ''))) {
+    return { success: false, error: 'Valid student UUID required' };
+  }
+  const cleanCourseIds = Array.from(new Set((courseIds || []).filter(Boolean)));
+  if (cleanCourseIds.length === 0) {
+    return { success: false, error: 'At least one course must be selected' };
+  }
+  try {
+    const normalizedMode = deliveryMode === 'onsite' || deliveryMode === 'on-site' ? 'onsite' : 'online';
+
+    const { data: crsRows } = await supabase
+      .from('courses')
+      .select('id, pathway_id')
+      .in('id', cleanCourseIds);
+    const coursePathwayMap = {};
+    (crsRows || []).forEach((c) => {
+      coursePathwayMap[c.id] = c.pathway_id || pathwayId;
+    });
+
+    let resolvedCohortId = cohortId;
+    if (!resolvedCohortId) {
+      const targetPathway = pathwayId || coursePathwayMap[cleanCourseIds[0]] || 'foundations';
+      const { data: batchRow } = await supabase
+        .from('batches')
+        .select('id')
+        .eq('pathway_id', targetPathway)
+        .in('status', ['active', 'enrolling'])
+        .order('start_date', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (batchRow?.id) {
+        resolvedCohortId = batchRow.id;
+      } else {
+        const { data: anyBatch } = await supabase
+          .from('batches')
+          .select('id')
+          .in('status', ['active', 'enrolling'])
+          .limit(1)
+          .maybeSingle();
+        resolvedCohortId = anyBatch?.id || 'foundations_sem1';
+      }
+    }
+
+    const rows = cleanCourseIds.map((cid) => ({
+      student_id: studentId,
+      course_id: cid,
+      pathway_id: coursePathwayMap[cid] || pathwayId || 'foundations',
+      cohort_id: resolvedCohortId,
+      delivery_mode: normalizedMode,
+      status: 'active',
+    }));
+
+    const { data, error } = await supabase
+      .from('enrollments')
+      .upsert(rows, { onConflict: 'student_id,course_id,cohort_id' })
+      .select();
+    if (error) throw error;
+    return { success: true, enrollments: data || [], count: rows.length };
+  } catch (err) {
+    console.error('Failed to enroll student in courses:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Mutation: Update delivery_mode ('online' | 'onsite') for a specific enrollment row
+ */
+export async function updateEnrollmentDeliveryModeSupabase(enrollmentId, deliveryMode) {
+  if (!isSupabaseConfigured || !UUID_REGEX.test(String(enrollmentId || ''))) {
+    return { success: false, error: 'Valid enrollment UUID required' };
+  }
+  try {
+    const normalizedMode = deliveryMode === 'onsite' || deliveryMode === 'on-site' ? 'onsite' : 'online';
+    const { data, error } = await supabase
+      .from('enrollments')
+      .update({ delivery_mode: normalizedMode })
+      .eq('id', enrollmentId)
+      .select()
+      .single();
+    if (error) throw error;
+    return { success: true, enrollment: data };
+  } catch (err) {
+    console.error('Failed to update enrollment delivery mode:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Mutation: Remove a single course enrollment row
+ */
+export async function removeEnrollmentSupabase(enrollmentId) {
+  if (!isSupabaseConfigured || !UUID_REGEX.test(String(enrollmentId || ''))) {
+    return { success: false, error: 'Valid enrollment UUID required' };
+  }
+  try {
+    const { error } = await supabase
+      .from('enrollments')
+      .delete()
+      .eq('id', enrollmentId);
+    if (error) throw error;
+    return { success: true };
+  } catch (err) {
+    console.error('Failed to remove enrollment:', err);
     return { success: false, error: err.message };
   }
 }
@@ -2970,6 +3092,7 @@ export function useStudentEnrolledCourses(studentId = null) {
             course_id,
             pathway_id,
             cohort_id,
+            delivery_mode,
             status,
             course:courses(
               *,
@@ -3010,7 +3133,12 @@ export function useStudentEnrolledCourses(studentId = null) {
         if (!row.course || seen.has(row.course.id)) continue;
         seen.add(row.course.id);
         const norm = normalizeSupabaseCourse(row.course);
-        enriched.push(enrichCourseWithProgress(norm, doneSet));
+        enriched.push({
+          ...enrichCourseWithProgress(norm, doneSet),
+          enrollmentId: row.id,
+          enrollmentCohortId: row.cohort_id,
+          enrollmentDeliveryMode: row.delivery_mode || 'online',
+        });
       }
 
       enriched.sort((a, b) => String(a.id).localeCompare(String(b.id)));

@@ -369,14 +369,22 @@ export async function saveStudent(studentData) {
         ...(isExistingRecord ? { id: existing?.id || studentData.id } : {}),
         email: targetEmail,
         name: safeRecord.name,
-        phone: safeRecord.phone,
-        format: safeRecord.format,
+        phone: safeRecord.phone ?? '',
+        gender: safeRecord.gender ?? null,
+        city: safeRecord.city ?? null,
+        country: safeRecord.country ?? null,
+        timezone: safeRecord.timezone ?? null,
+        date_of_birth: safeRecord.date_of_birth ?? safeRecord.dateOfBirth ?? null,
+        cnic: safeRecord.cnic ?? null,
+        guardian_name: safeRecord.guardian_name ?? safeRecord.guardianName ?? null,
+        guardian_phone: safeRecord.guardian_phone ?? safeRecord.guardianPhone ?? null,
+        ...(safeRecord.format !== undefined ? { format: safeRecord.format } : {}),
+        ...(safeRecord.cohort_id !== undefined ? { cohort_id: safeRecord.cohort_id } : {}),
         must_change_password: Boolean(safeRecord.mustChangePassword),
         is_video_restricted: Boolean(safeRecord.isVideoRestricted),
         ...(!isExistingRecord
           ? {
               password,
-              cohort_id: safeRecord.cohort_id || (safeRecord.program?.includes('Foundation') ? 'foundations_sem1' : 'cohort_2026'),
             }
           : shouldResetExistingPassword
           ? {
@@ -396,7 +404,15 @@ export async function saveStudent(studentData) {
         uid = data.student.id;
         safeRecord.id = uid;
         safeRecord.uid = uid;
-        const reUpdated = updated.map((s) => (s.email === targetEmail ? { ...s, id: uid, uid } : s));
+        if (data.student.roll_number) {
+          safeRecord.roll_number = data.student.roll_number;
+          safeRecord.rollNumber = data.student.roll_number;
+        }
+        const reUpdated = updated.map((s) =>
+          s.email === targetEmail
+            ? { ...s, id: uid, uid, roll_number: data.student.roll_number || s.roll_number, rollNumber: data.student.roll_number || s.rollNumber }
+            : s
+        );
         localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(reUpdated));
       }
     } catch (provisionErr) {

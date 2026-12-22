@@ -66,10 +66,6 @@ import {
   saveCourse,
   getCourseDetailById,
   getAllCourses,
-  getAllStudents,
-  saveStudent,
-  getCourseEnrolledStudentIds,
-  generateTemporaryPassword,
   getAllPathways,
   savePathway,
 } from '../services/courseStorage';
@@ -77,7 +73,6 @@ import {
   saveCourseSupabase,
   savePathwaySupabase,
   useSupabaseCourses,
-  useSupabaseStudents,
   useSupabasePathways,
   useSupabaseInstructors,
 } from '../hooks/useSupabaseData';
@@ -237,9 +232,8 @@ export default function CreateCourse() {
   const [isExitModalOpen, setIsExitModalOpen] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
 
-  // Live Supabase hooks for Courses, Students, Pathways, and Faculty Instructors
+  // Live Supabase hooks for Courses, Pathways, and Faculty Instructors
   const { courses: sbCourses, hasLoaded: sbCoursesLoaded } = useSupabaseCourses();
-  const { students: sbStudents, hasLoaded: sbStudentsLoaded, refetch: refetchSbStudents } = useSupabaseStudents();
   const { pathways: sbPathways, hasLoaded: sbPathwaysLoaded, refetch: refetchSbPathways } = useSupabasePathways();
   const { instructors: sbInstructors, hasLoaded: sbInstructorsLoaded } = useSupabaseInstructors();
 
@@ -250,41 +244,7 @@ export default function CreateCourse() {
     return PRESET_INSTRUCTORS;
   }, [sbInstructors, sbInstructorsLoaded]);
 
-  // Student Enrollment State (Synced from PostgreSQL)
-  const [allStudents, setAllStudents] = useState(() => getAllStudents());
-  const [selectedStudentIds, setSelectedStudentIds] = useState([]);
   const [hasInitializedEditCourse, setHasInitializedEditCourse] = useState(false);
-
-  useEffect(() => {
-    if (sbStudentsLoaded && Array.isArray(sbStudents)) {
-      const mapped = sbStudents.map((s) => ({
-        id: s.id,
-        name: s.name,
-        email: s.email,
-        phone: s.phone || '',
-        format: s.format || 'online',
-        cohort_id: s.cohort_id,
-        program: s.cohort_id === 'foundations_sem1' ? 'Ilm Foundations' : 'Ilm Intensives',
-      }));
-      setAllStudents(mapped);
-      if (!isEditMode && selectedStudentIds.length === 0 && (queryCategory || 'foundations') === 'foundations') {
-        setSelectedStudentIds(mapped.filter((s) => s.cohort_id === 'foundations_sem1').map((s) => s.id));
-      }
-    }
-  }, [sbStudents, sbStudentsLoaded, isEditMode, queryCategory]);
-  const [studentSearchTerm, setStudentSearchTerm] = useState('');
-  const [isAddStudentOpen, setIsAddStudentOpen] = useState(false);
-  const [newStudentData, setNewStudentData] = useState({
-    name: '',
-    email: '',
-    phone: '',
-    password: generateTemporaryPassword(),
-    mustChangePassword: true,
-    format: 'online',
-    program: 'Ilm Foundations',
-    semester: 'Semester 1',
-    feeStatus: 'Paid',
-  });
 
   // Downloadable Handouts & Reading Materials State
   const [isAddResourceOpen, setIsAddResourceOpen] = useState(false);
@@ -550,17 +510,15 @@ export default function CreateCourse() {
         fee: isFoundations ? 'Ilm Foundations' : (existing.fee || 'PKR 30,000'),
         capacity: existing.capacity || (isFoundations ? 150 : 100),
         status: existing.status || 'Active',
-        learningObjectives: Array.isArray(sbMatch?.learningObjectives)
-          ? sbMatch.learningObjectives
-          : existing.learningObjectives || existing.learningOutcomes || [],
+        learningObjectives: Array.isArray(existing.learningObjectives) && existing.learningObjectives.length > 0
+          ? existing.learningObjectives
+          : Array.isArray(existing.learning_objectives)
+          ? existing.learning_objectives
+          : [],
         resources: existing.resources || [],
         modules: existing.modules || [],
       });
 
-      const existingStudentIds = Array.isArray(sbMatch?.enrolledStudentIds)
-        ? sbMatch.enrolledStudentIds
-        : getCourseEnrolledStudentIds(id, existing.category);
-      setSelectedStudentIds(existingStudentIds || []);
       setHasInitializedEditCourse(true);
     }
   }, [isEditMode, id, sbCourses, sbCoursesLoaded, facultyChoices, hasInitializedEditCourse, todayStr, defaultEndStr]);
@@ -591,17 +549,7 @@ export default function CreateCourse() {
         capacity: prev.capacity || 100,
       };
     });
-
-    // Auto-select students matching this pathway's program name
-    if (isMultiSem || selectedPathway.slug === 'foundations') {
-      const matchingIds = allStudents
-        .filter((s) => s.program.toLowerCase().includes(selectedPathway.name.toLowerCase()) || (selectedPathway.slug === 'foundations' && s.program.includes('Foundations')))
-        .map((s) => s.id);
-      if (matchingIds.length > 0) {
-        setSelectedStudentIds((prev) => (prev.length === 0 ? matchingIds : prev));
-      }
-    }
-  }, [formData.category, pathways, allStudents]);
+  }, [formData.category, pathways]);
 
   // Warn on browser tab close when dirty
   useEffect(() => {
@@ -666,81 +614,6 @@ export default function CreateCourse() {
       endTime: preset.endTime,
       scheduleNotes: preset.label,
     }));
-  };
-
-  // Student Roster Filtering & Enrollment Handlers
-  const filteredStudentsList = useMemo(() => {
-    if (!studentSearchTerm.trim()) return allStudents;
-    const term = studentSearchTerm.toLowerCase();
-    return allStudents.filter(
-      (s) =>
-        s.name.toLowerCase().includes(term) ||
-        s.email.toLowerCase().includes(term) ||
-        (s.program && s.program.toLowerCase().includes(term))
-    );
-  }, [allStudents, studentSearchTerm]);
-
-  const handleToggleStudentEnrollment = (studentId) => {
-    setIsDirty(true);
-    setSelectedStudentIds((prev) => {
-      const exists = prev.includes(studentId);
-      const updated = exists ? prev.filter((sId) => sId !== studentId) : [...prev, studentId];
-      setFormData((f) => ({
-        ...f,
-        capacity: Math.max(Number(f.capacity) || 100, updated.length + 10),
-      }));
-      return updated;
-    });
-  };
-
-  const handleSelectAllStudents = () => {
-    setIsDirty(true);
-    const visibleIds = filteredStudentsList.map((s) => s.id);
-    setSelectedStudentIds((prev) => {
-      const set = new Set([...prev, ...visibleIds]);
-      const updated = Array.from(set);
-      setFormData((f) => ({
-        ...f,
-        capacity: Math.max(Number(f.capacity) || 100, updated.length + 10),
-      }));
-      return updated;
-    });
-  };
-
-  const handleDeselectAllStudents = () => {
-    setIsDirty(true);
-    const visibleIds = new Set(filteredStudentsList.map((s) => s.id));
-    setSelectedStudentIds((prev) => prev.filter((sId) => !visibleIds.has(sId)));
-  };
-
-  const handleAddNewStudentToCourse = async (e) => {
-    e.preventDefault();
-    if (!newStudentData.name.trim() || !newStudentData.email.trim()) {
-      alert('Please enter student full name and email.');
-      return;
-    }
-    const created = await saveStudent({
-      ...newStudentData,
-      cohort_id: formData.category === 'foundations' ? 'foundations_sem1' : 'cohort_2026',
-      program: formData.category === 'foundations' ? 'Ilm Foundations' : 'Ilm Intensives',
-      semester: formData.semester || 'Semester 1',
-    });
-    if (refetchSbStudents) await refetchSbStudents();
-    setAllStudents((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
-    setSelectedStudentIds((prev) => Array.from(new Set([...prev, created.id])));
-    setIsDirty(true);
-    setIsAddStudentOpen(false);
-    setNewStudentData({
-      name: '',
-      email: '',
-      phone: '',
-      password: generateTemporaryPassword(),
-      mustChangePassword: true,
-      format: 'online',
-      program: 'Ilm Foundations',
-      semester: 'Semester 1',
-      feeStatus: 'Paid',
-    });
   };
 
   // Step Validation
@@ -1276,10 +1149,7 @@ export default function CreateCourse() {
             ? (selectedPathway?.name || `PKR ${Number(semesterFeeVal).toLocaleString()}`)
             : (formData.fee?.startsWith('PKR') ? formData.fee : `PKR ${formData.fee}`)),
       semester_fee: isMultiSem ? Number(semesterFeeVal) : null,
-      // Auto-enrollment rule: Student roster selection
-      enrolledStudentIds: selectedStudentIds,
-      enrolledCount: selectedStudentIds.length,
-      capacity: Math.max(Number(formData.capacity) || (isFoundations ? 150 : 100), selectedStudentIds.length + 10),
+      capacity: Number(formData.capacity) || (isFoundations ? 150 : 100),
       status: statusOverride || formData.status,
       startDate: formData.startDate,
       endDate: formData.endDate,
@@ -2157,153 +2027,6 @@ export default function CreateCourse() {
                     </div>
                   </div>
 
-                {/* INTERACTIVE STUDENT ROSTER ENROLLMENT (Requirement 1 & 2) */}
-                <div className="p-5 rounded-2xl bg-white border border-sand-300 space-y-4 shadow-xs">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-sand-200 pb-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <Users size={17} className="text-primary-700" />
-                        <h3 className="text-sm font-bold text-ink-900 uppercase tracking-wider">
-                          Course Student Enrollment Roster
-                        </h3>
-                      </div>
-                      <p className="text-xs text-ink-500 mt-0.5">
-                        {formData.category === 'foundations'
-                          ? 'Foundations cohort students are automatically selected below. You can deselect anyone or add new students directly.'
-                          : 'Select which students to enroll into this course, or add a new student to the roster.'}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-xs font-bold px-3 py-1.5 rounded-xl bg-emerald-100 text-emerald-900 border border-emerald-200 flex items-center gap-1.5">
-                        <UserCheck size={14} className="text-emerald-700" />
-                        <span>{selectedStudentIds.length} Enrolled</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setIsAddStudentOpen(true)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
-                      >
-                        <UserPlus size={13} />
-                        <span>Add Student</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Search and Bulk Select Tools */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="relative flex-1 max-w-sm">
-                      <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
-                      <input
-                        type="text"
-                        value={studentSearchTerm}
-                        onChange={(e) => setStudentSearchTerm(e.target.value)}
-                        placeholder="Filter by name, email, or track..."
-                        className="w-full pl-8 pr-3 py-2 border border-sand-200 rounded-xl text-xs bg-sand-50/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20"
-                      />
-                    </div>
-
-                    <div className="flex items-center gap-2 text-xs">
-                      <button
-                        type="button"
-                        onClick={handleSelectAllStudents}
-                        className="px-2.5 py-1 rounded-lg border border-sand-200 hover:bg-sand-50 text-ink-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <CheckSquare size={12} className="text-primary-700" />
-                        Select All
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleDeselectAllStudents}
-                        className="px-2.5 py-1 rounded-lg border border-sand-200 hover:bg-sand-50 text-ink-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Square size={12} className="text-ink-400" />
-                        Deselect All
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Student Table */}
-                  <div className="overflow-x-auto rounded-xl border border-sand-200 max-h-80 overflow-y-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-sand-100/80 text-ink-700 uppercase font-bold sticky top-0 z-10 border-b border-sand-200">
-                        <tr>
-                          <th className="py-2.5 px-3 w-10 text-center">Enroll</th>
-                          <th className="py-2.5 px-3">Student Name</th>
-                          <th className="py-2.5 px-3">Registered Program</th>
-                          <th className="py-2.5 px-3">Mode</th>
-                          <th className="py-2.5 px-3">Fee Status</th>
-                          <th className="py-2.5 px-3 text-right">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-sand-100">
-                        {filteredStudentsList.length === 0 ? (
-                          <tr>
-                            <td colSpan={6} className="py-8 text-center text-ink-400">
-                              No students found matching your search.
-                            </td>
-                          </tr>
-                        ) : (
-                          filteredStudentsList.map((std) => {
-                            const isEnrolled = selectedStudentIds.includes(std.id);
-                            return (
-                              <tr
-                                key={std.id}
-                                onClick={() => handleToggleStudentEnrollment(std.id)}
-                                className={`transition-colors cursor-pointer select-none ${
-                                  isEnrolled ? 'bg-emerald-50/30 hover:bg-emerald-50/50' : 'hover:bg-sand-50/60 opacity-60'
-                                }`}
-                              >
-                                <td className="py-2.5 px-3 text-center">
-                                  <input
-                                    type="checkbox"
-                                    checked={isEnrolled}
-                                    onChange={() => {}} // handled by row onClick
-                                    className="h-4 w-4 rounded text-primary-700 focus:ring-primary-500 cursor-pointer"
-                                  />
-                                </td>
-                                <td className="py-2.5 px-3">
-                                  <div className="font-bold text-ink-900">{std.name}</div>
-                                  <div className="text-[11px] text-ink-500">{std.email}</div>
-                                </td>
-                                <td className="py-2.5 px-3">
-                                  <span className="font-medium text-ink-800">{std.program}</span>
-                                  <span className="block text-[10px] text-ink-400">{std.semester || 'Cohort 2026'}</span>
-                                </td>
-                                <td className="py-2.5 px-3 capitalize text-ink-700">
-                                  {std.format || 'Online'}
-                                </td>
-                                <td className="py-2.5 px-3">
-                                  <span
-                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                      std.feeStatus === 'Paid'
-                                        ? 'bg-emerald-100 text-emerald-800'
-                                        : 'bg-amber-100 text-amber-800'
-                                    }`}
-                                  >
-                                    {std.feeStatus || 'Paid'}
-                                  </span>
-                                </td>
-                                <td className="py-2.5 px-3 text-right">
-                                  <span
-                                    className={`px-2.5 py-1 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${
-                                      isEnrolled
-                                        ? 'bg-emerald-600 text-white'
-                                        : 'bg-sand-200 text-ink-600'
-                                    }`}
-                                  >
-                                    {isEnrolled ? '✓ Enrolled' : 'Excluded'}
-                                  </span>
-                                </td>
-                              </tr>
-                            );
-                          })
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
                 <div>
                   <label className="block text-xs font-bold uppercase tracking-wider text-ink-700 mb-1.5">
                     Publication Status
@@ -2513,18 +2236,24 @@ export default function CreateCourse() {
                                     </div>
 
                                     <div className="flex items-center gap-2 self-end sm:self-auto">
-                                      <select
-                                        value={lesson.type}
-                                        onChange={(e) =>
-                                          handleLessonFieldChange(modIdx, lesIdx, 'type', e.target.value)
-                                        }
-                                        className="px-2 py-1 rounded-md border border-sand-200/80 hover:border-sand-300 bg-transparent text-xs font-medium text-ink-600 focus:outline-none focus:border-primary-500 transition-colors cursor-pointer"
-                                      >
-                                        <option value="video">Video</option>
-                                        <option value="reading">Reading</option>
-                                        <option value="assessment">Quiz</option>
-                                        <option value="assignment">Assignment</option>
-                                      </select>
+                                      <div className="relative">
+                                        <select
+                                          value={lesson.type}
+                                          onChange={(e) =>
+                                            handleLessonFieldChange(modIdx, lesIdx, 'type', e.target.value)
+                                          }
+                                          className="appearance-none pl-2.5 pr-7 py-1 rounded-md border border-sand-200 bg-white hover:border-sand-300 text-xs font-medium text-ink-700 focus:outline-none focus:border-primary-600 transition-colors cursor-pointer"
+                                        >
+                                          <option value="video">Video</option>
+                                          <option value="reading">Reading</option>
+                                          <option value="assessment">Quiz</option>
+                                          <option value="assignment">Assignment</option>
+                                        </select>
+                                        <ChevronDown
+                                          size={12}
+                                          className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-ink-400"
+                                        />
+                                      </div>
 
                                       <input
                                         type="text"
@@ -3121,9 +2850,9 @@ export default function CreateCourse() {
                         </span>
                       </div>
                       <div>
-                        <span className="text-[10px] text-ink-400 block font-bold uppercase">ENROLLED COHORT</span>
+                        <span className="text-[10px] text-ink-400 block font-bold uppercase">CAPACITY</span>
                         <span className="font-bold text-emerald-800 text-sm">
-                          {selectedStudentIds.length} Students ({formData.capacity} Seats)
+                          {formData.capacity} Seats
                         </span>
                       </div>
                     </div>
@@ -3314,132 +3043,6 @@ export default function CreateCourse() {
                     Cancel, Keep Editing
                   </button>
                 </div>
-              </motion.div>
-            </div>
-          )}
-
-          {/* Quick Add Student Modal */}
-          {isAddStudentOpen && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                className="bg-white rounded-2xl max-w-md w-full border border-sand-200 p-6 shadow-elevated space-y-4"
-              >
-                <div className="flex items-center justify-between border-b border-sand-200 pb-3">
-                  <div className="flex items-center gap-2 text-primary-950 font-bold text-base">
-                    <UserPlus size={18} className="text-primary-700" />
-                    <span>Add New Student to Roster</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsAddStudentOpen(false)}
-                    className="p-1 rounded-lg text-ink-400 hover:text-ink-800 cursor-pointer"
-                  >
-                    <X size={16} />
-                  </button>
-                </div>
-
-                <form onSubmit={handleAddNewStudentToCourse} className="space-y-3.5">
-                  <div>
-                    <label className="block text-xs font-bold uppercase tracking-wider text-ink-700 mb-1">
-                      Student Full Name *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={newStudentData.name}
-                      onChange={(e) => setNewStudentData({ ...newStudentData, name: e.target.value })}
-                      placeholder="e.g. Ibrahim Qasim"
-                      className="w-full px-3.5 py-2.5 border border-sand-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/20"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold uppercase tracking-wider text-ink-700 mb-1">
-                      Email Address *
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      value={newStudentData.email}
-                      onChange={(e) => setNewStudentData({ ...newStudentData, email: e.target.value })}
-                      placeholder="ibrahim.q@example.com"
-                      className="w-full px-3.5 py-2.5 border border-sand-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/20"
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-bold uppercase tracking-wider text-ink-700">
-                        Temporary Password
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => setNewStudentData({ ...newStudentData, password: generateTemporaryPassword() })}
-                        className="text-[11px] font-bold text-primary-800 hover:underline"
-                      >
-                        Generate Random
-                      </button>
-                    </div>
-                    <input
-                      type="text"
-                      required
-                      value={newStudentData.password || ''}
-                      onChange={(e) => setNewStudentData({ ...newStudentData, password: e.target.value })}
-                      placeholder="e.g. Ilm#2026!9a"
-                      className="w-full px-3.5 py-2 border border-sand-300 rounded-xl text-xs font-bold text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold uppercase tracking-wider text-ink-700 mb-1">
-                        Attendance Mode
-                      </label>
-                      <select
-                        value={newStudentData.format}
-                        onChange={(e) => setNewStudentData({ ...newStudentData, format: e.target.value })}
-                        className="w-full px-3 py-2.5 border border-sand-300 rounded-xl text-xs bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20"
-                      >
-                        <option value="online">Online</option>
-                        <option value="onsite">Onsite</option>
-                        <option value="hybrid">Hybrid</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold uppercase tracking-wider text-ink-700 mb-1">
-                        Fee Status
-                      </label>
-                      <select
-                        value={newStudentData.feeStatus}
-                        onChange={(e) => setNewStudentData({ ...newStudentData, feeStatus: e.target.value })}
-                        className="w-full px-3 py-2.5 border border-sand-300 rounded-xl text-xs bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20"
-                      >
-                        <option value="Paid">Paid</option>
-                        <option value="Pending">Pending</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="pt-2 flex items-center justify-end gap-2 border-t border-sand-200">
-                    <button
-                      type="button"
-                      onClick={() => setIsAddStudentOpen(false)}
-                      className="px-4 py-2 rounded-xl text-xs font-bold text-ink-600 hover:bg-sand-100 transition-colors cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      className="px-5 py-2.5 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
-                    >
-                      Add &amp; Enroll in Course
-                    </button>
-                  </div>
-                </form>
               </motion.div>
             </div>
           )}

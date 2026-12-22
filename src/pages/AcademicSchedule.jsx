@@ -41,24 +41,46 @@ export default function AcademicSchedule() {
   );
 
   const slots = useMemo(() => {
-    const enrolledIds = new Set(enrolledCourses.map((c) => c.id));
+    if (!Array.isArray(enrolledCourses) || enrolledCourses.length === 0) {
+      return [];
+    }
+    const enrolledByCourseId = new Map(
+      enrolledCourses.map((c) => [c.id, c])
+    );
     return (sbSchedule || [])
       .filter((s) => s.status !== 'cancelled')
-      .filter((s) => enrolledIds.size === 0 || enrolledIds.has(s.course_id))
-      .map((s) => ({
-        id: s.id,
-        courseId: s.course_id,
-        courseTitle: s.course?.title || 'Scheduled Class',
-        instructorName: s.instructor?.name || 'Faculty Scholar',
-        dayOfWeek: s.day_of_week,
-        startTime: (s.start_time || '').slice(0, 5),
-        endTime: (s.end_time || '').slice(0, 5),
-        modality: s.modality || 'online_meet',
-        meetLink: s.meet_link || '',
-        campusRoom: s.campus_room || '',
-        topic: s.topic || '',
-        status: s.status || 'active',
-      }));
+      .filter((s) => {
+        const enrolledCourse = enrolledByCourseId.get(s.course_id);
+        if (!enrolledCourse) return false;
+        const groupMode = enrolledCourse.enrollmentDeliveryMode;
+        const slotModality = (s.modality || 'hybrid').toLowerCase();
+        if (slotModality === 'hybrid' || !groupMode) return true;
+        if (groupMode === 'onsite') return slotModality.includes('onsite');
+        return slotModality.includes('online');
+      })
+      .map((s) => {
+        const enrolledCourse = enrolledByCourseId.get(s.course_id);
+        const groupMode = enrolledCourse?.enrollmentDeliveryMode || null;
+        return {
+          id: s.id,
+          courseId: s.course_id,
+          courseTitle: s.course?.title || 'Scheduled Class',
+          instructorName: s.instructor?.name || 'Faculty Scholar',
+          dayOfWeek: s.day_of_week,
+          startTime: (s.start_time || '').slice(0, 5),
+          endTime: (s.end_time || '').slice(0, 5),
+          modality:
+            groupMode === 'onsite'
+              ? 'onsite_campus'
+              : groupMode === 'online'
+              ? 'online_meet'
+              : (s.modality || 'online_meet'),
+          meetLink: s.meet_link || '',
+          campusRoom: s.campus_room || '',
+          topic: s.topic || '',
+          status: s.status || 'active',
+        };
+      });
   }, [sbSchedule, enrolledCourses]);
 
   const [selectedModality, setSelectedModality] = useState('all');
