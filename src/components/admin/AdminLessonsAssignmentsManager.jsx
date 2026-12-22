@@ -29,6 +29,7 @@ import {
   saveAssignmentSupabase,
   deleteAssignmentSupabase,
   gradeAssignmentSubmissionSupabase,
+  purgeSubmissionFileSupabase,
   resolveAssignmentFileUrl,
   uploadAssignmentPromptFileSupabase,
 } from '../../hooks/useSupabaseData';
@@ -500,6 +501,28 @@ export default function AdminLessonsAssignmentsManager({
   const handleOpenFile = async (urlOrPath) => {
     const resolved = await resolveAssignmentFileUrl(urlOrPath);
     if (resolved) window.open(resolved, '_blank', 'noopener,noreferrer');
+  };
+
+  const handlePurgeSubmissionFile = async (sub) => {
+    if (!window.confirm(`Remove the uploaded file for ${sub.student?.name || 'this student'}? Their grade and feedback will remain saved.`)) {
+      return;
+    }
+    const res = await purgeSubmissionFileSupabase(sub.id, sub.attachment_url);
+    if (res.success) {
+      await refetchAssignments();
+      setReviewingAssignment((prev) => {
+        if (!prev) return null;
+        return {
+          ...prev,
+          submissions: (prev.submissions || []).map((s) =>
+            s.id === sub.id
+              ? { ...s, attachment_url: null, attachment_name: null, file_purged_at: new Date().toISOString() }
+              : s
+          ),
+        };
+      });
+      showToast('Submission file removed to free storage.');
+    }
   };
 
   const handleGradeSave = async (sub, status = 'graded') => {
@@ -1292,7 +1315,7 @@ export default function AdminLessonsAssignmentsManager({
                   Submissions: {reviewingAssignment.title}
                 </h3>
                 <p className="text-xs text-ink-500">
-                  {reviewingAssignment.course?.title} &bull; Due {formatDate(reviewingAssignment.due_date)}
+                  {reviewingAssignment.course?.title} &bull; Due {formatDate(reviewingAssignment.due_date)} &bull; Files auto-clean 60 days after grading
                 </p>
               </div>
               <button
@@ -1345,16 +1368,30 @@ export default function AdminLessonsAssignmentsManager({
                         </div>
                       )}
 
-                      {sub.attachment_url && (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenFile(sub.attachment_url)}
-                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-800 hover:underline cursor-pointer"
-                        >
-                          <ExternalLink size={12} />
-                          <span>Open Attachment ({sub.attachment_name || 'File'})</span>
-                        </button>
-                      )}
+                      {sub.attachment_url ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenFile(sub.attachment_url)}
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-800 hover:underline cursor-pointer"
+                          >
+                            <ExternalLink size={12} />
+                            <span>Open Attachment ({sub.attachment_name || 'File'})</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handlePurgeSubmissionFile(sub)}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 hover:underline cursor-pointer"
+                            title="Delete file from server storage while keeping grade and feedback"
+                          >
+                            <Trash2 size={11} /> Remove File
+                          </button>
+                        </div>
+                      ) : sub.file_purged_at ? (
+                        <p className="text-[11px] text-ink-400 italic">
+                          Uploaded file removed on {formatDate(sub.file_purged_at)} (grade &amp; feedback preserved).
+                        </p>
+                      ) : null}
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                         <input

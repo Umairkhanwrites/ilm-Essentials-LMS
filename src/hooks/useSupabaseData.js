@@ -3633,6 +3633,7 @@ export async function submitAssignmentSupabase({
     let finalAttachmentUrl = (attachmentLink || '').trim() || null;
     let finalAttachmentName = finalAttachmentUrl ? 'Attached Link' : null;
 
+    let oldStoragePath = null;
     if (typeof File !== 'undefined' && file instanceof File) {
       const limitMb = Number(maxFileSizeMb) || 5;
       if (file.size > limitMb * 1024 * 1024) {
@@ -3641,6 +3642,21 @@ export async function submitAssignmentSupabase({
           error: `File exceeds the ${limitMb} MB upload limit (your file is ${(file.size / (1024 * 1024)).toFixed(1)} MB).`,
         };
       }
+
+      // Check for an existing storage file so we can delete the old version after uploading the new one
+      try {
+        const { data: existingSub } = await supabase
+          .from('assignment_submissions')
+          .select('attachment_url')
+          .eq('assignment_id', assignmentId)
+          .eq('student_id', studentId)
+          .maybeSingle();
+        const prevUrl = existingSub?.attachment_url;
+        if (prevUrl && !prevUrl.startsWith('http://') && !prevUrl.startsWith('https://')) {
+          oldStoragePath = prevUrl;
+        }
+      } catch (_) {}
+
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
       const filePath = `${studentId}/${assignmentId}_${Date.now()}_${safeName}`;
       const { error: uploadErr } = await supabase.storage
@@ -3649,6 +3665,11 @@ export async function submitAssignmentSupabase({
       if (uploadErr) throw uploadErr;
       finalAttachmentUrl = filePath;
       finalAttachmentName = file.name;
+
+      // Clean up replaced previous file so duplicate drafts don't consume storage
+      if (oldStoragePath && oldStoragePath !== filePath) {
+        await supabase.storage.from('assignment_uploads').remove([oldStoragePath]).catch(() => {});
+      }
     }
 
     const { data, error } = await supabase
@@ -3719,6 +3740,35 @@ export async function gradeAssignmentSubmissionSupabase({
     return { success: true, data };
   } catch (err) {
     console.error('Failed to grade assignment submission:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Admin Mutation: Manually remove a student's uploaded attachment file from storage while keeping grade & feedback
+ */
+export async function purgeSubmissionFileSupabase(submissionId, storagePath = null) {
+  if (!isSupabaseConfigured || !UUID_REGEX.test(String(submissionId || ''))) {
+    return { success: false, error: 'Valid submission UUID required' };
+  }
+  try {
+    if (storagePath && !String(storagePath).startsWith('http://') && !String(storagePath).startsWith('https://')) {
+      await supabase.storage.from('assignment_uploads').remove([storagePath]).catch(() => {});
+    }
+    const { data, error } = await supabase
+      .from('assignment_submissions')
+      .update({
+        attachment_url: null,
+        attachment_name: null,
+        file_purged_at: new Date().toISOString(),
+      })
+      .eq('id', submissionId)
+      .select()
+      .single();
+    if (error) throw error;
+    return { success: true, data };
+  } catch (err) {
+    console.error('Failed to purge submission file:', err);
     return { success: false, error: err.message };
   }
 }
