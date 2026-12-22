@@ -29,6 +29,7 @@ import {
   CheckCircle2,
   Award,
   Link as LinkIcon,
+  Download,
 } from 'lucide-react';
 import { DEFAULT_BUNNY_VIDEO_URL } from '../../data/mockData';
 import {
@@ -277,13 +278,39 @@ export default function MediaPlayer({
 
   // ---- 3. COURSE ASSIGNMENT SUBMISSION CANVAS ----
   if (lessonType === 'assignment') {
+    const submissionMode = currentLesson?.assignmentSubmissionMode || 'both';
+    const maxFileSizeMb = Number(currentLesson?.assignmentMaxFileSizeMb) || 5;
+    const allowWritten = submissionMode === 'written' || submissionMode === 'both';
+    const allowFile = submissionMode === 'file' || submissionMode === 'both';
+
+    const handleStudentFilePick = (e) => {
+      const f = e.target.files?.[0];
+      setAsgMsg('');
+      if (!f) return;
+      if (f.size > maxFileSizeMb * 1024 * 1024) {
+        setAsgMsg(
+          `File exceeds the ${maxFileSizeMb} MB limit (selected file is ${(f.size / (1024 * 1024)).toFixed(1)} MB).`
+        );
+        return;
+      }
+      setAsgFile(f);
+    };
+
     const handleInlineSubmit = async (e) => {
       e.preventDefault();
       if (!currentLesson?.assignmentId || !user?.id) {
         setAsgMsg('Please save this course first so the assignment is published.');
         return;
       }
-      if (!asgText.trim() && !asgLink.trim() && !asgFile) {
+      if (submissionMode === 'written' && !asgText.trim()) {
+        setAsgMsg('Please enter your written answer before submitting.');
+        return;
+      }
+      if (submissionMode === 'file' && !asgFile && !asgLink.trim() && !asgSubmission?.attachment_url) {
+        setAsgMsg('Please attach a file or paste a link before submitting.');
+        return;
+      }
+      if (submissionMode === 'both' && !asgText.trim() && !asgLink.trim() && !asgFile) {
         setAsgMsg('Please enter a written response, paste a link, or attach a file.');
         return;
       }
@@ -294,9 +321,10 @@ export default function MediaPlayer({
         studentId: user.id,
         courseId,
         lessonId: currentLesson.id,
-        submissionText: asgText,
-        attachmentLink: asgLink,
-        file: asgFile,
+        submissionText: allowWritten ? asgText : '',
+        attachmentLink: allowFile ? asgLink : '',
+        file: allowFile ? asgFile : null,
+        maxFileSizeMb,
       });
       setAsgSubmitting(false);
       if (!res.success) {
@@ -311,9 +339,9 @@ export default function MediaPlayer({
       }
     };
 
-    const handleViewSubmittedFile = async () => {
-      if (!asgSubmission?.attachment_url) return;
-      const url = await resolveAssignmentFileUrl(asgSubmission.attachment_url);
+    const handleDownloadFile = async (urlOrPath) => {
+      if (!urlOrPath) return;
+      const url = await resolveAssignmentFileUrl(urlOrPath);
       if (url) window.open(url, '_blank', 'noopener,noreferrer');
     };
 
@@ -345,6 +373,18 @@ export default function MediaPlayer({
               {currentLesson.assignmentInstructions}
             </p>
           )}
+          {currentLesson?.assignmentAttachmentUrl && (
+            <div className="mt-3 pt-3 border-t border-white/15">
+              <button
+                type="button"
+                onClick={() => handleDownloadFile(currentLesson.assignmentAttachmentUrl)}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold transition-colors cursor-pointer"
+              >
+                <Download size={14} />
+                <span>Download Assignment File: {currentLesson.assignmentAttachmentName || 'Worksheet'}</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Body: Status & Submission Form */}
@@ -361,7 +401,7 @@ export default function MediaPlayer({
               {asgSubmission.attachment_url && (
                 <button
                   type="button"
-                  onClick={handleViewSubmittedFile}
+                  onClick={() => handleDownloadFile(asgSubmission.attachment_url)}
                   className="inline-flex items-center gap-1 font-semibold text-emerald-800 hover:underline cursor-pointer"
                 >
                   <ExternalLink size={12} /> View Submitted File
@@ -378,56 +418,66 @@ export default function MediaPlayer({
           )}
 
           <form onSubmit={handleInlineSubmit} className="space-y-3.5">
-            <div>
-              <label className="block text-xs font-semibold text-ink-800 mb-1">
-                Your Answer / Written Submission
-              </label>
-              <textarea
-                rows={4}
-                value={asgText}
-                onChange={(e) => setAsgText(e.target.value)}
-                placeholder="Write your response or notes for your instructor..."
-                className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-700"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {allowWritten && (
               <div>
                 <label className="block text-xs font-semibold text-ink-800 mb-1">
-                  Link (Google Doc / Drive — optional)
+                  Your Answer / Written Submission {submissionMode === 'written' ? '*' : ''}
                 </label>
-                <div className="relative">
-                  <LinkIcon size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
-                  <input
-                    type="url"
-                    value={asgLink}
-                    onChange={(e) => setAsgLink(e.target.value)}
-                    placeholder="https://..."
-                    className="w-full rounded-xl border border-sand-300 pl-8 pr-3 py-2 text-xs text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-600/20"
-                  />
+                <textarea
+                  rows={4}
+                  value={asgText}
+                  onChange={(e) => setAsgText(e.target.value)}
+                  placeholder="Write your response or notes for your instructor..."
+                  className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-700"
+                />
+              </div>
+            )}
+
+            {allowFile && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-ink-800 mb-1">
+                    External Link (Google Doc / Drive — optional)
+                  </label>
+                  <div className="relative">
+                    <LinkIcon size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
+                    <input
+                      type="url"
+                      value={asgLink}
+                      onChange={(e) => setAsgLink(e.target.value)}
+                      placeholder="https://..."
+                      className="w-full rounded-xl border border-sand-300 pl-8 pr-3 py-2 text-xs text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-600/20"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-ink-800 mb-1">
+                    Upload File (Max {maxFileSizeMb} MB) {submissionMode === 'file' ? '*' : ''}
+                  </label>
+                  <label className="flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-dashed border-sand-300 bg-sand-50 hover:bg-sand-100 transition-colors cursor-pointer text-xs text-ink-700">
+                    <UploadCloud size={14} className="text-primary-800 shrink-0" />
+                    <span className="truncate">
+                      {asgFile ? `${asgFile.name} (${(asgFile.size / 1024).toFixed(0)} KB)` : `Choose file (Max ${maxFileSizeMb} MB)`}
+                    </span>
+                    <input
+                      type="file"
+                      className="hidden"
+                      onChange={handleStudentFilePick}
+                    />
+                  </label>
                 </div>
               </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-ink-800 mb-1">
-                  Upload File (optional)
-                </label>
-                <label className="flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-dashed border-sand-300 bg-sand-50 hover:bg-sand-100 transition-colors cursor-pointer text-xs text-ink-700">
-                  <UploadCloud size={14} className="text-primary-800 shrink-0" />
-                  <span className="truncate">
-                    {asgFile ? asgFile.name : 'Choose PDF, DOCX, or image'}
-                  </span>
-                  <input
-                    type="file"
-                    className="hidden"
-                    onChange={(e) => setAsgFile(e.target.files?.[0] || null)}
-                  />
-                </label>
-              </div>
-            </div>
+            )}
 
             {asgMsg && (
-              <p className="text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-lg">
+              <p
+                className={`text-xs font-medium px-3 py-2 rounded-lg border ${
+                  asgMsg.includes('submitted')
+                    ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                    : 'text-red-700 bg-red-50 border-red-200'
+                }`}
+              >
                 {asgMsg}
               </p>
             )}

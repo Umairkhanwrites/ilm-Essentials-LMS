@@ -14,6 +14,7 @@ import {
   AlertCircle,
   Link as LinkIcon,
   ClipboardList,
+  Download,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -67,7 +68,20 @@ export default function PendingAssignments({ isOpen, onClose }) {
   const handleConfirmSubmit = async (e) => {
     e.preventDefault();
     if (!activeAssignment || !user?.id) return;
-    if (!submissionText.trim() && !attachmentLink.trim() && !selectedFile) {
+    const mode = activeAssignment.submissionMode || 'both';
+    const maxMb = Number(activeAssignment.maxFileSizeMb) || 5;
+    const allowWritten = mode === 'written' || mode === 'both';
+    const allowFile = mode === 'file' || mode === 'both';
+
+    if (mode === 'written' && !submissionText.trim()) {
+      setErrorMsg('Please enter your written answer before submitting.');
+      return;
+    }
+    if (mode === 'file' && !selectedFile && !attachmentLink.trim()) {
+      setErrorMsg('Please attach a file or paste a link before submitting.');
+      return;
+    }
+    if (mode === 'both' && !submissionText.trim() && !attachmentLink.trim() && !selectedFile) {
       setErrorMsg('Please enter a written response, paste a link, or attach a file.');
       return;
     }
@@ -79,9 +93,10 @@ export default function PendingAssignments({ isOpen, onClose }) {
       studentId: user.id,
       courseId: activeAssignment.courseId,
       lessonId: activeAssignment.lessonId,
-      submissionText,
-      attachmentLink,
-      file: selectedFile,
+      submissionText: allowWritten ? submissionText : '',
+      attachmentLink: allowFile ? attachmentLink : '',
+      file: allowFile ? selectedFile : null,
+      maxFileSizeMb: maxMb,
     });
     setIsSubmitting(false);
 
@@ -210,10 +225,31 @@ export default function PendingAssignments({ isOpen, onClose }) {
                 </div>
 
                 {activeAssignment.instructions && (
-                  <div className="p-3.5 rounded-xl bg-sand-50 border border-sand-200 text-xs text-ink-700 whitespace-pre-wrap leading-relaxed">
-                    <p className="font-bold text-ink-900 mb-1">Instructions</p>
-                    {activeAssignment.instructions}
+                  <div className="p-3.5 rounded-xl bg-sand-50 border border-sand-200 text-xs text-ink-700 whitespace-pre-wrap leading-relaxed space-y-2">
+                    <p className="font-bold text-ink-900">Instructions</p>
+                    <p>{activeAssignment.instructions}</p>
+                    {activeAssignment.attachmentUrl && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenAttachment(activeAssignment.attachmentUrl)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B3324] hover:bg-[#072318] text-white text-xs font-bold cursor-pointer mt-1"
+                      >
+                        <Download size={13} />
+                        <span>Download Assignment File: {activeAssignment.attachmentName || 'Worksheet'}</span>
+                      </button>
+                    )}
                   </div>
+                )}
+
+                {!activeAssignment.instructions && activeAssignment.attachmentUrl && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenAttachment(activeAssignment.attachmentUrl)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B3324] hover:bg-[#072318] text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Download size={13} />
+                    <span>Download Assignment File: {activeAssignment.attachmentName || 'Worksheet'}</span>
+                  </button>
                 )}
 
                 {activeAssignment.submission?.feedback && (
@@ -223,51 +259,71 @@ export default function PendingAssignments({ isOpen, onClose }) {
                   </div>
                 )}
 
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-ink-800">
-                    Written Response / Notes
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={submissionText}
-                    onChange={(e) => setSubmissionText(e.target.value)}
-                    placeholder="Write your answer or submission notes here..."
-                    className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-600/30 focus:border-primary-700"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-ink-800">
-                    External Link (Google Doc / Drive / PDF URL — optional)
-                  </label>
-                  <div className="relative">
-                    <LinkIcon size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
-                    <input
-                      type="url"
-                      value={attachmentLink}
-                      onChange={(e) => setAttachmentLink(e.target.value)}
-                      placeholder="https://docs.google.com/..."
-                      className="w-full rounded-xl border border-sand-300 pl-9 pr-3.5 py-2 text-sm text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-600/30 focus:border-primary-700"
+                {(activeAssignment.submissionMode || 'both') !== 'file' && (
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-ink-800">
+                      Written Response / Notes
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={submissionText}
+                      onChange={(e) => setSubmissionText(e.target.value)}
+                      placeholder="Write your answer or submission notes here..."
+                      className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-600/30 focus:border-primary-700"
                     />
                   </div>
-                </div>
+                )}
 
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-ink-800">
-                    Upload File (PDF, DOCX, Image — optional)
-                  </label>
-                  <label className="flex items-center justify-center gap-2 p-4 rounded-xl border border-dashed border-sand-300 bg-sand-50/50 hover:bg-sand-100/60 transition-colors cursor-pointer text-xs text-ink-600">
-                    <UploadCloud size={16} className="text-primary-800" />
-                    <span>
-                      {selectedFile ? `${selectedFile.name} (${(selectedFile.size / 1024).toFixed(1)} KB)` : 'Choose file to upload'}
-                    </span>
-                    <input
-                      type="file"
-                      className="hidden"
-                      onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
-                    />
-                  </label>
-                </div>
+                {(activeAssignment.submissionMode || 'both') !== 'written' && (
+                  <>
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-ink-800">
+                        External Link (Google Doc / Drive / PDF URL — optional)
+                      </label>
+                      <div className="relative">
+                        <LinkIcon size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
+                        <input
+                          type="url"
+                          value={attachmentLink}
+                          onChange={(e) => setAttachmentLink(e.target.value)}
+                          placeholder="https://docs.google.com/..."
+                          className="w-full rounded-xl border border-sand-300 pl-9 pr-3.5 py-2 text-sm text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-600/30 focus:border-primary-700"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-ink-800">
+                        Upload File (PDF, DOCX, Image — Max {activeAssignment.maxFileSizeMb || 5} MB)
+                      </label>
+                      <label className="flex items-center justify-center gap-2 p-4 rounded-xl border border-dashed border-sand-300 bg-sand-50/50 hover:bg-sand-100/60 transition-colors cursor-pointer text-xs text-ink-600">
+                        <UploadCloud size={16} className="text-primary-800" />
+                        <span>
+                          {selectedFile
+                            ? `${selectedFile.name} (${(selectedFile.size / 1024).toFixed(1)} KB)`
+                            : `Choose file to upload (Max ${activeAssignment.maxFileSizeMb || 5} MB)`}
+                        </span>
+                        <input
+                          type="file"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            setErrorMsg('');
+                            if (!f) return;
+                            const maxMb = Number(activeAssignment.maxFileSizeMb) || 5;
+                            if (f.size > maxMb * 1024 * 1024) {
+                              setErrorMsg(
+                                `File exceeds the ${maxMb} MB limit (selected file is ${(f.size / (1024 * 1024)).toFixed(1)} MB).`
+                              );
+                              return;
+                            }
+                            setSelectedFile(f);
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </>
+                )}
 
                 {errorMsg && (
                   <p className="text-xs text-red-700 bg-red-50 border border-red-200 px-3 py-2 rounded-lg">

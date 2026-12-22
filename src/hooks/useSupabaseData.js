@@ -89,6 +89,10 @@ export function normalizeSupabaseCourse(c) {
             assignmentDueDate: assignmentRow?.due_date ? String(assignmentRow.due_date).slice(0, 10) : '',
             assignmentMaxPoints: Number(assignmentRow?.max_points) || 100,
             assignmentInstructions: assignmentRow?.instructions || (inferredType === 'assignment' ? (les.reading_notes || '') : ''),
+            assignmentAttachmentUrl: assignmentRow?.attachment_url || null,
+            assignmentAttachmentName: assignmentRow?.attachment_name || null,
+            assignmentSubmissionMode: assignmentRow?.submission_mode || 'both',
+            assignmentMaxFileSizeMb: Number(assignmentRow?.max_file_size_mb) || 5,
           };
         });
 
@@ -3442,6 +3446,10 @@ export function useStudentAssignmentsAndQuizzes(studentId = null, enrolledCourse
       kind: 'assignment',
       title: asg.title,
       instructions: asg.instructions || '',
+      attachmentUrl: asg.attachment_url || null,
+      attachmentName: asg.attachment_name || null,
+      submissionMode: asg.submission_mode || 'both',
+      maxFileSizeMb: Number(asg.max_file_size_mb) || 5,
       courseId: asg.course_id,
       courseTitle: asg.course?.title || 'Course',
       dueDate: asg.due_date || null,
@@ -3506,6 +3514,34 @@ export function useStudentAssignmentsAndQuizzes(studentId = null, enrolledCourse
 }
 
 /**
+ * Admin Helper: Upload an assignment prompt/worksheet file into assignment_uploads/prompts/
+ */
+export async function uploadAssignmentPromptFileSupabase(file, courseId = 'general', maxMb = 10) {
+  if (!isSupabaseConfigured || !(typeof File !== 'undefined' && file instanceof File)) {
+    return { success: false, error: 'Valid file is required.' };
+  }
+  const maxBytes = maxMb * 1024 * 1024;
+  if (file.size > maxBytes) {
+    return {
+      success: false,
+      error: `File exceeds the ${maxMb} MB limit (selected file is ${(file.size / (1024 * 1024)).toFixed(1)} MB).`,
+    };
+  }
+  try {
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const filePath = `prompts/${courseId}/${Date.now()}_${safeName}`;
+    const { error: uploadErr } = await supabase.storage
+      .from('assignment_uploads')
+      .upload(filePath, file, { upsert: true });
+    if (uploadErr) throw uploadErr;
+    return { success: true, storagePath: filePath, fileName: file.name };
+  } catch (err) {
+    console.error('Failed to upload assignment prompt file:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
  * Admin Mutation: Create or update a course assignment in public.assignments
  */
 export async function saveAssignmentSupabase(assignmentData) {
@@ -3517,6 +3553,10 @@ export async function saveAssignmentSupabase(assignmentData) {
       instructions: assignmentData.instructions || '',
       due_date: assignmentData.due_date || assignmentData.dueDate || null,
       max_points: Number(assignmentData.max_points ?? assignmentData.maxPoints) || 100,
+      attachment_url: assignmentData.attachment_url ?? assignmentData.attachmentUrl ?? null,
+      attachment_name: assignmentData.attachment_name ?? assignmentData.attachmentName ?? null,
+      submission_mode: assignmentData.submission_mode || assignmentData.submissionMode || 'both',
+      max_file_size_mb: Number(assignmentData.max_file_size_mb ?? assignmentData.maxFileSizeMb) || 5,
       status: assignmentData.status || 'published',
       created_by: assignmentData.created_by || 'Faculty Administrator',
       updated_at: new Date().toISOString(),
@@ -3584,6 +3624,7 @@ export async function submitAssignmentSupabase({
   submissionText = '',
   attachmentLink = '',
   file = null,
+  maxFileSizeMb = 5,
 }) {
   if (!isSupabaseConfigured || !UUID_REGEX.test(String(assignmentId || '')) || !UUID_REGEX.test(String(studentId || ''))) {
     return { success: false, error: 'Valid assignment and student UUIDs required' };
@@ -3593,6 +3634,13 @@ export async function submitAssignmentSupabase({
     let finalAttachmentName = finalAttachmentUrl ? 'Attached Link' : null;
 
     if (typeof File !== 'undefined' && file instanceof File) {
+      const limitMb = Number(maxFileSizeMb) || 5;
+      if (file.size > limitMb * 1024 * 1024) {
+        return {
+          success: false,
+          error: `File exceeds the ${limitMb} MB upload limit (your file is ${(file.size / (1024 * 1024)).toFixed(1)} MB).`,
+        };
+      }
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
       const filePath = `${studentId}/${assignmentId}_${Date.now()}_${safeName}`;
       const { error: uploadErr } = await supabase.storage
@@ -3692,6 +3740,10 @@ export async function saveQuickLessonSupabase({
   assignmentInstructions = '',
   assignmentDueDate = '',
   assignmentMaxPoints = 100,
+  assignmentAttachmentUrl = null,
+  assignmentAttachmentName = null,
+  assignmentSubmissionMode = 'both',
+  assignmentMaxFileSizeMb = 5,
   quizQuestions = [],
   passingScore = 70,
   adminName = 'Faculty Administrator',
@@ -3795,6 +3847,10 @@ export async function saveQuickLessonSupabase({
             instructions: (assignmentInstructions || '').trim(),
             due_date: formattedDue,
             max_points: Number(assignmentMaxPoints) || 100,
+            attachment_url: assignmentAttachmentUrl || null,
+            attachment_name: assignmentAttachmentName || null,
+            submission_mode: assignmentSubmissionMode || 'both',
+            max_file_size_mb: Number(assignmentMaxFileSizeMb) || 5,
             status: 'published',
             created_by: adminName,
             updated_at: new Date().toISOString(),

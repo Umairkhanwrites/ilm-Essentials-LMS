@@ -17,6 +17,10 @@ import {
   Search,
   Layers,
   ArrowUpDown,
+  ArrowLeft,
+  UploadCloud,
+  Paperclip,
+  Download,
 } from 'lucide-react';
 import {
   useSupabaseAssignments,
@@ -26,6 +30,7 @@ import {
   deleteAssignmentSupabase,
   gradeAssignmentSubmissionSupabase,
   resolveAssignmentFileUrl,
+  uploadAssignmentPromptFileSupabase,
 } from '../../hooks/useSupabaseData';
 
 const TYPE_META = {
@@ -55,6 +60,14 @@ const TYPE_META = {
   },
 };
 
+const SUBMISSION_MODE_LABELS = {
+  written: 'Written Answer Only',
+  file: 'File Upload Only',
+  both: 'Written + File Upload',
+};
+
+const ADMIN_PROMPT_MAX_MB = 10;
+
 function formatDate(dateStr) {
   if (!dateStr) return '—';
   try {
@@ -78,11 +91,11 @@ export default function AdminLessonsAssignmentsManager({
   const { assignments: sbAssignments, isLoading: asgLoading, refetch: refetchAssignments } = useSupabaseAssignments();
 
   const [courseFilter, setCourseFilter] = useState(initialCourseId || 'all');
-  const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'video' | 'reading' | 'assessment' | 'assignment'
+  const [typeFilter, setTypeFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'course'
+  const [sortBy, setSortBy] = useState('newest');
 
-  // Quick Add / Edit Modal State
+  // Full-Page Composer State
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [formState, setFormState] = useState({
@@ -97,9 +110,14 @@ export default function AdminLessonsAssignmentsManager({
     assignmentInstructions: '',
     assignmentDueDate: '',
     assignmentMaxPoints: 100,
+    assignmentAttachmentUrl: null,
+    assignmentAttachmentName: null,
+    assignmentSubmissionMode: 'both',
+    assignmentMaxFileSizeMb: 5,
     passingScore: 70,
     quizQuestions: [],
   });
+  const [pendingPromptFile, setPendingPromptFile] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [toastMsg, setToastMsg] = useState('');
@@ -114,17 +132,15 @@ export default function AdminLessonsAssignmentsManager({
     setTimeout(() => setToastMsg(''), 3500);
   };
 
-  // Sync when launched via Course Management "+ Content" shortcut
   useEffect(() => {
     if (initialCourseId) {
       setCourseFilter(initialCourseId);
     }
     if (autoOpenTrigger > 0) {
-      openCreateModal(initialCourseId || courses[0]?.id || '', 'video');
+      openCreatePage(initialCourseId || courses[0]?.id || '', 'video');
     }
   }, [initialCourseId, autoOpenTrigger]);
 
-  // Index live assignments by lesson_id and by id so submissions attach cleanly
   const assignmentsByLessonId = useMemo(() => {
     const map = {};
     (sbAssignments || []).forEach((a) => {
@@ -133,7 +149,6 @@ export default function AdminLessonsAssignmentsManager({
     return map;
   }, [sbAssignments]);
 
-  // Build unified history list of ALL lessons + standalone assignments
   const unifiedItems = useMemo(() => {
     const list = [];
 
@@ -164,6 +179,10 @@ export default function AdminLessonsAssignmentsManager({
             assignmentInstructions: linkedAsg?.instructions ?? les.assignmentInstructions ?? '',
             assignmentDueDate: linkedAsg?.due_date || les.assignmentDueDate || null,
             assignmentMaxPoints: Number(linkedAsg?.max_points ?? les.assignmentMaxPoints) || 100,
+            assignmentAttachmentUrl: linkedAsg?.attachment_url ?? les.assignmentAttachmentUrl ?? null,
+            assignmentAttachmentName: linkedAsg?.attachment_name ?? les.assignmentAttachmentName ?? null,
+            assignmentSubmissionMode: linkedAsg?.submission_mode || les.assignmentSubmissionMode || 'both',
+            assignmentMaxFileSizeMb: Number(linkedAsg?.max_file_size_mb ?? les.assignmentMaxFileSizeMb) || 5,
             submissions: linkedAsg?.submissions || [],
             createdAt: les.created_at || linkedAsg?.created_at || null,
             rawAssignment: linkedAsg,
@@ -172,7 +191,6 @@ export default function AdminLessonsAssignmentsManager({
       });
     });
 
-    // Also include standalone course assignments (not attached to a specific lesson_id)
     (sbAssignments || []).forEach((asg) => {
       if (asg.lesson_id) return;
       list.push({
@@ -197,6 +215,10 @@ export default function AdminLessonsAssignmentsManager({
         assignmentInstructions: asg.instructions || '',
         assignmentDueDate: asg.due_date || null,
         assignmentMaxPoints: Number(asg.max_points) || 100,
+        assignmentAttachmentUrl: asg.attachment_url || null,
+        assignmentAttachmentName: asg.attachment_name || null,
+        assignmentSubmissionMode: asg.submission_mode || 'both',
+        assignmentMaxFileSizeMb: Number(asg.max_file_size_mb) || 5,
         submissions: asg.submissions || [],
         createdAt: asg.created_at || null,
         rawAssignment: asg,
@@ -206,7 +228,6 @@ export default function AdminLessonsAssignmentsManager({
     return list;
   }, [courses, sbAssignments, assignmentsByLessonId]);
 
-  // Counts per type (respecting courseFilter)
   const typeCounts = useMemo(() => {
     const scoped =
       courseFilter === 'all'
@@ -246,13 +267,12 @@ export default function AdminLessonsAssignmentsManager({
     });
   }, [unifiedItems, courseFilter, typeFilter, searchQuery, sortBy]);
 
-  // Modules for currently selected course in modal
   const selectedCourseObj = useMemo(
     () => courses.find((c) => c.id === formState.courseId) || null,
     [courses, formState.courseId]
   );
 
-  const openCreateModal = (presetCourseId = null, presetType = 'video') => {
+  const openCreatePage = (presetCourseId = null, presetType = 'video') => {
     const targetCourseId =
       presetCourseId ||
       (courseFilter !== 'all' ? courseFilter : courses[0]?.id || '');
@@ -261,6 +281,7 @@ export default function AdminLessonsAssignmentsManager({
     const defaultModId = mods.length > 0 ? mods[mods.length - 1].id : '__new__';
 
     setEditingItem(null);
+    setPendingPromptFile(null);
     setFormState({
       courseId: targetCourseId,
       moduleId: defaultModId,
@@ -273,15 +294,21 @@ export default function AdminLessonsAssignmentsManager({
       assignmentInstructions: '',
       assignmentDueDate: '',
       assignmentMaxPoints: 100,
+      assignmentAttachmentUrl: null,
+      assignmentAttachmentName: null,
+      assignmentSubmissionMode: 'both',
+      assignmentMaxFileSizeMb: 5,
       passingScore: 70,
       quizQuestions: [],
     });
     setFormError('');
     setIsFormOpen(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const openEditModal = (item) => {
+  const openEditPage = (item) => {
     setEditingItem(item);
+    setPendingPromptFile(null);
     setFormState({
       courseId: item.courseId,
       moduleId: item.moduleId || '__new__',
@@ -294,14 +321,19 @@ export default function AdminLessonsAssignmentsManager({
       assignmentInstructions: item.assignmentInstructions || '',
       assignmentDueDate: item.assignmentDueDate ? String(item.assignmentDueDate).slice(0, 10) : '',
       assignmentMaxPoints: item.assignmentMaxPoints || 100,
+      assignmentAttachmentUrl: item.assignmentAttachmentUrl || null,
+      assignmentAttachmentName: item.assignmentAttachmentName || null,
+      assignmentSubmissionMode: item.assignmentSubmissionMode || 'both',
+      assignmentMaxFileSizeMb: item.assignmentMaxFileSizeMb || 5,
       passingScore: item.passingScore || 70,
       quizQuestions: Array.isArray(item.quizQuestions) ? item.quizQuestions : [],
     });
     setFormError('');
     setIsFormOpen(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleCourseChangeInModal = (newCourseId) => {
+  const handleCourseChangeInForm = (newCourseId) => {
     const crs = courses.find((c) => c.id === newCourseId);
     const mods = crs?.modules || [];
     setFormState((s) => ({
@@ -312,13 +344,26 @@ export default function AdminLessonsAssignmentsManager({
     }));
   };
 
+  const handlePromptFileChange = (e) => {
+    const file = e.target.files?.[0];
+    setFormError('');
+    if (!file) return;
+    if (file.size > ADMIN_PROMPT_MAX_MB * 1024 * 1024) {
+      setFormError(
+        `Attachment exceeds the ${ADMIN_PROMPT_MAX_MB} MB limit (selected file is ${(file.size / (1024 * 1024)).toFixed(1)} MB).`
+      );
+      return;
+    }
+    setPendingPromptFile(file);
+  };
+
   const handleAddQuizQ = () => {
     setFormState((s) => ({
       ...s,
       quizQuestions: [
         ...s.quizQuestions,
         {
-          id: `q_${Date.now()}`,
+          id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           question: '',
           options: ['', '', '', ''],
           correctIndex: 0,
@@ -364,6 +409,25 @@ export default function AdminLessonsAssignmentsManager({
     setIsSaving(true);
     setFormError('');
 
+    let finalAttachmentUrl = formState.assignmentAttachmentUrl || null;
+    let finalAttachmentName = formState.assignmentAttachmentName || null;
+
+    // Upload admin assignment worksheet/file if selected
+    if (formState.type === 'assignment' && pendingPromptFile) {
+      const upRes = await uploadAssignmentPromptFileSupabase(
+        pendingPromptFile,
+        formState.courseId,
+        ADMIN_PROMPT_MAX_MB
+      );
+      if (!upRes.success) {
+        setIsSaving(false);
+        setFormError(upRes.error || 'Failed to upload assignment file.');
+        return;
+      }
+      finalAttachmentUrl = upRes.storagePath;
+      finalAttachmentName = upRes.fileName;
+    }
+
     let res;
     if (editingItem?.kind === 'standalone_assignment') {
       res = await saveAssignmentSupabase({
@@ -375,6 +439,10 @@ export default function AdminLessonsAssignmentsManager({
           ? new Date(`${formState.assignmentDueDate}T23:59:00`).toISOString()
           : null,
         max_points: Number(formState.assignmentMaxPoints) || 100,
+        attachment_url: finalAttachmentUrl,
+        attachment_name: finalAttachmentName,
+        submission_mode: formState.assignmentSubmissionMode || 'both',
+        max_file_size_mb: Number(formState.assignmentMaxFileSizeMb) || 5,
         status: 'published',
         created_by: adminName,
       });
@@ -392,6 +460,10 @@ export default function AdminLessonsAssignmentsManager({
         assignmentInstructions: formState.assignmentInstructions,
         assignmentDueDate: formState.assignmentDueDate,
         assignmentMaxPoints: formState.assignmentMaxPoints,
+        assignmentAttachmentUrl: finalAttachmentUrl,
+        assignmentAttachmentName: finalAttachmentName,
+        assignmentSubmissionMode: formState.assignmentSubmissionMode || 'both',
+        assignmentMaxFileSizeMb: Number(formState.assignmentMaxFileSizeMb) || 5,
         quizQuestions: formState.quizQuestions,
         passingScore: formState.passingScore,
         adminName,
@@ -406,6 +478,7 @@ export default function AdminLessonsAssignmentsManager({
     }
 
     setIsFormOpen(false);
+    setPendingPromptFile(null);
     await Promise.all([refetchAssignments(), onContentChanged?.()]);
     showToast(editingItem ? `Updated "${formState.title}"` : `Published "${formState.title}"`);
   };
@@ -457,6 +530,532 @@ export default function AdminLessonsAssignmentsManager({
     }
   };
 
+  // =========================================================================
+  // FULL-PAGE DEDICATED COMPOSER VIEW (Add / Edit Lesson, Quiz, or Assignment)
+  // =========================================================================
+  if (isFormOpen) {
+    return (
+      <div className="space-y-6">
+        {/* Top Back & Action Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-sand-200">
+          <div>
+            <button
+              type="button"
+              onClick={() => setIsFormOpen(false)}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-500 hover:text-primary-900 mb-1.5 cursor-pointer"
+            >
+              <ArrowLeft size={14} />
+              <span>Back to Lessons &amp; Assignments</span>
+            </button>
+            <h2 className="font-heading text-2xl font-bold text-ink-900">
+              {editingItem ? 'Edit Course Content' : 'Create New Lesson or Assignment'}
+            </h2>
+            <p className="text-xs text-ink-500 mt-0.5">
+              Changes sync immediately to enrolled students&apos; courses and dashboard.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsFormOpen(false)}
+              className="px-4 py-2.5 rounded-xl border border-sand-300 text-xs font-semibold text-ink-700 hover:bg-sand-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={handleSave}
+              className="px-5 py-2.5 rounded-xl bg-[#0B3324] hover:bg-[#072318] disabled:opacity-60 text-white text-xs font-bold shadow-xs cursor-pointer"
+            >
+              {isSaving ? 'Saving...' : editingItem ? 'Save Changes' : 'Publish Now'}
+            </button>
+          </div>
+        </div>
+
+        <form onSubmit={handleSave} className="space-y-6">
+          {/* 1. Content Type Selector */}
+          {editingItem?.kind !== 'standalone_assignment' && (
+            <div className="p-5 rounded-2xl bg-sand-50/60 border border-sand-200 space-y-3">
+              <label className="block text-xs font-bold uppercase tracking-wider text-ink-600">
+                1. Choose Content Type
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {Object.entries(TYPE_META).map(([key, meta]) => {
+                  const Icon = meta.icon;
+                  const active = formState.type === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setFormState((s) => ({ ...s, type: key }))}
+                      className={`flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#0B3324] text-white border-[#0B3324] shadow-sm'
+                          : 'bg-white text-ink-700 border-sand-200 hover:border-primary-400 hover:bg-white'
+                      }`}
+                    >
+                      <Icon size={15} />
+                      <span>{meta.fullLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* 2. Course, Module & Title */}
+          <div className="p-5 rounded-2xl bg-white border border-sand-200 space-y-4">
+            <label className="block text-xs font-bold uppercase tracking-wider text-ink-600">
+              2. Placement &amp; Basic Details
+            </label>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-ink-800 mb-1">Course *</label>
+                <select
+                  value={formState.courseId}
+                  onChange={(e) => handleCourseChangeInForm(e.target.value)}
+                  disabled={Boolean(editingItem)}
+                  className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm bg-white disabled:bg-sand-100"
+                  required
+                >
+                  <option value="">Select course...</option>
+                  {courses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {editingItem?.kind !== 'standalone_assignment' && (
+                <div>
+                  <label className="block text-xs font-semibold text-ink-800 mb-1">Module</label>
+                  <select
+                    value={formState.moduleId}
+                    onChange={(e) => setFormState((s) => ({ ...s, moduleId: e.target.value }))}
+                    className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm bg-white"
+                  >
+                    {(selectedCourseObj?.modules || []).map((m, idx) => (
+                      <option key={m.id} value={m.id}>
+                        {m.title || `Module ${idx + 1}`}
+                      </option>
+                    ))}
+                    <option value="__new__">+ Create New Module</option>
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {formState.moduleId === '__new__' && editingItem?.kind !== 'standalone_assignment' && (
+              <div>
+                <label className="block text-xs font-semibold text-ink-800 mb-1">
+                  New Module Title
+                </label>
+                <input
+                  type="text"
+                  value={formState.newModuleTitle}
+                  onChange={(e) => setFormState((s) => ({ ...s, newModuleTitle: e.target.value }))}
+                  placeholder="e.g., Week 2: Foundations of Grammar"
+                  className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm"
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+              <div className={formState.type === 'assignment' ? 'md:col-span-4' : 'md:col-span-3'}>
+                <label className="block text-xs font-semibold text-ink-800 mb-1">Title *</label>
+                <input
+                  type="text"
+                  value={formState.title}
+                  onChange={(e) => setFormState((s) => ({ ...s, title: e.target.value }))}
+                  placeholder={
+                    formState.type === 'assignment'
+                      ? 'e.g., Week 2 Reflection & Worksheet Assignment'
+                      : formState.type === 'assessment'
+                      ? 'e.g., Module 1 Comprehension Quiz'
+                      : 'e.g., Lesson 5: Rules of Noon Sakinah'
+                  }
+                  className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm"
+                  required
+                />
+              </div>
+              {formState.type !== 'assignment' && (
+                <div>
+                  <label className="block text-xs font-semibold text-ink-800 mb-1">
+                    Duration (minutes)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={formState.durationMinutes}
+                    onChange={(e) => setFormState((s) => ({ ...s, durationMinutes: e.target.value }))}
+                    className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 3. Type-Specific Content Area */}
+          <div className="p-5 rounded-2xl bg-white border border-sand-200 space-y-5">
+            <label className="block text-xs font-bold uppercase tracking-wider text-ink-600">
+              3. {TYPE_META[formState.type]?.fullLabel || 'Content'} Details
+            </label>
+
+            {/* VIDEO */}
+            {formState.type === 'video' && (
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-ink-800 mb-1">
+                    Bunny Stream / Video Embed URL
+                  </label>
+                  <input
+                    type="url"
+                    value={formState.videoUrl}
+                    onChange={(e) => setFormState((s) => ({ ...s, videoUrl: e.target.value }))}
+                    placeholder="https://iframe.mediadelivery.net/embed/..."
+                    className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-ink-800 mb-1">
+                    Lecture Notes (optional)
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={formState.readingNotes}
+                    onChange={(e) => setFormState((s) => ({ ...s, readingNotes: e.target.value }))}
+                    placeholder="Key takeaways, Arabic vocabulary, or notes for students..."
+                    className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* READING */}
+            {formState.type === 'reading' && (
+              <div>
+                <label className="block text-xs font-semibold text-ink-800 mb-1">
+                  Reading Text / Study Guide
+                </label>
+                <textarea
+                  rows={12}
+                  value={formState.readingNotes}
+                  onChange={(e) => setFormState((s) => ({ ...s, readingNotes: e.target.value }))}
+                  placeholder="Write or paste the full reading text, commentary, or study guide..."
+                  className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm leading-relaxed"
+                />
+              </div>
+            )}
+
+            {/* ASSIGNMENT */}
+            {formState.type === 'assignment' && (
+              <div className="space-y-5">
+                <div>
+                  <label className="block text-xs font-semibold text-ink-800 mb-1">
+                    Assignment Prompt &amp; Instructions
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={formState.assignmentInstructions}
+                    onChange={(e) =>
+                      setFormState((s) => ({ ...s, assignmentInstructions: e.target.value }))
+                    }
+                    placeholder="Write clear instructions for students (e.g., download the attached worksheet, answer questions 1–5, and submit below)..."
+                    className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm leading-relaxed"
+                  />
+                </div>
+
+                {/* Admin Downloadable Attachment for Students */}
+                <div className="p-4 rounded-xl bg-sand-50 border border-sand-200 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-ink-800 flex items-center gap-1.5">
+                      <Paperclip size={13} className="text-primary-800" />
+                      <span>Attach Assignment File for Students to Download (optional)</span>
+                    </label>
+                    <span className="text-[11px] text-ink-500">Max {ADMIN_PROMPT_MAX_MB} MB</span>
+                  </div>
+
+                  {(pendingPromptFile || formState.assignmentAttachmentUrl) && (
+                    <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white border border-sand-300 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <FileText size={14} className="text-primary-800 shrink-0" />
+                        <span className="font-medium text-ink-900 truncate">
+                          {pendingPromptFile
+                            ? `${pendingPromptFile.name} (${(pendingPromptFile.size / 1024).toFixed(1)} KB — ready to upload)`
+                            : formState.assignmentAttachmentName || 'Attached File'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {!pendingPromptFile && formState.assignmentAttachmentUrl && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenFile(formState.assignmentAttachmentUrl)}
+                            className="text-primary-800 hover:underline font-semibold cursor-pointer"
+                          >
+                            Preview
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPendingPromptFile(null);
+                            setFormState((s) => ({
+                              ...s,
+                              assignmentAttachmentUrl: null,
+                              assignmentAttachmentName: null,
+                            }));
+                          }}
+                          className="text-red-600 hover:underline font-semibold cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <label className="flex items-center justify-center gap-2 p-4 rounded-xl border border-dashed border-sand-300 bg-white hover:bg-sand-50 transition-colors cursor-pointer text-xs text-ink-700">
+                    <UploadCloud size={16} className="text-primary-800" />
+                    <span>
+                      {pendingPromptFile || formState.assignmentAttachmentUrl
+                        ? 'Replace attached file (PDF, DOCX, Image)'
+                        : 'Click to attach worksheet / PDF / DOCX for students to download'}
+                    </span>
+                    <input
+                      type="file"
+                      className="hidden"
+                      onChange={handlePromptFileChange}
+                    />
+                  </label>
+                </div>
+
+                {/* Student Submission Mode & Upload Limit */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="md:col-span-2 space-y-1.5">
+                    <label className="block text-xs font-semibold text-ink-800">
+                      How Should Students Submit?
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {[
+                        { id: 'written', title: 'Written Only', desc: 'Text box only' },
+                        { id: 'file', title: 'File Upload Only', desc: 'Must attach a file' },
+                        { id: 'both', title: 'Written + File', desc: 'Text & optional file' },
+                      ].map((mode) => {
+                        const active = formState.assignmentSubmissionMode === mode.id;
+                        return (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            onClick={() =>
+                              setFormState((s) => ({ ...s, assignmentSubmissionMode: mode.id }))
+                            }
+                            className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                              active
+                                ? 'bg-primary-50 border-primary-700 ring-1 ring-primary-700/20'
+                                : 'bg-white border-sand-200 hover:border-sand-300'
+                            }`}
+                          >
+                            <p className="text-xs font-bold text-ink-900">{mode.title}</p>
+                            <p className="text-[11px] text-ink-500 mt-0.5">{mode.desc}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-ink-800 mb-1.5">
+                      Max Student File Size
+                    </label>
+                    <select
+                      value={formState.assignmentMaxFileSizeMb}
+                      disabled={formState.assignmentSubmissionMode === 'written'}
+                      onChange={(e) =>
+                        setFormState((s) => ({
+                          ...s,
+                          assignmentMaxFileSizeMb: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm bg-white disabled:bg-sand-100 disabled:text-ink-400"
+                    >
+                      <option value={2}>2 MB</option>
+                      <option value={5}>5 MB (Recommended)</option>
+                      <option value={10}>10 MB</option>
+                      <option value={20}>20 MB</option>
+                    </select>
+                    <p className="text-[11px] text-ink-500 mt-1">
+                      Prevents oversized student uploads.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Due Date & Points */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-ink-800 mb-1">
+                      Due Date (optional)
+                    </label>
+                    <input
+                      type="date"
+                      value={formState.assignmentDueDate}
+                      onChange={(e) =>
+                        setFormState((s) => ({ ...s, assignmentDueDate: e.target.value }))
+                      }
+                      className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-ink-800 mb-1">
+                      Max Points
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={formState.assignmentMaxPoints}
+                      onChange={(e) =>
+                        setFormState((s) => ({ ...s, assignmentMaxPoints: e.target.value }))
+                      }
+                      className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* QUIZ */}
+            {formState.type === 'assessment' && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <label className="text-xs font-semibold text-ink-800">Passing Score (%):</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="100"
+                      value={formState.passingScore}
+                      onChange={(e) => setFormState((s) => ({ ...s, passingScore: e.target.value }))}
+                      className="w-20 rounded-xl border border-sand-300 px-3 py-1.5 text-sm text-center"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddQuizQ}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Plus size={14} /> Add Question
+                  </button>
+                </div>
+
+                {formState.quizQuestions.length === 0 ? (
+                  <div className="p-8 text-center rounded-xl bg-sand-50 border border-dashed border-sand-300 text-xs text-ink-500">
+                    No questions added yet. Click &ldquo;Add Question&rdquo; above to build your quiz.
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {formState.quizQuestions.map((q, qIdx) => (
+                      <div key={q.id || qIdx} className="p-4 rounded-xl bg-sand-50 border border-sand-200 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-primary-900">
+                            Question {qIdx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveQuizQ(qIdx)}
+                            className="inline-flex items-center gap-1 text-xs text-red-600 hover:underline cursor-pointer"
+                          >
+                            <Trash2 size={13} /> Remove
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={q.question || ''}
+                          onChange={(e) => handleUpdateQuizQ(qIdx, 'question', e.target.value)}
+                          placeholder="Type the question..."
+                          className="w-full rounded-xl border border-sand-300 bg-white px-3.5 py-2 text-sm"
+                        />
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          {(q.options || ['', '', '', '']).map((opt, oIdx) => (
+                            <div
+                              key={oIdx}
+                              className={`flex items-center gap-2 px-3 py-2 rounded-xl border bg-white ${
+                                Number(q.correctIndex) === oIdx
+                                  ? 'border-emerald-500 ring-1 ring-emerald-500/20'
+                                  : 'border-sand-200'
+                              }`}
+                            >
+                              <input
+                                type="radio"
+                                name={`correct_${qIdx}`}
+                                checked={Number(q.correctIndex) === oIdx}
+                                onChange={() => handleUpdateQuizQ(qIdx, 'correctIndex', oIdx)}
+                                title="Mark as correct answer"
+                              />
+                              <input
+                                type="text"
+                                value={opt}
+                                onChange={(e) => handleUpdateQuizOption(qIdx, oIdx, e.target.value)}
+                                placeholder={`Option ${oIdx + 1}`}
+                                className="flex-1 text-xs sm:text-sm focus:outline-none"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                        <input
+                          type="text"
+                          value={q.explanation || ''}
+                          onChange={(e) => handleUpdateQuizQ(qIdx, 'explanation', e.target.value)}
+                          placeholder="Optional explanation shown after student answers..."
+                          className="w-full rounded-xl border border-sand-200 bg-white px-3 py-1.5 text-xs text-ink-600"
+                        />
+                      </div>
+                    ))}
+
+                    <button
+                      type="button"
+                      onClick={handleAddQuizQ}
+                      className="w-full py-2.5 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/50 hover:bg-indigo-50 text-indigo-800 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus size={14} /> Add Another Question
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {formError && (
+            <p className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 px-4 py-3 rounded-xl">
+              {formError}
+            </p>
+          )}
+
+          {/* Bottom Save Bar */}
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-sand-200">
+            <button
+              type="button"
+              onClick={() => setIsFormOpen(false)}
+              className="px-4 py-2.5 rounded-xl border border-sand-300 text-xs font-semibold text-ink-700 hover:bg-sand-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSaving}
+              className="px-6 py-2.5 rounded-xl bg-[#0B3324] hover:bg-[#072318] disabled:opacity-60 text-white text-xs font-bold shadow-xs cursor-pointer"
+            >
+              {isSaving ? 'Saving...' : editingItem ? 'Save Changes' : 'Publish Now'}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // MAIN HISTORY & CONTENT FEED VIEW
+  // =========================================================================
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -478,7 +1077,7 @@ export default function AdminLessonsAssignmentsManager({
           )}
           <button
             type="button"
-            onClick={() => openCreateModal()}
+            onClick={() => openCreatePage()}
             className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0B3324] hover:bg-[#072318] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
           >
             <Plus size={15} />
@@ -620,6 +1219,19 @@ export default function AdminLessonsAssignmentsManager({
                         <span className="inline-flex items-center gap-1">
                           <Award size={11} /> {item.assignmentMaxPoints} pts
                         </span>
+                        <span>
+                          {SUBMISSION_MODE_LABELS[item.assignmentSubmissionMode] || 'Written + File'}
+                          {item.assignmentSubmissionMode !== 'written' ? ` (Max ${item.assignmentMaxFileSizeMb} MB)` : ''}
+                        </span>
+                        {item.assignmentAttachmentUrl && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenFile(item.assignmentAttachmentUrl)}
+                            className="inline-flex items-center gap-1 text-primary-800 hover:underline font-semibold cursor-pointer"
+                          >
+                            <Download size={11} /> {item.assignmentAttachmentName || 'Attachment'}
+                          </button>
+                        )}
                         <span className="inline-flex items-center gap-1 font-semibold text-primary-800">
                           <Users size={11} /> {subs.length} submitted ({gradedCount} graded)
                         </span>
@@ -649,7 +1261,7 @@ export default function AdminLessonsAssignmentsManager({
                   )}
                   <button
                     type="button"
-                    onClick={() => openEditModal(item)}
+                    onClick={() => openEditPage(item)}
                     className="p-2 rounded-xl border border-sand-200 text-ink-600 hover:text-primary-800 hover:bg-sand-50 transition-colors cursor-pointer"
                     title="Edit"
                   >
@@ -667,341 +1279,6 @@ export default function AdminLessonsAssignmentsManager({
               </div>
             );
           })}
-        </div>
-      )}
-
-      {/* Quick Add / Edit Content Modal */}
-      {isFormOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-ink-950/50 backdrop-blur-xs">
-          <div className="w-full max-w-xl max-h-[90vh] flex flex-col rounded-2xl bg-white border border-sand-200 shadow-elevated overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-sand-200 bg-sand-50/70">
-              <h3 className="font-heading font-bold text-base text-ink-900">
-                {editingItem ? 'Edit Course Content' : 'Add Lesson or Assignment'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setIsFormOpen(false)}
-                className="p-1.5 rounded-lg text-ink-500 hover:bg-sand-200 cursor-pointer"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-5 space-y-4">
-              {/* Content Type Selector (4 one-click pills) */}
-              {editingItem?.kind !== 'standalone_assignment' && (
-                <div>
-                  <label className="block text-xs font-semibold text-ink-800 mb-1.5">
-                    Content Type
-                  </label>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {Object.entries(TYPE_META).map(([key, meta]) => {
-                      const Icon = meta.icon;
-                      const active = formState.type === key;
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => setFormState((s) => ({ ...s, type: key }))}
-                          className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                            active
-                              ? 'bg-[#0B3324] text-white border-[#0B3324] shadow-2xs'
-                              : 'bg-white text-ink-700 border-sand-200 hover:bg-sand-50'
-                          }`}
-                        >
-                          <Icon size={13} />
-                          <span>{meta.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Course & Module */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-ink-800 mb-1">Course *</label>
-                  <select
-                    value={formState.courseId}
-                    onChange={(e) => handleCourseChangeInModal(e.target.value)}
-                    disabled={Boolean(editingItem)}
-                    className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs sm:text-sm bg-white disabled:bg-sand-100"
-                    required
-                  >
-                    <option value="">Select course...</option>
-                    {courses.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {editingItem?.kind !== 'standalone_assignment' && (
-                  <div>
-                    <label className="block text-xs font-semibold text-ink-800 mb-1">Module</label>
-                    <select
-                      value={formState.moduleId}
-                      onChange={(e) => setFormState((s) => ({ ...s, moduleId: e.target.value }))}
-                      className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs sm:text-sm bg-white"
-                    >
-                      {(selectedCourseObj?.modules || []).map((m, idx) => (
-                        <option key={m.id} value={m.id}>
-                          {m.title || `Module ${idx + 1}`}
-                        </option>
-                      ))}
-                      <option value="__new__">+ Create New Module</option>
-                    </select>
-                  </div>
-                )}
-              </div>
-
-              {formState.moduleId === '__new__' && editingItem?.kind !== 'standalone_assignment' && (
-                <div>
-                  <label className="block text-xs font-semibold text-ink-800 mb-1">
-                    New Module Title
-                  </label>
-                  <input
-                    type="text"
-                    value={formState.newModuleTitle}
-                    onChange={(e) => setFormState((s) => ({ ...s, newModuleTitle: e.target.value }))}
-                    placeholder="e.g., Week 2: Foundations of Grammar"
-                    className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs sm:text-sm"
-                  />
-                </div>
-              )}
-
-              {/* Title & Duration */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className={formState.type === 'assignment' ? 'sm:col-span-3' : 'sm:col-span-2'}>
-                  <label className="block text-xs font-semibold text-ink-800 mb-1">Title *</label>
-                  <input
-                    type="text"
-                    value={formState.title}
-                    onChange={(e) => setFormState((s) => ({ ...s, title: e.target.value }))}
-                    placeholder={
-                      formState.type === 'assignment'
-                        ? 'e.g., Week 2 Reflection Assignment'
-                        : formState.type === 'assessment'
-                        ? 'e.g., Module 1 Comprehension Quiz'
-                        : 'e.g., Lesson 5: Rules of Noon Sakinah'
-                    }
-                    className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs sm:text-sm"
-                    required
-                  />
-                </div>
-                {formState.type !== 'assignment' && (
-                  <div>
-                    <label className="block text-xs font-semibold text-ink-800 mb-1">
-                      Duration (min)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={formState.durationMinutes}
-                      onChange={(e) => setFormState((s) => ({ ...s, durationMinutes: e.target.value }))}
-                      className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs sm:text-sm"
-                    />
-                  </div>
-                )}
-              </div>
-
-              {/* VIDEO FIELDS */}
-              {formState.type === 'video' && (
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-ink-800 mb-1">
-                      Bunny Stream / Video Embed URL
-                    </label>
-                    <input
-                      type="url"
-                      value={formState.videoUrl}
-                      onChange={(e) => setFormState((s) => ({ ...s, videoUrl: e.target.value }))}
-                      placeholder="https://iframe.mediadelivery.net/embed/..."
-                      className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs sm:text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-ink-800 mb-1">
-                      Lecture Notes (optional)
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={formState.readingNotes}
-                      onChange={(e) => setFormState((s) => ({ ...s, readingNotes: e.target.value }))}
-                      placeholder="Key takeaways or notes for students..."
-                      className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs sm:text-sm"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* READING FIELDS */}
-              {formState.type === 'reading' && (
-                <div>
-                  <label className="block text-xs font-semibold text-ink-800 mb-1">
-                    Reading Text / Study Notes
-                  </label>
-                  <textarea
-                    rows={5}
-                    value={formState.readingNotes}
-                    onChange={(e) => setFormState((s) => ({ ...s, readingNotes: e.target.value }))}
-                    placeholder="Paste reading material, commentary, or study guide..."
-                    className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs sm:text-sm"
-                  />
-                </div>
-              )}
-
-              {/* ASSIGNMENT FIELDS */}
-              {formState.type === 'assignment' && (
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-ink-800 mb-1">
-                      Assignment Prompt / Instructions
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={formState.assignmentInstructions}
-                      onChange={(e) =>
-                        setFormState((s) => ({ ...s, assignmentInstructions: e.target.value }))
-                      }
-                      placeholder="Explain what students should write or upload..."
-                      className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs sm:text-sm"
-                    />
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-ink-800 mb-1">
-                        Due Date (optional)
-                      </label>
-                      <input
-                        type="date"
-                        value={formState.assignmentDueDate}
-                        onChange={(e) =>
-                          setFormState((s) => ({ ...s, assignmentDueDate: e.target.value }))
-                        }
-                        className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs sm:text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-ink-800 mb-1">
-                        Max Points
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        value={formState.assignmentMaxPoints}
-                        onChange={(e) =>
-                          setFormState((s) => ({ ...s, assignmentMaxPoints: e.target.value }))
-                        }
-                        className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs sm:text-sm"
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* QUIZ FIELDS */}
-              {formState.type === 'assessment' && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <label className="text-xs font-semibold text-ink-800">Passing Score (%):</label>
-                      <input
-                        type="number"
-                        min="1"
-                        max="100"
-                        value={formState.passingScore}
-                        onChange={(e) => setFormState((s) => ({ ...s, passingScore: e.target.value }))}
-                        className="w-16 rounded-lg border border-sand-300 px-2 py-1 text-xs text-center"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleAddQuizQ}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold cursor-pointer"
-                    >
-                      <Plus size={12} /> Add Question
-                    </button>
-                  </div>
-
-                  {formState.quizQuestions.length === 0 ? (
-                    <p className="text-xs text-ink-500 bg-sand-50 border border-dashed border-sand-300 rounded-xl p-4 text-center">
-                      Click &ldquo;Add Question&rdquo; to add multiple-choice quiz questions.
-                    </p>
-                  ) : (
-                    <div className="space-y-3">
-                      {formState.quizQuestions.map((q, qIdx) => (
-                        <div key={q.id || qIdx} className="p-3 rounded-xl bg-sand-50 border border-sand-200 space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold text-ink-700">Question {qIdx + 1}</span>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveQuizQ(qIdx)}
-                              className="text-ink-400 hover:text-red-600 cursor-pointer"
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          </div>
-                          <input
-                            type="text"
-                            value={q.question || ''}
-                            onChange={(e) => handleUpdateQuizQ(qIdx, 'question', e.target.value)}
-                            placeholder="Enter question text..."
-                            className="w-full rounded-lg border border-sand-300 bg-white px-2.5 py-1.5 text-xs"
-                          />
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                            {(q.options || ['', '', '', '']).map((opt, oIdx) => (
-                              <div key={oIdx} className="flex items-center gap-1.5">
-                                <input
-                                  type="radio"
-                                  name={`correct_${qIdx}`}
-                                  checked={Number(q.correctIndex) === oIdx}
-                                  onChange={() => handleUpdateQuizQ(qIdx, 'correctIndex', oIdx)}
-                                  title="Mark as correct option"
-                                />
-                                <input
-                                  type="text"
-                                  value={opt}
-                                  onChange={(e) => handleUpdateQuizOption(qIdx, oIdx, e.target.value)}
-                                  placeholder={`Option ${oIdx + 1}`}
-                                  className="flex-1 rounded-lg border border-sand-200 bg-white px-2 py-1 text-xs"
-                                />
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {formError && (
-                <p className="text-xs text-red-700 bg-red-50 border border-red-200 px-3 py-2 rounded-lg">
-                  {formError}
-                </p>
-              )}
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-sand-100">
-                <button
-                  type="button"
-                  onClick={() => setIsFormOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-sand-300 text-xs font-semibold text-ink-700 hover:bg-sand-100 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSaving}
-                  className="px-4 py-2 rounded-xl bg-[#0B3324] hover:bg-[#072318] disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
-                >
-                  {isSaving ? 'Saving...' : editingItem ? 'Save Changes' : 'Publish Now'}
-                </button>
-              </div>
-            </form>
-          </div>
         </div>
       )}
 
