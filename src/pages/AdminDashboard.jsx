@@ -98,6 +98,7 @@ import MinimalDropdown from '../components/admin/MinimalDropdown';
 import IntakeModal from '../components/admin/IntakeModal';
 import YearTabbedCohortView from '../components/admin/YearTabbedCohortView';
 import EnrollStudentModal from '../components/admin/EnrollStudentModal';
+import BulkUploadStudentsModal from '../components/admin/BulkUploadStudentsModal';
 import {
   useSupabaseCourses,
   deleteCourseSupabase,
@@ -464,6 +465,7 @@ export default function AdminDashboard() {
   // Enroll Student Modal State & Handlers (Course + Pathway + Online/On-site Group)
   const [isEnrollModalOpen, setIsEnrollModalOpen] = useState(false);
   const [enrollModalStudentId, setEnrollModalStudentId] = useState('');
+  const [isBulkUploadModalOpen, setIsBulkUploadModalOpen] = useState(false);
 
   const handleOpenEnrollModal = (studentId = '') => {
     setEnrollModalStudentId(studentId || '');
@@ -3888,6 +3890,15 @@ export default function AdminDashboard() {
                   >
                     <GraduationCap size={14} />
                     Enroll Student
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsBulkUploadModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 py-2 rounded-xl bg-white hover:bg-sand-100 text-primary-900 border border-sand-300 text-xs font-bold transition-all shadow-2xs cursor-pointer whitespace-nowrap"
+                    title="Download CSV template & bulk import/enroll students"
+                  >
+                    <UploadCloud size={14} />
+                    Bulk Upload CSV
                   </button>
                 </div>
               </div>
@@ -7803,6 +7814,23 @@ export default function AdminDashboard() {
           onEnrollSubmit={handleEnrollStudentSubmit}
           onUpdateDeliveryMode={handleUpdateEnrollmentMode}
           onRemoveEnrollment={handleRemoveStudentEnrollment}
+        />
+
+        {/* BULK UPLOAD STUDENTS (CSV) MODAL */}
+        <BulkUploadStudentsModal
+          isOpen={isBulkUploadModalOpen}
+          onClose={() => setIsBulkUploadModalOpen(false)}
+          existingStudents={students}
+          pathways={pathways}
+          courses={courses}
+          batches={sbBatches}
+          onEnrollStudent={enrollStudentCoursesSupabase}
+          onComplete={async () => {
+            await Promise.all([
+              refetchSbStudents ? refetchSbStudents() : Promise.resolve(),
+              refetchSbCourses ? refetchSbCourses() : Promise.resolve(),
+            ]);
+          }}
         />
 
         {/* ADD / EDIT STUDENT MODAL (Identity & Profile Only) */}

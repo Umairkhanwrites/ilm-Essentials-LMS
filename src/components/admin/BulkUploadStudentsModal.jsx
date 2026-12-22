@@ -1,0 +1,954 @@
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import {
+  X,
+  UploadCloud,
+  Download,
+  FileSpreadsheet,
+  CheckCircle2,
+  AlertCircle,
+  Users,
+  Video,
+  MapPin,
+  CheckSquare,
+  Square,
+  BookOpen,
+  Loader2,
+  Info,
+} from 'lucide-react';
+import { generateTemporaryPassword, saveStudent } from '../../services/courseStorage';
+
+const TEMPLATE_HEADERS = [
+  'full_name',
+  'email',
+  'phone',
+  'gender',
+  'city',
+  'country',
+  'timezone',
+  'date_of_birth',
+  'cnic',
+  'guardian_name',
+  'guardian_phone',
+  'delivery_mode',
+  'password',
+];
+
+const TEMPLATE_SAMPLE_ROWS = [
+  [
+    'Ibrahim Qasim',
+    'ibrahim.qasim@example.com',
+    '+92 300 1234567',
+    'male',
+    'Lahore',
+    'Pakistan',
+    'PKT (UTC+5)',
+    '2001-05-14',
+    '35202-1234567-1',
+    'Muhammad Qasim',
+    '+92 300 7654321',
+    'onsite',
+    '',
+  ],
+  [
+    'Aisha Siddiqui',
+    'aisha.siddiqui@example.com',
+    '+92 321 9876543',
+    'female',
+    'Karachi',
+    'Pakistan',
+    'PKT (UTC+5)',
+    '2002-09-22',
+    '',
+    'Tariq Siddiqui',
+    '+92 321 1122334',
+    'online',
+    '',
+  ],
+];
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function escapeCsvCell(val) {
+  const str = String(val ?? '');
+  if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function downloadCsvFile(filename, headers, rows) {
+  const lines = [
+    headers.map(escapeCsvCell).join(','),
+    ...rows.map((row) => row.map(escapeCsvCell).join(',')),
+  ];
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * RFC-4180 compliant CSV parser (handles quoted commas, escaped quotes, UTF-8 BOM, CRLF/LF)
+ */
+function parseCsvText(rawText) {
+  const text = String(rawText || '').replace(/^\uFEFF/, '');
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1];
+
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        field += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        field += ch;
+      }
+    } else {
+      if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        row.push(field.trim());
+        field = '';
+      } else if (ch === '\r' && next === '\n') {
+        row.push(field.trim());
+        rows.push(row);
+        row = [];
+        field = '';
+        i++;
+      } else if (ch === '\n' || ch === '\r') {
+        row.push(field.trim());
+        rows.push(row);
+        row = [];
+        field = '';
+      } else {
+        field += ch;
+      }
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field.trim());
+    rows.push(row);
+  }
+
+  return rows.filter((r) => r.some((cell) => cell !== ''));
+}
+
+function normalizeHeaderKey(rawHeader) {
+  const h = String(rawHeader || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+
+  const aliases = {
+    full_name: 'full_name',
+    name: 'full_name',
+    student_name: 'full_name',
+    email: 'email',
+    email_address: 'email',
+    phone: 'phone',
+    whatsapp: 'phone',
+    mobile: 'phone',
+    whatsapp_number: 'phone',
+    mobile_number: 'phone',
+    phone_number: 'phone',
+    gender: 'gender',
+    sex: 'gender',
+    section: 'gender',
+    city: 'city',
+    country: 'country',
+    timezone: 'timezone',
+    time_zone: 'timezone',
+    date_of_birth: 'date_of_birth',
+    dob: 'date_of_birth',
+    birth_date: 'date_of_birth',
+    cnic: 'cnic',
+    national_id: 'cnic',
+    id_number: 'cnic',
+    guardian_name: 'guardian_name',
+    emergency_contact_name: 'guardian_name',
+    guardian: 'guardian_name',
+    guardian_phone: 'guardian_phone',
+    emergency_contact_phone: 'guardian_phone',
+    emergency_phone: 'guardian_phone',
+    delivery_mode: 'delivery_mode',
+    mode: 'delivery_mode',
+    group: 'delivery_mode',
+    attendance_mode: 'delivery_mode',
+    format: 'delivery_mode',
+    password: 'password',
+    temp_password: 'password',
+  };
+
+  return aliases[h] || h;
+}
+
+function normalizeGenderValue(val) {
+  const v = String(val || '').trim().toLowerCase();
+  if (!v) return '';
+  if (['male', 'm', 'brother', 'brothers'].includes(v)) return 'male';
+  if (['female', 'f', 'sister', 'sisters'].includes(v)) return 'female';
+  return '';
+}
+
+function normalizeDeliveryModeValue(val, fallback = 'online') {
+  const v = String(val || '').trim().toLowerCase();
+  if (!v) return fallback;
+  if (['onsite', 'on-site', 'on site', 'campus', 'in-person', 'in person'].includes(v)) {
+    return 'onsite';
+  }
+  if (['online', 'live-online', 'remote', 'zoom', 'meet'].includes(v)) {
+    return 'online';
+  }
+  return fallback;
+}
+
+export default function BulkUploadStudentsModal({
+  isOpen,
+  onClose,
+  existingStudents = [],
+  pathways = [],
+  courses = [],
+  batches = [],
+  onEnrollStudent,
+  onComplete,
+}) {
+  const fileInputRef = useRef(null);
+
+  const [fileName, setFileName] = useState('');
+  const [parsedRows, setParsedRows] = useState([]);
+  const [parseError, setParseError] = useState('');
+
+  // Optional auto-enrollment settings
+  const [autoEnroll, setAutoEnroll] = useState(true);
+  const [selectedPathwayId, setSelectedPathwayId] = useState('');
+  const [selectedCohortId, setSelectedCohortId] = useState('');
+  const [selectedCourseIds, setSelectedCourseIds] = useState([]);
+  const [defaultDeliveryMode, setDefaultDeliveryMode] = useState('online');
+
+  // Import execution state
+  const [isImporting, setIsImporting] = useState(false);
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
+  const [importSummary, setImportSummary] = useState(null); // { created, updated, enrolled, failed, credentialsRows, errors }
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setFileName('');
+    setParsedRows([]);
+    setParseError('');
+    setImportSummary(null);
+    setProgress({ done: 0, total: 0 });
+    setIsImporting(false);
+    const defaultPath = pathways[0]?.id || pathways[0]?.slug || '';
+    setSelectedPathwayId(defaultPath);
+    setSelectedCourseIds([]);
+    setDefaultDeliveryMode('online');
+  }, [isOpen, pathways]);
+
+  const existingEmailSet = useMemo(() => {
+    return new Set((existingStudents || []).map((s) => String(s.email || '').trim().toLowerCase()).filter(Boolean));
+  }, [existingStudents]);
+
+  const activePathwayObj = useMemo(
+    () => pathways.find((p) => p.id === selectedPathwayId || p.slug === selectedPathwayId) || null,
+    [pathways, selectedPathwayId]
+  );
+
+  const pathwayCourses = useMemo(() => {
+    if (!selectedPathwayId) return courses;
+    const pid = selectedPathwayId.toLowerCase();
+    const pSlug = (activePathwayObj?.slug || '').toLowerCase();
+    return courses.filter((c) => {
+      const cid = (c.pathway_id || c.category || '').toLowerCase();
+      return cid === pid || (pSlug && cid === pSlug);
+    });
+  }, [courses, selectedPathwayId, activePathwayObj]);
+
+  const pathwayBatches = useMemo(() => {
+    if (!selectedPathwayId) return [];
+    const pid = selectedPathwayId.toLowerCase();
+    return (batches || []).filter(
+      (b) =>
+        (b.pathway_id || '').toLowerCase() === pid &&
+        b.status !== 'archived' &&
+        b.status !== 'completed'
+    );
+  }, [batches, selectedPathwayId]);
+
+  useEffect(() => {
+    setSelectedCohortId(pathwayBatches[0]?.id || '');
+    setSelectedCourseIds([]);
+  }, [selectedPathwayId, pathwayBatches.length]);
+
+  const handleDownloadTemplate = () => {
+    downloadCsvFile('ilm_students_upload_template.csv', TEMPLATE_HEADERS, TEMPLATE_SAMPLE_ROWS);
+  };
+
+  const handleFileSelected = (file) => {
+    if (!file) return;
+    setParseError('');
+    setImportSummary(null);
+
+    if (!file.name.toLowerCase().endsWith('.csv')) {
+      setParseError('Please upload a .csv file. In Excel or Google Sheets, choose "Download / Save As → CSV (.csv)".');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const matrix = parseCsvText(ev.target?.result || '');
+        if (matrix.length < 2) {
+          setParseError('The CSV file appears empty or only contains headers. Please add at least one student row.');
+          setParsedRows([]);
+          return;
+        }
+
+        const headers = matrix[0].map(normalizeHeaderKey);
+        if (!headers.includes('full_name') || !headers.includes('email')) {
+          setParseError('Missing required columns: "full_name" and "email". Please use the downloadable CSV template.');
+          setParsedRows([]);
+          return;
+        }
+
+        const seenEmails = new Set();
+        const rows = matrix.slice(1).map((cells, idx) => {
+          const obj = {};
+          headers.forEach((key, colIdx) => {
+            obj[key] = cells[colIdx] ?? '';
+          });
+
+          const rowNumber = idx + 2;
+          const fullName = String(obj.full_name || '').trim();
+          const email = String(obj.email || '').trim().toLowerCase();
+          const errors = [];
+
+          if (!fullName) errors.push('Missing full_name');
+          if (!email) errors.push('Missing email');
+          else if (!EMAIL_REGEX.test(email)) errors.push('Invalid email format');
+          else if (seenEmails.has(email)) errors.push('Duplicate email in sheet');
+
+          if (email) seenEmails.add(email);
+
+          const rawDob = String(obj.date_of_birth || '').trim();
+          const validDob = /^\d{4}-\d{2}-\d{2}$/.test(rawDob) ? rawDob : '';
+
+          return {
+            rowNumber,
+            fullName,
+            email,
+            phone: String(obj.phone || '').trim(),
+            gender: normalizeGenderValue(obj.gender),
+            city: String(obj.city || '').trim(),
+            country: String(obj.country || '').trim(),
+            timezone: String(obj.timezone || '').trim(),
+            dateOfBirth: validDob,
+            cnic: String(obj.cnic || '').trim(),
+            guardianName: String(obj.guardian_name || '').trim(),
+            guardianPhone: String(obj.guardian_phone || '').trim(),
+            rawDeliveryMode: String(obj.delivery_mode || '').trim(),
+            password: String(obj.password || '').trim(),
+            alreadyExists: existingEmailSet.has(email),
+            errors,
+            isValid: errors.length === 0,
+          };
+        });
+
+        setFileName(file.name);
+        setParsedRows(rows);
+      } catch (err) {
+        setParseError(`Failed to parse CSV file: ${err?.message || 'Unknown error'}`);
+        setParsedRows([]);
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const validRows = useMemo(() => parsedRows.filter((r) => r.isValid), [parsedRows]);
+  const invalidRows = useMemo(() => parsedRows.filter((r) => !r.isValid), [parsedRows]);
+
+  const toggleCourse = (courseId) => {
+    setSelectedCourseIds((prev) =>
+      prev.includes(courseId) ? prev.filter((id) => id !== courseId) : [...prev, courseId]
+    );
+  };
+
+  const allPathwayCoursesSelected =
+    pathwayCourses.length > 0 && pathwayCourses.every((c) => selectedCourseIds.includes(c.id));
+
+  const handleToggleAllPathwayCourses = () => {
+    const allIds = pathwayCourses.map((c) => c.id);
+    setSelectedCourseIds(allPathwayCoursesSelected ? [] : allIds);
+  };
+
+  const handleStartImport = async () => {
+    if (validRows.length === 0) return;
+    if (autoEnroll && selectedCourseIds.length === 0) {
+      setParseError('Please select at least one course to enroll students into, or uncheck "Also enroll uploaded students".');
+      return;
+    }
+    setParseError('');
+    setIsImporting(true);
+    setProgress({ done: 0, total: validRows.length });
+
+    const selectedCourseTitles = courses
+      .filter((c) => selectedCourseIds.includes(c.id))
+      .map((c) => c.title)
+      .join('; ');
+
+    let created = 0;
+    let updated = 0;
+    let enrolled = 0;
+    let failed = 0;
+    const errors = [];
+    const credentialsRows = [];
+    const portalUrl = `${window.location.origin}/login`;
+
+    // Process in small batches of 3 to avoid overwhelming self-hosted Edge Functions
+    const BATCH_SIZE = 3;
+    for (let i = 0; i < validRows.length; i += BATCH_SIZE) {
+      const slice = validRows.slice(i, i + BATCH_SIZE);
+      await Promise.all(
+        slice.map(async (row) => {
+          const effectiveMode = normalizeDeliveryModeValue(row.rawDeliveryMode, defaultDeliveryMode);
+          const tempPass =
+            row.password && row.password.length >= 6
+              ? row.password
+              : generateTemporaryPassword();
+
+          try {
+            const saved = await saveStudent({
+              name: row.fullName,
+              email: row.email,
+              phone: row.phone,
+              gender: row.gender || null,
+              city: row.city || null,
+              country: row.country || null,
+              timezone: row.timezone || null,
+              date_of_birth: row.dateOfBirth || null,
+              cnic: row.cnic || null,
+              guardian_name: row.guardianName || null,
+              guardian_phone: row.guardianPhone || null,
+              ...(!row.alreadyExists ? { password: tempPass, mustChangePassword: true } : {}),
+            });
+
+            const studentId = saved?.id;
+            if (!studentId) {
+              throw new Error('Account provisioning did not return a valid student ID.');
+            }
+
+            if (row.alreadyExists) updated++;
+            else created++;
+
+            if (autoEnroll && selectedCourseIds.length > 0 && onEnrollStudent) {
+              const enrRes = await onEnrollStudent({
+                studentId,
+                pathwayId: activePathwayObj?.id || selectedPathwayId,
+                courseIds: selectedCourseIds,
+                cohortId: selectedCohortId || null,
+                deliveryMode: effectiveMode,
+              });
+              if (enrRes?.success === false) {
+                throw new Error(enrRes.error || 'Account created, but course enrollment failed.');
+              }
+              enrolled++;
+            }
+
+            credentialsRows.push([
+              saved?.rollNumber || saved?.roll_number || '',
+              row.fullName,
+              row.email,
+              row.phone,
+              row.alreadyExists ? '(Existing password unchanged)' : (saved?.temporaryPassword || tempPass),
+              autoEnroll ? (effectiveMode === 'onsite' ? 'On-site' : 'Online') : 'Unenrolled',
+              autoEnroll ? selectedCourseTitles : '',
+              portalUrl,
+            ]);
+          } catch (err) {
+            failed++;
+            errors.push(`Row ${row.rowNumber} (${row.email}): ${err?.message || 'Failed'}`);
+          } finally {
+            setProgress((prev) => ({ ...prev, done: prev.done + 1 }));
+          }
+        })
+      );
+    }
+
+    setImportSummary({
+      created,
+      updated,
+      enrolled,
+      failed,
+      credentialsRows,
+      errors,
+    });
+    setIsImporting(false);
+    if (onComplete) {
+      await onComplete();
+    }
+  };
+
+  const handleDownloadCredentials = () => {
+    if (!importSummary?.credentialsRows?.length) return;
+    const today = new Date().toISOString().slice(0, 10);
+    downloadCsvFile(
+      `ilm_student_credentials_${today}.csv`,
+      [
+        'Roll Number',
+        'Full Name',
+        'Email',
+        'WhatsApp / Phone',
+        'Temporary Password',
+        'Delivery Group',
+        'Enrolled Courses',
+        'Portal Login URL',
+      ],
+      importSummary.credentialsRows
+    );
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 bg-primary-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[92vh] flex flex-col border border-sand-200 overflow-hidden">
+        {/* Header */}
+        <div className="px-6 py-4 bg-sand-50 border-b border-sand-200 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-primary-100 text-primary-900">
+              <FileSpreadsheet size={18} />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-ink-900">Bulk Upload Students (CSV Sheet)</h3>
+              <p className="text-[11px] text-ink-500">
+                Import dozens of students at once, auto-generate Roll Numbers &amp; passwords, and optionally enroll them.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={isImporting}
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-ink-400 hover:text-ink-700 hover:bg-sand-200/60 cursor-pointer disabled:opacity-40"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="p-6 overflow-y-auto space-y-5 flex-1">
+          {/* Step 1: Instructions & Download Template */}
+          <div className="p-4 rounded-xl bg-primary-50/50 border border-primary-200/70 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2">
+                <Info size={15} className="text-primary-800 shrink-0 mt-0.5" />
+                <div>
+                  <h4 className="text-xs font-bold text-primary-950">Step 1: Prepare Your Student Sheet (CSV Format)</h4>
+                  <p className="text-[11px] text-primary-900/80 mt-0.5">
+                    Download the template below, open it in Excel or Google Sheets, replace the 2 sample rows with your students, and save/export as <strong>.csv</strong>.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleDownloadTemplate}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-primary-900 text-primary-900 hover:text-white border border-primary-300 text-xs font-bold transition-colors shrink-0 cursor-pointer shadow-2xs"
+              >
+                <Download size={13} />
+                Download CSV Template
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px] bg-white/80 rounded-lg p-3 border border-primary-100">
+              <div>
+                <span className="font-bold text-ink-800 block mb-0.5">Required Columns:</span>
+                <code className="text-[10px] bg-sand-100 px-1.5 py-0.5 rounded font-semibold text-primary-900">full_name</code>{' '}
+                <code className="text-[10px] bg-sand-100 px-1.5 py-0.5 rounded font-semibold text-primary-900">email</code>
+              </div>
+              <div>
+                <span className="font-bold text-ink-800 block mb-0.5">Optional Columns:</span>
+                <span className="text-ink-600">
+                  <code>phone</code>, <code>gender</code> (<code>male</code>/<code>female</code>), <code>city</code>, <code>country</code>, <code>timezone</code>, <code>date_of_birth</code> (<code>YYYY-MM-DD</code>), <code>cnic</code>, <code>guardian_name</code>, <code>guardian_phone</code>, <code>delivery_mode</code> (<code>online</code>/<code>onsite</code>), <code>password</code> (auto-generated if blank).
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {parseError && (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+              <AlertCircle size={15} className="shrink-0" />
+              <span>{parseError}</span>
+            </div>
+          )}
+
+          {/* Completion Summary View */}
+          {importSummary ? (
+            <div className="space-y-4">
+              <div className="p-5 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-3">
+                <div className="flex items-center gap-2.5">
+                  <CheckCircle2 size={22} className="text-emerald-700" />
+                  <div>
+                    <h4 className="text-sm font-bold text-emerald-950">Bulk Import Completed</h4>
+                    <p className="text-xs text-emerald-800">
+                      Download the credentials sheet below to share Roll Numbers &amp; temporary passwords with your students.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+                  <div className="bg-white rounded-xl p-3 border border-emerald-200/70">
+                    <div className="text-[10px] font-bold uppercase text-ink-400">New Accounts</div>
+                    <div className="text-lg font-bold text-emerald-800">{importSummary.created}</div>
+                  </div>
+                  <div className="bg-white rounded-xl p-3 border border-emerald-200/70">
+                    <div className="text-[10px] font-bold uppercase text-ink-400">Updated</div>
+                    <div className="text-lg font-bold text-ink-800">{importSummary.updated}</div>
+                  </div>
+                  <div className="bg-white rounded-xl p-3 border border-emerald-200/70">
+                    <div className="text-[10px] font-bold uppercase text-ink-400">Enrolled</div>
+                    <div className="text-lg font-bold text-primary-800">{importSummary.enrolled}</div>
+                  </div>
+                  <div className="bg-white rounded-xl p-3 border border-emerald-200/70">
+                    <div className="text-[10px] font-bold uppercase text-ink-400">Failed</div>
+                    <div className={`text-lg font-bold ${importSummary.failed > 0 ? 'text-red-600' : 'text-ink-400'}`}>
+                      {importSummary.failed}
+                    </div>
+                  </div>
+                </div>
+
+                {importSummary.credentialsRows.length > 0 && (
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      onClick={handleDownloadCredentials}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                    >
+                      <Download size={14} />
+                      Download Credentials Sheet ({importSummary.credentialsRows.length} Students)
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {importSummary.errors.length > 0 && (
+                <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 space-y-1.5">
+                  <div className="text-xs font-bold text-red-900">Errors ({importSummary.errors.length})</div>
+                  <ul className="text-[11px] text-red-700 list-disc pl-4 max-h-32 overflow-y-auto space-y-0.5">
+                    {importSummary.errors.map((e, i) => (
+                      <li key={i}>{e}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* Step 2: File Upload Dropzone */}
+              <div>
+                <label className="text-xs font-bold text-ink-800 block mb-2">
+                  Step 2: Upload Filled CSV Sheet
+                </label>
+                <div
+                  onClick={() => !isImporting && fileInputRef.current?.click()}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (!isImporting && e.dataTransfer.files?.[0]) {
+                      handleFileSelected(e.dataTransfer.files[0]);
+                    }
+                  }}
+                  className="border-2 border-dashed border-sand-300 hover:border-primary-500 rounded-2xl p-6 text-center bg-sand-50/50 hover:bg-primary-50/30 transition-colors cursor-pointer"
+                >
+                  <UploadCloud size={26} className="mx-auto text-primary-700 mb-2" />
+                  <div className="text-xs font-bold text-ink-900">
+                    {fileName ? `Loaded: ${fileName}` : 'Click to choose a .csv file or drag and drop here'}
+                  </div>
+                  <div className="text-[11px] text-ink-500 mt-0.5">
+                    Supports Excel / Google Sheets CSV exports (UTF-8)
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".csv,text/csv"
+                    className="hidden"
+                    onChange={(e) => {
+                      if (e.target.files?.[0]) handleFileSelected(e.target.files[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
+              </div>
+
+              {/* Step 3: Optional Auto-Enroll Settings */}
+              <div className="p-4 rounded-xl bg-sand-50/80 border border-sand-200 space-y-3">
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={autoEnroll}
+                    disabled={isImporting}
+                    onChange={(e) => setAutoEnroll(e.target.checked)}
+                    className="w-4 h-4 rounded text-emerald-700 accent-emerald-700 cursor-pointer"
+                  />
+                  <span className="text-xs font-bold text-ink-900">
+                    Step 3 (Optional): Also enroll uploaded students into a Pathway &amp; Course(s)
+                  </span>
+                </label>
+
+                {autoEnroll && (
+                  <div className="space-y-3 pt-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-[11px] font-bold text-ink-700 block mb-1">Academic Pathway *</label>
+                        <select
+                          value={selectedPathwayId}
+                          disabled={isImporting}
+                          onChange={(e) => setSelectedPathwayId(e.target.value)}
+                          className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white font-semibold text-ink-900"
+                        >
+                          {pathways.length === 0 && <option value="foundations">Ilm Foundations</option>}
+                          {pathways.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[11px] font-bold text-ink-700 block mb-1">Intake / Batch</label>
+                        <select
+                          value={selectedCohortId}
+                          disabled={isImporting || pathwayBatches.length === 0}
+                          onChange={(e) => setSelectedCohortId(e.target.value)}
+                          className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white text-ink-800 disabled:bg-sand-100"
+                        >
+                          {pathwayBatches.length === 0 ? (
+                            <option value="">Default Active Batch</option>
+                          ) : (
+                            pathwayBatches.map((b) => (
+                              <option key={b.id} value={b.id}>
+                                {b.name}
+                              </option>
+                            ))
+                          )}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-[11px] font-bold text-ink-700 flex items-center gap-1">
+                          <BookOpen size={12} className="text-primary-700" />
+                          Select Course(s) * ({selectedCourseIds.length} selected)
+                        </label>
+                        {pathwayCourses.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={isImporting}
+                            onClick={handleToggleAllPathwayCourses}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-primary-800 hover:text-primary-950 cursor-pointer"
+                          >
+                            {allPathwayCoursesSelected ? <CheckSquare size={12} /> : <Square size={12} />}
+                            {allPathwayCoursesSelected ? 'Clear' : 'Select All in Pathway'}
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-32 overflow-y-auto pr-1">
+                        {pathwayCourses.map((c) => {
+                          const isChecked = selectedCourseIds.includes(c.id);
+                          return (
+                            <label
+                              key={c.id}
+                              className={`flex items-center gap-2 p-2 rounded-lg border text-xs cursor-pointer ${
+                                isChecked
+                                  ? 'bg-emerald-50 border-emerald-300 text-emerald-950 font-semibold'
+                                  : 'bg-white border-sand-200 text-ink-700 hover:bg-sand-50'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                disabled={isImporting}
+                                onChange={() => toggleCourse(c.id)}
+                                className="rounded accent-emerald-700 cursor-pointer"
+                              />
+                              <span className="truncate">{c.title}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-bold text-ink-700 flex items-center gap-1 mb-1.5">
+                        <Users size={12} className="text-primary-700" />
+                        Default Student Group (used if a row&apos;s <code className="px-1 bg-sand-200/70 rounded">delivery_mode</code> cell is blank)
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isImporting}
+                          onClick={() => setDefaultDeliveryMode('online')}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer ${
+                            defaultDeliveryMode === 'online'
+                              ? 'bg-sky-50 border-sky-400 text-sky-900'
+                              : 'bg-white border-sand-200 text-ink-600'
+                          }`}
+                        >
+                          <Video size={13} />
+                          Online Group
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isImporting}
+                          onClick={() => setDefaultDeliveryMode('onsite')}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer ${
+                            defaultDeliveryMode === 'onsite'
+                              ? 'bg-amber-50 border-amber-400 text-amber-900'
+                              : 'bg-white border-sand-200 text-ink-600'
+                          }`}
+                        >
+                          <MapPin size={13} />
+                          On-site Group
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Validation Preview Table */}
+              {parsedRows.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-ink-800">Preview ({parsedRows.length} rows detected)</span>
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">
+                        {validRows.length} Ready
+                      </span>
+                      {invalidRows.length > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700 font-bold">
+                          {invalidRows.length} Invalid (will skip)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto rounded-xl border border-sand-200 max-h-52 overflow-y-auto">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="bg-sand-100 text-ink-700 font-bold uppercase sticky top-0 border-b border-sand-200">
+                        <tr>
+                          <th className="py-2 px-2.5">Row</th>
+                          <th className="py-2 px-2.5">Full Name</th>
+                          <th className="py-2 px-2.5">Email</th>
+                          <th className="py-2 px-2.5">Phone</th>
+                          <th className="py-2 px-2.5">Group</th>
+                          <th className="py-2 px-2.5 text-right">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-sand-100">
+                        {parsedRows.map((r) => {
+                          const effMode = normalizeDeliveryModeValue(r.rawDeliveryMode, defaultDeliveryMode);
+                          return (
+                            <tr key={r.rowNumber} className={r.isValid ? 'bg-white' : 'bg-red-50/60'}>
+                              <td className="py-1.5 px-2.5 text-ink-400 font-mono">#{r.rowNumber}</td>
+                              <td className="py-1.5 px-2.5 font-semibold text-ink-900">{r.fullName || '—'}</td>
+                              <td className="py-1.5 px-2.5 text-ink-600">{r.email || '—'}</td>
+                              <td className="py-1.5 px-2.5 text-ink-500">{r.phone || '—'}</td>
+                              <td className="py-1.5 px-2.5">
+                                {autoEnroll ? (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                      effMode === 'onsite'
+                                        ? 'bg-amber-100 text-amber-900'
+                                        : 'bg-sky-100 text-sky-900'
+                                    }`}
+                                  >
+                                    {effMode === 'onsite' ? 'On-site' : 'Online'}
+                                  </span>
+                                ) : (
+                                  <span className="text-ink-400">—</span>
+                                )}
+                              </td>
+                              <td className="py-1.5 px-2.5 text-right">
+                                {!r.isValid ? (
+                                  <span className="text-red-700 font-semibold">{r.errors.join(', ')}</span>
+                                ) : r.alreadyExists ? (
+                                  <span className="text-amber-700 font-semibold">Exists (Update)</span>
+                                ) : (
+                                  <span className="text-emerald-700 font-semibold">New</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Live Progress Bar */}
+              {isImporting && (
+                <div className="p-4 rounded-xl bg-primary-50 border border-primary-200 space-y-2">
+                  <div className="flex items-center justify-between text-xs font-bold text-primary-950">
+                    <span className="inline-flex items-center gap-2">
+                      <Loader2 size={14} className="animate-spin text-primary-700" />
+                      Provisioning &amp; enrolling students...
+                    </span>
+                    <span>
+                      {progress.done} / {progress.total}
+                    </span>
+                  </div>
+                  <div className="w-full h-2 bg-primary-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-primary-700 transition-all duration-300"
+                      style={{
+                        width: `${progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="px-6 py-4 bg-sand-50 border-t border-sand-200 flex items-center justify-end gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={isImporting}
+            onClick={onClose}
+            className="px-4 py-2 text-xs font-semibold text-ink-600 hover:text-ink-900 bg-sand-100 hover:bg-sand-200 rounded-xl transition-colors cursor-pointer disabled:opacity-40"
+          >
+            {importSummary ? 'Close' : 'Cancel'}
+          </button>
+          {!importSummary && (
+            <button
+              type="button"
+              disabled={isImporting || validRows.length === 0 || (autoEnroll && selectedCourseIds.length === 0)}
+              onClick={handleStartImport}
+              className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-primary-900 hover:bg-primary-800 disabled:opacity-40 rounded-xl shadow-sm transition-all cursor-pointer"
+            >
+              {isImporting ? <Loader2 size={14} className="animate-spin" /> : <UploadCloud size={14} />}
+              {isImporting
+                ? `Importing (${progress.done}/${progress.total})...`
+                : `Import ${validRows.length} Student${validRows.length === 1 ? '' : 's'}${autoEnroll ? ' & Enroll' : ''}`}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
