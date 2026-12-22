@@ -99,6 +99,7 @@ import IntakeModal from '../components/admin/IntakeModal';
 import YearTabbedCohortView from '../components/admin/YearTabbedCohortView';
 import EnrollStudentModal from '../components/admin/EnrollStudentModal';
 import BulkUploadStudentsModal from '../components/admin/BulkUploadStudentsModal';
+import PaginationBar from '../components/admin/PaginationBar';
 import {
   useSupabaseCourses,
   deleteCourseSupabase,
@@ -243,6 +244,35 @@ export default function AdminDashboard() {
   const [studentCourseFilter, setStudentCourseFilter] = useState('all');
   const [studentGroupFilter, setStudentGroupFilter] = useState('all'); // 'all' | 'online' | 'onsite' | 'unenrolled'
   const [students, setStudents] = useState(() => getAllStudents());
+
+  // Shared pagination state across all large admin tables (default 20 rows/page)
+  const [paginationMap, setPaginationMap] = useState({});
+  const getPagination = (key, items = [], defaultSize = 20) => {
+    const safe = Array.isArray(items) ? items : [];
+    const st = paginationMap[key] || { page: 1, pageSize: defaultSize };
+    const pageSize = st.pageSize || defaultSize;
+    const totalItems = safe.length;
+    const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+    const page = Math.min(Math.max(1, st.page || 1), totalPages);
+    const start = (page - 1) * pageSize;
+    return {
+      page,
+      pageSize,
+      totalItems,
+      totalPages,
+      paginatedItems: safe.slice(start, start + pageSize),
+      onPageChange: (nextPage) =>
+        setPaginationMap((prev) => ({ ...prev, [key]: { ...(prev[key] || { pageSize }), page: nextPage } })),
+      onPageSizeChange: (nextSize) =>
+        setPaginationMap((prev) => ({ ...prev, [key]: { page: 1, pageSize: nextSize } })),
+    };
+  };
+
+  useEffect(() => {
+    setPaginationMap((prev) =>
+      prev.students ? { ...prev, students: { ...prev.students, page: 1 } } : prev
+    );
+  }, [studentSearch, studentYearFilter, studentPathwayFilter, studentCourseFilter, studentGroupFilter]);
 
   // Courses filter & persistent state
   const [courseCategoryFilter, setCourseCategoryFilter] = useState('all');
@@ -3291,7 +3321,7 @@ export default function AdminDashboard() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-sand-100 text-ink-800">
-                    {filteredCourses.map((c) => {
+                    {getPagination('courses', filteredCourses, 20).paginatedItems.map((c) => {
                       const FormatIcon = getFormatIcon(c);
                       const isOnline = c.classCategory === 'online' || c.format === 'live-online' || c.format === 'online';
                       const isOnsite = c.classCategory === 'onsite' || c.format === 'on-site' || c.format === 'onsite';
@@ -3446,6 +3476,20 @@ export default function AdminDashboard() {
                 </table>
               </div>
             )}
+            {filteredCourses.length > 0 && (() => {
+              const pg = getPagination('courses', filteredCourses, 20);
+              return (
+                <PaginationBar
+                  page={pg.page}
+                  pageSize={pg.pageSize}
+                  totalItems={pg.totalItems}
+                  totalPages={pg.totalPages}
+                  onPageChange={pg.onPageChange}
+                  onPageSizeChange={pg.onPageSizeChange}
+                  itemLabel="courses"
+                />
+              );
+            })()}
           </div>
         )}
 
@@ -3917,7 +3961,7 @@ export default function AdminDashboard() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-sand-100 text-ink-800">
-                    {filteredStudents.map((std) => {
+                    {getPagination('students', filteredStudents, 20).paginatedItems.map((std) => {
                       const stdEnrolls = Array.isArray(std.enrollments) ? std.enrollments : [];
                       const onlineCount = stdEnrolls.filter((e) => e.deliveryMode !== 'onsite').length;
                       const onsiteCount = stdEnrolls.filter((e) => e.deliveryMode === 'onsite').length;
@@ -4117,6 +4161,20 @@ export default function AdminDashboard() {
                   </tbody>
                 </table>
               </div>
+              {(() => {
+                const pg = getPagination('students', filteredStudents, 20);
+                return (
+                  <PaginationBar
+                    page={pg.page}
+                    pageSize={pg.pageSize}
+                    totalItems={pg.totalItems}
+                    totalPages={pg.totalPages}
+                    onPageChange={pg.onPageChange}
+                    onPageSizeChange={pg.onPageSizeChange}
+                    itemLabel="students"
+                  />
+                );
+              })()}
             </div>
           )}
 
@@ -4547,6 +4605,20 @@ export default function AdminDashboard() {
                                 })}
                               </div>
                             )}
+                            {(() => {
+                              const pg = getPagination('attendanceRegister', filteredAttendanceStudents, 20);
+                              return (
+                                <PaginationBar
+                                  page={pg.page}
+                                  pageSize={pg.pageSize}
+                                  totalItems={pg.totalItems}
+                                  totalPages={pg.totalPages}
+                                  onPageChange={pg.onPageChange}
+                                  onPageSizeChange={pg.onPageSizeChange}
+                                  itemLabel="students"
+                                />
+                              );
+                            })()}
                           </div>
                         )}
 
@@ -4895,7 +4967,7 @@ export default function AdminDashboard() {
                               </div>
                             ) : (
                               <div className="divide-y divide-sand-100 rounded-xl border border-sand-200 overflow-hidden">
-                                {filteredAttendanceStudents.map((std) => {
+                                {getPagination('attendanceRegister', filteredAttendanceStudents, 20).paginatedItems.map((std) => {
                                   const status = attendanceRecords[std.id] || 'present';
                                   const initial = (std.name || 'S').charAt(0).toUpperCase();
 
@@ -4965,6 +5037,20 @@ export default function AdminDashboard() {
                                 })}
                               </div>
                             )}
+                            {(() => {
+                              const pg = getPagination('attendanceRegister', filteredAttendanceStudents, 20);
+                              return (
+                                <PaginationBar
+                                  page={pg.page}
+                                  pageSize={pg.pageSize}
+                                  totalItems={pg.totalItems}
+                                  totalPages={pg.totalPages}
+                                  onPageChange={pg.onPageChange}
+                                  onPageSizeChange={pg.onPageSizeChange}
+                                  itemLabel="students"
+                                />
+                              );
+                            })()}
                           </div>
                         )}
 
@@ -5342,7 +5428,7 @@ export default function AdminDashboard() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-sand-200">
-                        {filteredAttendanceSessionsList.map((sess) => {
+                        {getPagination('attendanceSessions', filteredAttendanceSessionsList, 20).paginatedItems.map((sess) => {
                           const recs = sess.records || {};
                           const sTotal = Object.keys(recs).length;
                           const sPresent = Object.values(recs).filter((r) => r === 'present').length;
@@ -5411,6 +5497,20 @@ export default function AdminDashboard() {
                     </table>
                   </div>
                 )}
+                {attendanceCourseFilter !== 'all' || filteredAttendanceSessionsList.length > 0 ? (() => {
+                  const pg = getPagination('attendanceSessions', filteredAttendanceSessionsList, 20);
+                  return (
+                    <PaginationBar
+                      page={pg.page}
+                      pageSize={pg.pageSize}
+                      totalItems={pg.totalItems}
+                      totalPages={pg.totalPages}
+                      onPageChange={pg.onPageChange}
+                      onPageSizeChange={pg.onPageSizeChange}
+                      itemLabel="sessions"
+                    />
+                  );
+                })() : null}
               </div>
             );
           })()}
@@ -5782,7 +5882,7 @@ export default function AdminDashboard() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-sand-100 text-ink-800">
-                        {filteredInstallments.map((inst) => {
+                        {getPagination('feeInstallments', filteredInstallments, 20).paginatedItems.map((inst) => {
                           const student = students.find((s) => s.id === inst.studentId);
                           const isManuallySuspended = !!(student?.isVideoRestricted);
                           const isFinanciallyOverdue = inst.status !== 'APPROVED' && inst.status !== 'UNDER_REVIEW' && inst.dueDate < todayDateStr;
@@ -5928,6 +6028,20 @@ export default function AdminDashboard() {
                       </tbody>
                     </table>
                   </div>
+                  {(() => {
+                    const pg = getPagination('feeInstallments', filteredInstallments, 20);
+                    return (
+                      <PaginationBar
+                        page={pg.page}
+                        pageSize={pg.pageSize}
+                        totalItems={pg.totalItems}
+                        totalPages={pg.totalPages}
+                        onPageChange={pg.onPageChange}
+                        onPageSizeChange={pg.onPageSizeChange}
+                        itemLabel="installments"
+                      />
+                    );
+                  })()}
                 </div>
               )}
 
@@ -6053,7 +6167,7 @@ export default function AdminDashboard() {
                     {/* MODE 1: ALL INVOICES (FLAT VIEW)                     */}
                     {/* ==================================================== */}
                     {tableViewMode === 'flat' &&
-                      filteredFees.map((fee) => {
+                      getPagination('feeFlat', filteredFees, 20).paginatedItems.map((fee) => {
                         const isSemester = fee.isSemesterWise ?? (
                           fee.program?.toLowerCase().includes('foundation') ||
                           fee.semester?.toLowerCase().includes('semester')
@@ -6252,7 +6366,7 @@ export default function AdminDashboard() {
                     {/* MODE 2: GROUPED BY STUDENT VIEW                      */}
                     {/* ==================================================== */}
                     {tableViewMode === 'grouped' &&
-                      groupedStudents.map((group) => {
+                      getPagination('feeGrouped', groupedStudents, 20).paginatedItems.map((group) => {
                         const isExpanded = expandedStudentKeys.has(group.studentKey);
                         const isSettled = group.totalBalance === 0;
                         const isGroupActive =
@@ -6550,6 +6664,23 @@ export default function AdminDashboard() {
                   </tbody>
                 </table>
               </div>
+              {(() => {
+                const pg =
+                  tableViewMode === 'grouped'
+                    ? getPagination('feeGrouped', groupedStudents, 20)
+                    : getPagination('feeFlat', filteredFees, 20);
+                return (
+                  <PaginationBar
+                    page={pg.page}
+                    pageSize={pg.pageSize}
+                    totalItems={pg.totalItems}
+                    totalPages={pg.totalPages}
+                    onPageChange={pg.onPageChange}
+                    onPageSizeChange={pg.onPageSizeChange}
+                    itemLabel={tableViewMode === 'grouped' ? 'students' : 'invoices'}
+                  />
+                );
+              })()}
             </div>
             )}
           </div>
@@ -6636,7 +6767,7 @@ export default function AdminDashboard() {
 
                 {/* Applications Grid */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {filteredApps.map((app) => {
+                  {getPagination('admissions', filteredApps, 20).paginatedItems.map((app) => {
                     const statusColors = {
                       SUBMITTED: 'bg-amber-100 text-amber-900 border-amber-300',
                       UNDER_REVIEW: 'bg-blue-100 text-blue-900 border-blue-300',
@@ -6761,6 +6892,20 @@ export default function AdminDashboard() {
                     </div>
                   )}
                 </div>
+                {(() => {
+                  const pg = getPagination('admissions', filteredApps, 20);
+                  return (
+                    <PaginationBar
+                      page={pg.page}
+                      pageSize={pg.pageSize}
+                      totalItems={pg.totalItems}
+                      totalPages={pg.totalPages}
+                      onPageChange={pg.onPageChange}
+                      onPageSizeChange={pg.onPageSizeChange}
+                      itemLabel="applications"
+                    />
+                  );
+                })()}
               </div>
             );
           })()}
@@ -7425,7 +7570,7 @@ export default function AdminDashboard() {
                           </td>
                         </tr>
                       ) : (
-                        filteredLibraryItems.map((item) => {
+                        getPagination('library', filteredLibraryItems, 20).paginatedItems.map((item) => {
                           const isFeatured = Boolean(item.featured);
                           const typeLabel =
                             item.type === 'reference'
@@ -7536,6 +7681,20 @@ export default function AdminDashboard() {
                     </tbody>
                   </table>
                 </div>
+                {(() => {
+                  const pg = getPagination('library', filteredLibraryItems, 20);
+                  return (
+                    <PaginationBar
+                      page={pg.page}
+                      pageSize={pg.pageSize}
+                      totalItems={pg.totalItems}
+                      totalPages={pg.totalPages}
+                      onPageChange={pg.onPageChange}
+                      onPageSizeChange={pg.onPageSizeChange}
+                      itemLabel="resources"
+                    />
+                  );
+                })()}
               </div>
             </div>
           )}
@@ -7828,6 +7987,20 @@ export default function AdminDashboard() {
                     </tbody>
                   </table>
                 </div>
+                {(() => {
+                  const pg = getPagination('library', filteredLibraryItems, 20);
+                  return (
+                    <PaginationBar
+                      page={pg.page}
+                      pageSize={pg.pageSize}
+                      totalItems={pg.totalItems}
+                      totalPages={pg.totalPages}
+                      onPageChange={pg.onPageChange}
+                      onPageSizeChange={pg.onPageSizeChange}
+                      itemLabel="resources"
+                    />
+                  );
+                })()}
               </div>
             </div>
           )}

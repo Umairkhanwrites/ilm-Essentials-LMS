@@ -35,6 +35,7 @@ import {
   matchesCourseYear,
   getStoredAcademicYears,
 } from '../../services/courseStorage';
+import PaginationBar, { usePagination } from './PaginationBar';
 import {
   useSupabaseCourses,
   useSupabaseStudents,
@@ -299,6 +300,12 @@ export default function LectureAccessSection({
       return true;
     });
   }, [allStudents, studentSearchQuery, overridesMap, statusFilter]);
+
+  const accessPg = usePagination(
+    filteredStudents,
+    20,
+    `${studentSearchQuery}|${statusFilter}|${activeCourse?.id || ''}|${activeLesson?.id || ''}`
+  );
 
   // Handle single student access change (direct Supabase sync)
   const handleAccessChange = async (student, newStatus, durationType = '7_days', customReason = '') => {
@@ -585,8 +592,8 @@ export default function LectureAccessSection({
             </tr>
           </thead>
           <tbody className="divide-y divide-sand-100">
-            {filteredStudents.length > 0 ? (
-              filteredStudents.map((std) => {
+            {accessPg.paginatedItems.length > 0 ? (
+              accessPg.paginatedItems.map((std) => {
                 const override = overridesMap[std.id];
                 const currentStatus = override?.status || 'default';
                 const isGranted = currentStatus === 'granted';
@@ -759,6 +766,17 @@ export default function LectureAccessSection({
             )}
           </tbody>
         </table>
+      </div>
+      <div className="px-5 pb-4">
+        <PaginationBar
+          page={accessPg.page}
+          pageSize={accessPg.pageSize}
+          totalItems={accessPg.totalItems}
+          totalPages={accessPg.totalPages}
+          onPageChange={accessPg.setPage}
+          onPageSizeChange={accessPg.setPageSize}
+          itemLabel="students"
+        />
       </div>
     </div>
   );

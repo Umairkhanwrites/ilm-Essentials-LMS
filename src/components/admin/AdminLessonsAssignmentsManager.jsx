@@ -36,6 +36,7 @@ import {
   uploadLessonHandoutSupabase,
   detectVideoDurationMinutes,
 } from '../../hooks/useSupabaseData';
+import PaginationBar, { usePagination } from './PaginationBar';
 
 const TYPE_META = {
   video: {
@@ -274,6 +275,12 @@ export default function AdminLessonsAssignmentsManager({
       return a.lessonOrder - b.lessonOrder;
     });
   }, [unifiedItems, courseFilter, typeFilter, searchQuery, sortBy]);
+
+  const contentPg = usePagination(
+    filteredItems,
+    20,
+    `${courseFilter}|${typeFilter}|${searchQuery}|${sortBy}`
+  );
 
   const selectedCourseObj = useMemo(
     () => courses.find((c) => c.id === formState.courseId) || null,
@@ -1337,7 +1344,7 @@ export default function AdminLessonsAssignmentsManager({
         </div>
       ) : (
         <div className="space-y-2.5">
-          {filteredItems.map((item) => {
+          {contentPg.paginatedItems.map((item) => {
             const meta = TYPE_META[item.type] || TYPE_META.video;
             const TypeIcon = meta.icon;
             const subs = item.submissions || [];
@@ -1444,6 +1451,15 @@ export default function AdminLessonsAssignmentsManager({
               </div>
             );
           })}
+          <PaginationBar
+            page={contentPg.page}
+            pageSize={contentPg.pageSize}
+            totalItems={contentPg.totalItems}
+            totalPages={contentPg.totalPages}
+            onPageChange={contentPg.setPage}
+            onPageSizeChange={contentPg.setPageSize}
+            itemLabel="items"
+          />
         </div>
       )}
 
