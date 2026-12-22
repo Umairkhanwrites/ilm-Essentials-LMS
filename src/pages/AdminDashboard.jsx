@@ -3789,45 +3789,71 @@ export default function AdminDashboard() {
 
           {/* Tab 3: Students */}
           {activeTab === 'students' && (
-            <div className="bg-white rounded-2xl border border-sand-200 p-6 space-y-6 shadow-xs">
-              {/* Header Toolbar */}
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-2 border-b border-sand-200/80">
-                <div>
-                  <h2 className="text-xl sm:text-2xl font-heading font-bold text-ink-900 tracking-tight">
-                    Students
-                  </h2>
-                  <p className="text-xs text-ink-500 mt-0.5">
-                    Showing <strong className="text-ink-800">{filteredStudents.length}</strong> enrolled students
-                  </p>
-                </div>
-
-                <div className="bg-sand-50 border border-sand-200/80 rounded-xl px-4 py-2 flex items-center gap-3 shrink-0">
-                  <div className="h-8 w-8 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0">
-                    <Users size={16} />
+            <div className="bg-white rounded-2xl border border-sand-200 p-6 space-y-4 shadow-xs">
+              {/* Row 1: Header & Primary Action Buttons */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-sand-200/80">
+                <div className="flex items-center gap-3.5">
+                  <div className="h-10 w-10 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200/70 flex items-center justify-center shrink-0">
+                    <Users size={18} />
                   </div>
                   <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-ink-400">Total Enrolled Students</div>
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-lg font-bold text-ink-900 font-heading">{students.length.toLocaleString()}</span>
-                      <span className="text-[11px] text-emerald-700 font-medium">
-                        {students.filter((s) => !s.isVideoRestricted).length} active accounts
+                    <div className="flex items-center gap-2.5">
+                      <h2 className="text-xl sm:text-2xl font-heading font-bold text-ink-900 tracking-tight">
+                        Students
+                      </h2>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sand-100 text-ink-700 border border-sand-200">
+                        {students.length.toLocaleString()} Total
                       </span>
                     </div>
+                    <p className="text-xs text-ink-500 mt-0.5">
+                      Showing <strong className="text-ink-800">{filteredStudents.length}</strong> of {students.length} students ·{' '}
+                      <span className="text-emerald-700 font-medium">
+                        {students.filter((s) => !s.isVideoRestricted).length} active accounts
+                      </span>
+                    </p>
                   </div>
+                </div>
+
+                {/* All 3 Action Buttons cleanly on one line */}
+                <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setIsBulkUploadModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-white hover:bg-sand-100 text-primary-900 border border-sand-300 text-xs font-bold transition-all shadow-2xs cursor-pointer whitespace-nowrap"
+                    title="Download CSV template & bulk import/enroll students"
+                  >
+                    <UploadCloud size={14} />
+                    Bulk Upload CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenEnrollModal('')}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-all shadow-sm cursor-pointer whitespace-nowrap"
+                  >
+                    <GraduationCap size={14} />
+                    Enroll Student
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenAddStudent}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold transition-all shadow-sm cursor-pointer whitespace-nowrap"
+                  >
+                    <UserPlus size={14} />
+                    Create New Student
+                  </button>
                 </div>
               </div>
 
-              {/* Filters, Search & Actions Bar */}
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                {/* Academic Year, Program, Course & Group Dropdowns */}
-                <div className="flex items-center gap-2.5 flex-wrap">
+              {/* Row 2: Unified Filters & Search Bar */}
+              <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 p-2.5 rounded-xl bg-sand-50/80 border border-sand-200/80">
+                <div className="flex items-center gap-2 flex-wrap">
                   <MinimalDropdown
                     value={studentYearFilter}
                     onChange={setStudentYearFilter}
                     options={sharedAcademicYearOptions}
-                    placeholder="Academic Year"
-                    className="w-28 shrink-0"
-                    menuWidth="w-36"
+                    placeholder="Year"
+                    className="w-24 shrink-0"
+                    menuWidth="w-32"
                     title="Filter by Academic Year"
                   />
                   <MinimalDropdown
@@ -3858,81 +3884,59 @@ export default function AdminDashboard() {
                       { value: 'unenrolled', label: 'Unenrolled' },
                     ]}
                     placeholder="All Groups"
-                    className="w-36 shrink-0"
+                    className="w-32 shrink-0"
                     menuWidth="w-44"
                     title="Filter by Course Delivery Group (Online / On-site)"
                   />
                 </div>
 
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <div className="relative w-52 sm:w-56">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-ink-400" />
-                    <input
-                      type="text"
-                      value={studentSearch}
-                      onChange={(e) => setStudentSearch(e.target.value)}
-                      placeholder="Search name, roll #, email..."
-                      className="w-full h-9 pl-9 pr-4 py-2 rounded-xl border border-sand-200 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleOpenAddStudent}
-                    className="inline-flex items-center gap-1.5 h-9 px-3.5 py-2 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold transition-all shadow-sm cursor-pointer whitespace-nowrap"
-                  >
-                    <UserPlus size={14} />
-                    Create New Student
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenEnrollModal('')}
-                    className="inline-flex items-center gap-1.5 h-9 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-all shadow-sm cursor-pointer whitespace-nowrap"
-                  >
-                    <GraduationCap size={14} />
-                    Enroll Student
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsBulkUploadModalOpen(true)}
-                    className="inline-flex items-center gap-1.5 h-9 px-3.5 py-2 rounded-xl bg-white hover:bg-sand-100 text-primary-900 border border-sand-300 text-xs font-bold transition-all shadow-2xs cursor-pointer whitespace-nowrap"
-                    title="Download CSV template & bulk import/enroll students"
-                  >
-                    <UploadCloud size={14} />
-                    Bulk Upload CSV
-                  </button>
+                <div className="relative w-full xl:w-64 shrink-0">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-ink-400" />
+                  <input
+                    type="text"
+                    value={studentSearch}
+                    onChange={(e) => setStudentSearch(e.target.value)}
+                    placeholder="Search name, roll #, email..."
+                    className="w-full h-9 pl-9 pr-4 py-2 rounded-xl border border-sand-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500"
+                  />
                 </div>
               </div>
 
               {/* Students Table */}
               <div className="overflow-x-auto rounded-xl border border-sand-200">
-                <table className="w-full text-left text-sm min-w-[920px]">
-                  <thead className="bg-sand-100/70 text-ink-700 text-xs font-semibold uppercase tracking-wider border-b border-sand-200">
+                <table className="w-full text-left text-sm min-w-[900px]">
+                  <thead className="bg-sand-100/70 text-ink-700 text-[11px] font-bold uppercase tracking-wider border-b border-sand-200">
                     <tr>
-                      <th className="py-3 px-3.5">Student</th>
-                      <th className="py-3 px-3">Enrolled Courses &amp; Group</th>
-                      <th className="py-3 px-3">Curriculum Progress</th>
-                      <th className="py-3 px-3">Attendance</th>
-                      <th className="py-3 px-3">Fee Status</th>
-                      <th className="py-3 px-3">Video Access</th>
-                      <th className="py-3 px-3 text-right">Actions</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Student</th>
+                      <th className="py-3 px-3 whitespace-nowrap">Enrollments &amp; Group</th>
+                      <th className="py-3 px-3 whitespace-nowrap">Progress</th>
+                      <th className="py-3 px-3 whitespace-nowrap">Attendance</th>
+                      <th className="py-3 px-3 whitespace-nowrap">Fee</th>
+                      <th className="py-3 px-3 whitespace-nowrap">Access</th>
+                      <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-sand-100 text-ink-800">
                     {filteredStudents.map((std) => {
                       const stdEnrolls = Array.isArray(std.enrollments) ? std.enrollments : [];
+                      const onlineCount = stdEnrolls.filter((e) => e.deliveryMode !== 'onsite').length;
+                      const onsiteCount = stdEnrolls.filter((e) => e.deliveryMode === 'onsite').length;
+                      const visibleEnrolls = stdEnrolls.slice(0, 2);
+                      const remainingCount = Math.max(0, stdEnrolls.length - visibleEnrolls.length);
+
                       return (
                       <tr key={std.id} className="group hover:bg-sand-50/70 transition-colors">
-                        <td className="py-3.5 px-3.5">
+                        <td className="py-3 px-4">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-semibold text-ink-900">{std.name}</span>
+                            <span className="font-semibold text-sm text-ink-900 whitespace-nowrap">{std.name}</span>
                             {std.rollNumber && (
-                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-sand-100 text-ink-700 border border-sand-200">
+                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-sand-100 text-ink-700 border border-sand-200 whitespace-nowrap">
                                 {std.rollNumber}
                               </span>
                             )}
                             {std.gender && (
                               <span
-                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full whitespace-nowrap ${
                                   std.gender === 'female'
                                     ? 'bg-purple-50 text-purple-800 border border-purple-200'
                                     : 'bg-sky-50 text-sky-800 border border-sky-200'
@@ -3942,42 +3946,72 @@ export default function AdminDashboard() {
                               </span>
                             )}
                           </div>
-                          <div className="text-xs text-ink-500">{std.email}</div>
+                          <div className="text-xs text-ink-500 mt-0.5">{std.email}</div>
                           {std.phone && <div className="text-[11px] text-ink-400">{std.phone}</div>}
                         </td>
-                        <td className="py-3.5 px-3 max-w-[280px]">
+                        <td className="py-3 px-3 max-w-[300px]">
                           {stdEnrolls.length === 0 ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sand-100 text-ink-500 border border-sand-200">
-                              Not enrolled yet
-                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sand-100 text-ink-500 border border-sand-200">
+                                Not enrolled
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEnrollModal(std.id)}
+                                className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900 hover:underline cursor-pointer"
+                              >
+                                + Enroll
+                              </button>
+                            </div>
                           ) : (
-                            <div className="flex flex-wrap gap-1.5">
-                              {stdEnrolls.map((enr) => {
-                                const isOnsite = enr.deliveryMode === 'onsite';
-                                return (
+                            <div className="space-y-1.5">
+                              {/* Line 1: Pathway summary + Online / On-site group counts */}
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-xs font-semibold text-ink-800 truncate max-w-[150px]" title={std.program}>
+                                  {std.program}
+                                </span>
+                                {onlineCount > 0 && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-sky-50 text-sky-800 border border-sky-200 whitespace-nowrap">
+                                    <Video size={9} />
+                                    {onlineCount} Online
+                                  </span>
+                                )}
+                                {onsiteCount > 0 && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-900 border border-amber-200 whitespace-nowrap">
+                                    <MapPin size={9} />
+                                    {onsiteCount} On-site
+                                  </span>
+                                )}
+                              </div>
+
+                              {/* Line 2: Compact course preview + clickable +N more */}
+                              <div className="flex items-center gap-1 flex-wrap">
+                                {visibleEnrolls.map((enr) => (
                                   <span
                                     key={enr.id || `${enr.courseId}-${enr.cohortId}`}
-                                    title={`${enr.pathwayName || 'Pathway'} — ${enr.courseTitle} (${isOnsite ? 'On-site' : 'Online'})`}
-                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold border ${
-                                      isOnsite
-                                        ? 'bg-amber-50 text-amber-900 border-amber-200'
-                                        : 'bg-sky-50 text-sky-900 border-sky-200'
-                                    }`}
+                                    title={`${enr.courseTitle} (${enr.deliveryMode === 'onsite' ? 'On-site' : 'Online'})`}
+                                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-sand-100/90 text-ink-600 text-[10px] font-medium max-w-[115px] truncate border border-sand-200/70"
                                   >
-                                    <span className="truncate max-w-[140px]">{enr.courseTitle}</span>
-                                    <span className="opacity-50">·</span>
-                                    <span className="text-[10px] font-bold uppercase">
-                                      {isOnsite ? 'On-site' : 'Online'}
-                                    </span>
+                                    {enr.courseTitle}
                                   </span>
-                                );
-                              })}
+                                ))}
+                                {remainingCount > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenEnrollModal(std.id)}
+                                    title="Click to view & manage all enrolled courses and groups"
+                                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[10px] font-bold border border-emerald-200 transition-colors cursor-pointer whitespace-nowrap"
+                                  >
+                                    +{remainingCount} more
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           )}
                         </td>
-                        <td className="py-3.5 px-3 whitespace-nowrap">
+                        <td className="py-3 px-3 whitespace-nowrap">
                           <div className="flex items-center gap-2">
-                            <div className="w-16 h-1.5 bg-sand-200 rounded-full overflow-hidden">
+                            <div className="w-14 h-1.5 bg-sand-200 rounded-full overflow-hidden">
                               <div
                                 className="h-full bg-primary-700 rounded-full"
                                 style={{ width: `${std.progress ?? 0}%` }}
@@ -3986,12 +4020,12 @@ export default function AdminDashboard() {
                             <span className="text-xs font-semibold text-ink-700">{std.progress ?? 0}%</span>
                           </div>
                         </td>
-                        <td className="py-3.5 px-3 font-semibold text-xs text-ink-800 whitespace-nowrap">
+                        <td className="py-3 px-3 font-semibold text-xs text-ink-800 whitespace-nowrap">
                           {std.attendance || '—'}
                         </td>
-                        <td className="py-3.5 px-3 whitespace-nowrap">
+                        <td className="py-3 px-3 whitespace-nowrap">
                           <span
-                            className={`text-xs px-2.5 py-0.5 rounded-full font-bold ${
+                            className={`text-[11px] px-2.5 py-0.5 rounded-full font-bold ${
                               std.feeStatus === 'Paid'
                                 ? 'bg-emerald-100 text-emerald-800'
                                 : std.feeStatus === 'Partial'
@@ -4004,27 +4038,27 @@ export default function AdminDashboard() {
                             {std.feeStatus || 'Paid'}
                           </span>
                         </td>
-                        <td className="py-3.5 px-3 whitespace-nowrap">
+                        <td className="py-3 px-3 whitespace-nowrap">
                           {std.isVideoRestricted ? (
-                            <div className="flex items-center gap-2">
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-red-50 text-red-700 border border-red-200 shadow-2xs">
-                                <Lock size={11} className="text-red-600" />
+                            <div className="flex items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-50 text-red-700 border border-red-200">
+                                <Lock size={10} className="text-red-600" />
                                 <span>Restricted</span>
                               </span>
                               <button
                                 type="button"
                                 onClick={() => handleToggleStudentVideo(std.id, std.name, true)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-700 hover:bg-emerald-800 text-white transition-all shadow-2xs cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-700 hover:bg-emerald-800 text-white transition-all cursor-pointer"
                                 title={`Restricted by ${std.restrictedByAdminName || 'Admin'}. Click to restore video access.`}
                               >
-                                <Unlock size={11} />
-                                <span>Restore Access</span>
+                                <Unlock size={10} />
+                                <span>Restore</span>
                               </button>
                             </div>
                           ) : (
-                            <div className="flex items-center gap-2">
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                <CheckCircle2 size={11} className="text-emerald-600" />
+                            <div className="flex items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                <CheckCircle2 size={10} className="text-emerald-600" />
                                 <span>Active</span>
                               </span>
                               <button
@@ -4042,8 +4076,8 @@ export default function AdminDashboard() {
                             <div className="text-[9px] text-ink-400 mt-0.5">by {std.restrictedByAdminName}</div>
                           )}
                         </td>
-                        <td className="py-3.5 px-3 text-right whitespace-nowrap">
-                          <div className="flex items-center justify-end gap-1.5">
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-1">
                             <button
                               type="button"
                               onClick={() => handleOpenEnrollModal(std.id)}
