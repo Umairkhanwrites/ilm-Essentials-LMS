@@ -583,6 +583,21 @@ export default function CourseView() {
                   </div>
                 )}
 
+              {/* Top-left Collapsed Curriculum Trigger (visible below lg when sidebar collapses) */}
+              <div className="lg:hidden flex items-center justify-start">
+                <button
+                  type="button"
+                  onClick={() => setIsMobileDrawerOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-primary-50 text-primary-900 border border-sand-200 hover:border-primary-200 text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                >
+                  <ListOrdered className="w-3.5 h-3.5 text-primary-700" />
+                  <span>Curriculum</span>
+                  <span className="px-1.5 py-0.5 rounded-md bg-primary-100 text-[10px] text-primary-900 font-bold">
+                    {course.completedLessons}/{course.totalLessons}
+                  </span>
+                </button>
+              </div>
+
               {/* Media Player */}
               <div className={clsx(
                 'rounded-xl sm:rounded-2xl overflow-hidden shadow-elevated',
@@ -622,19 +637,6 @@ export default function CourseView() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-between md:justify-end pt-2 md:pt-0 border-t md:border-t-0 border-sand-100">
-                  {/* Quick Mobile Curriculum Drawer Button */}
-                  <button
-                    type="button"
-                    onClick={() => setIsMobileDrawerOpen(true)}
-                    className="lg:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-primary-50 text-primary-900 border border-primary-200 text-xs font-semibold hover:bg-primary-100 transition-colors cursor-pointer"
-                  >
-                    <ListOrdered className="w-3.5 h-3.5 text-primary-700" />
-                    <span>Curriculum</span>
-                    <span className="px-1.5 py-0.5 rounded bg-primary-200/70 text-[10px] text-primary-950 font-bold">
-                      {course.completedLessons}/{course.totalLessons}
-                    </span>
-                  </button>
-
                   {/* Previous Lesson Button */}
                   {prevLessonInSequence && (
                     <button
