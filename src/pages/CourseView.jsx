@@ -64,6 +64,7 @@ import {
   useStudentCourseAttendance,
 } from '../hooks/useSupabaseData';
 import { useAuth } from '../context/AuthContext';
+import { SHOW_STUDENT_ACCOUNTS } from '../config/featureFlags';
 
 export default function CourseView() {
   const { user } = useAuth();
@@ -509,12 +510,14 @@ export default function CourseView() {
                     </p>
                   </div>
                 </div>
-                <Link
-                  to="/accounts"
-                  className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-ink-950 text-[11px] font-bold shrink-0 transition-colors cursor-pointer shadow-xs"
-                >
-                  <span>Pay Dues →</span>
-                </Link>
+                {SHOW_STUDENT_ACCOUNTS && (
+                  <Link
+                    to="/accounts"
+                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-ink-950 text-[11px] font-bold shrink-0 transition-colors cursor-pointer shadow-xs"
+                  >
+                    <span>Pay Dues →</span>
+                  </Link>
+                )}
               </div>
             ) : (
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-gradient-to-r from-red-950 via-red-900 to-red-950 text-white border border-red-500/40 shadow-sm animate-fadeIn">
@@ -529,12 +532,14 @@ export default function CourseView() {
                     </p>
                   </div>
                 </div>
-                <Link
-                  to="/accounts"
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-ink-950 text-xs font-bold shrink-0 transition-colors cursor-pointer shadow-xs"
-                >
-                  <span>View Accounts &amp; Pay Dues →</span>
-                </Link>
+                {SHOW_STUDENT_ACCOUNTS && (
+                  <Link
+                    to="/accounts"
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-ink-950 text-xs font-bold shrink-0 transition-colors cursor-pointer shadow-xs"
+                  >
+                    <span>View Accounts &amp; Pay Dues →</span>
+                  </Link>
+                )}
               </div>
             )
           )}

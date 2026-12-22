@@ -44,6 +44,7 @@ import {
   resolveAssignmentFileUrl,
 } from '../../hooks/useSupabaseData';
 import VideoWatermark from './VideoWatermark';
+import { SHOW_STUDENT_ACCOUNTS } from '../../config/featureFlags';
 
 export default function MediaPlayer({
   currentLesson,
@@ -218,15 +219,17 @@ export default function MediaPlayer({
               )}
             </div>
 
-            <div className="pt-2">
-              <Link
-                to="/accounts"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-ink-950 font-bold text-xs sm:text-sm transition-all shadow-md cursor-pointer"
-              >
-                <CreditCard size={15} />
-                <span>Go to Accounts &amp; Pay Dues →</span>
-              </Link>
-            </div>
+            {SHOW_STUDENT_ACCOUNTS && (
+              <div className="pt-2">
+                <Link
+                  to="/accounts"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-ink-950 font-bold text-xs sm:text-sm transition-all shadow-md cursor-pointer"
+                >
+                  <CreditCard size={15} />
+                  <span>Go to Accounts &amp; Pay Dues →</span>
+                </Link>
+              </div>
+            )}
           </div>
         </div>
       </div>

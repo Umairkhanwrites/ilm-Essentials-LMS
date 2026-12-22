@@ -27,6 +27,7 @@ import Login from './pages/Login';
 import AdminLogin from './pages/AdminLogin';
 import Signup from './pages/Signup';
 import NotFound from './pages/NotFound';
+import { SHOW_STUDENT_ACCOUNTS } from './config/featureFlags';
 
 /** Root route router — directs guests to /login, students to /dashboard, admins to /admin */
 function RootRoute() {
@@ -104,9 +105,13 @@ export default function App() {
           <Route
             path="/accounts"
             element={
-              <ProtectedRoute requiredRole="student">
-                <StudentAccounts />
-              </ProtectedRoute>
+              SHOW_STUDENT_ACCOUNTS ? (
+                <ProtectedRoute requiredRole="student">
+                  <StudentAccounts />
+                </ProtectedRoute>
+              ) : (
+                <Navigate to="/dashboard" replace />
+              )
             }
           />
 

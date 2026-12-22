@@ -47,6 +47,7 @@ import {
   useStudentProfileStatus,
   extractEnrolledPathways,
 } from '../../hooks/useSupabaseData';
+import { SHOW_STUDENT_ACCOUNTS } from '../../config/featureFlags';
 
 const NAVBAR_PATHWAY_ICONS = {
   GraduationCap,
@@ -218,12 +219,14 @@ export default function Navbar() {
                 <strong>Video Access Blocked:</strong> Your course video playback has been restricted due to overdue fee installments.
               </span>
             </div>
-            <Link
-              to="/accounts"
-              className="text-amber-300 hover:text-amber-200 underline font-semibold shrink-0"
-            >
-              Resolve in Accounts &rarr;
-            </Link>
+            {SHOW_STUDENT_ACCOUNTS && (
+              <Link
+                to="/accounts"
+                className="text-amber-300 hover:text-amber-200 underline font-semibold shrink-0"
+              >
+                Resolve in Accounts &rarr;
+              </Link>
+            )}
           </div>
         </div>
       )}
@@ -313,9 +316,11 @@ export default function Navbar() {
                 e-Library
               </NavLink>
 
-              <NavLink to="/accounts" className={navLinkClass}>
-                Accounts
-              </NavLink>
+              {SHOW_STUDENT_ACCOUNTS && (
+                <NavLink to="/accounts" className={navLinkClass}>
+                  Accounts
+                </NavLink>
+              )}
             </nav>
 
             {/* ── RIGHT: Student Actions ── */}
@@ -505,13 +510,15 @@ export default function Navbar() {
                             <Library size={16} /> e-Library
                           </Link>
 
-                          <Link
-                            to="/accounts"
-                            onClick={() => setUserOpen(false)}
-                            className="flex items-center gap-3 px-4 py-2.5 text-sm text-ink-700 hover:bg-sand-100 transition-colors"
-                          >
-                            <CreditCard size={16} /> Fee &amp; Accounts
-                          </Link>
+                          {SHOW_STUDENT_ACCOUNTS && (
+                            <Link
+                              to="/accounts"
+                              onClick={() => setUserOpen(false)}
+                              className="flex items-center gap-3 px-4 py-2.5 text-sm text-ink-700 hover:bg-sand-100 transition-colors"
+                            >
+                              <CreditCard size={16} /> Fee &amp; Accounts
+                            </Link>
+                          )}
 
                           <div className="border-t border-sand-200 my-1 pt-1">
                             <button
@@ -645,19 +652,21 @@ export default function Navbar() {
                     e-Library
                   </NavLink>
 
-                  <NavLink
-                    to="/accounts"
-                    onClick={() => setMobileOpen(false)}
-                    className={({ isActive }) =>
-                      clsx(
-                        'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors',
-                        isActive ? 'bg-primary-50 text-primary-900 font-semibold' : 'text-ink-700 hover:bg-sand-100'
-                      )
-                    }
-                  >
-                    <CreditCard size={16} />
-                    Accounts
-                  </NavLink>
+                  {SHOW_STUDENT_ACCOUNTS && (
+                    <NavLink
+                      to="/accounts"
+                      onClick={() => setMobileOpen(false)}
+                      className={({ isActive }) =>
+                        clsx(
+                          'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors',
+                          isActive ? 'bg-primary-50 text-primary-900 font-semibold' : 'text-ink-700 hover:bg-sand-100'
+                        )
+                      }
+                    >
+                      <CreditCard size={16} />
+                      Accounts
+                    </NavLink>
+                  )}
                 </nav>
               </div>
 
