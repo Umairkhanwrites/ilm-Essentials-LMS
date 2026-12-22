@@ -2813,3 +2813,406 @@ export async function syncStudentEnrollmentsSupabase({
     return { success: false, error: err.message };
   }
 }
+
+/**
+ * Helper: Build normalized student-facing course object with completion metrics
+ */
+function enrichCourseWithProgress(normalizedCourse, completedLessonIdsSet) {
+  if (!normalizedCourse) return null;
+  let totalLessons = 0;
+  let completedLessons = 0;
+  let completedDurationMinutes = 0;
+
+  const modules = (normalizedCourse.modules || []).map((mod) => ({
+    ...mod,
+    lessons: (mod.lessons || []).map((les) => {
+      totalLessons += 1;
+      const isDone = completedLessonIdsSet.has(les.id);
+      if (isDone) {
+        completedLessons += 1;
+        completedDurationMinutes += Number(les.duration_minutes) > 0 ? Number(les.duration_minutes) : 45;
+      }
+      return {
+        ...les,
+        completed: isDone,
+      };
+    }),
+  }));
+
+  const progress = totalLessons > 0 ? Math.round((completedLessons / totalLessons) * 100) : 0;
+
+  return {
+    ...normalizedCourse,
+    modules,
+    totalLessons,
+    completedLessons,
+    completedDurationMinutes,
+    progress,
+    instructorAvatar: normalizedCourse.instructorObj?.avatar_url || null,
+  };
+}
+
+/**
+ * Hook: Retrieve a student's enrolled courses, curriculum lessons, and live PostgreSQL lesson_progress
+ */
+export function useStudentEnrolledCourses(studentId = null) {
+  const [courses, setCourses] = useState([]);
+  const [completedLessonIds, setCompletedLessonIds] = useState(() => new Set());
+  const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [error, setError] = useState(null);
+
+  const fetchEnrolled = useCallback(async () => {
+    if (!isSupabaseConfigured || !UUID_REGEX.test(String(studentId || ''))) {
+      setIsLoading(false);
+      return;
+    }
+    try {
+      setIsLoading(true);
+      const [enrollRes, progRes] = await Promise.all([
+        supabase
+          .from('enrollments')
+          .select(`
+            id,
+            course_id,
+            pathway_id,
+            cohort_id,
+            status,
+            course:courses(
+              *,
+              instructor:instructors(*),
+              pathway:pathways(*),
+              modules(
+                *,
+                lessons(
+                  *,
+                  quizzes:lesson_quizzes(
+                    *,
+                    questions:quiz_questions(*)
+                  )
+                )
+              )
+            )
+          `)
+          .eq('student_id', studentId)
+          .in('status', ['active', 'completed']),
+        supabase
+          .from('lesson_progress')
+          .select('lesson_id, completed')
+          .eq('student_id', studentId)
+          .eq('completed', true),
+      ]);
+
+      if (enrollRes.error) throw enrollRes.error;
+
+      const doneSet = new Set(
+        (progRes.data || []).filter((r) => r.completed).map((r) => r.lesson_id)
+      );
+      setCompletedLessonIds(doneSet);
+
+      const seen = new Set();
+      const enriched = [];
+      for (const row of enrollRes.data || []) {
+        if (!row.course || seen.has(row.course.id)) continue;
+        seen.add(row.course.id);
+        const norm = normalizeSupabaseCourse(row.course);
+        enriched.push(enrichCourseWithProgress(norm, doneSet));
+      }
+
+      enriched.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      setCourses(enriched);
+      setHasLoaded(true);
+      setError(null);
+    } catch (err) {
+      console.error('Error fetching student enrolled courses:', err);
+      setError(err.message);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [studentId]);
+
+  useEffect(() => {
+    fetchEnrolled();
+  }, [fetchEnrolled]);
+
+  useEffect(() => {
+    const handleRefresh = () => fetchEnrolled();
+    window.addEventListener('ilm-course-progress-updated', handleRefresh);
+    return () => window.removeEventListener('ilm-course-progress-updated', handleRefresh);
+  }, [fetchEnrolled]);
+
+  return { courses, completedLessonIds, isLoading, hasLoaded, error, refetch: fetchEnrolled };
+}
+
+/**
+ * Hook: Retrieve a single course with full curriculum, live lesson_progress, and student video restriction
+ */
+export function useSupabaseCourseDetail(courseId, studentId = null) {
+  const [course, setCourse] = useState(null);
+  const [isVideoRestricted, setIsVideoRestricted] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [error, setError] = useState(null);
+
+  const fetchDetail = useCallback(async () => {
+    if (!isSupabaseConfigured || !courseId) {
+      setIsLoading(false);
+      return;
+    }
+    try {
+      setIsLoading(true);
+      const validStudent = UUID_REGEX.test(String(studentId || ''));
+      const queries = [
+        supabase
+          .from('courses')
+          .select(`
+            *,
+            instructor:instructors(*),
+            pathway:pathways(*),
+            modules(
+              *,
+              lessons(
+                *,
+                quizzes:lesson_quizzes(
+                  *,
+                  questions:quiz_questions(*)
+                )
+              )
+            )
+          `)
+          .eq('id', courseId)
+          .maybeSingle(),
+      ];
+
+      if (validStudent) {
+        queries.push(
+          supabase
+            .from('lesson_progress')
+            .select('lesson_id, completed')
+            .eq('student_id', studentId)
+            .eq('course_id', courseId)
+            .eq('completed', true),
+          supabase
+            .from('students')
+            .select('is_video_restricted')
+            .eq('id', studentId)
+            .maybeSingle()
+        );
+      }
+
+      const results = await Promise.all(queries);
+      const courseRes = results[0];
+      if (courseRes.error) throw courseRes.error;
+
+      const progData = validStudent ? (results[1]?.data || []) : [];
+      const studentRow = validStudent ? results[2]?.data : null;
+
+      const doneSet = new Set(progData.filter((r) => r.completed).map((r) => r.lesson_id));
+      setIsVideoRestricted(Boolean(studentRow?.is_video_restricted));
+
+      if (courseRes.data) {
+        const norm = normalizeSupabaseCourse(courseRes.data);
+        const enriched = enrichCourseWithProgress(norm, doneSet);
+        const instObj = enriched.instructorObj || {};
+        setCourse({
+          ...enriched,
+          instructor: {
+            id: instObj.id || enriched.instructor_id,
+            name: instObj.name || enriched.instructor || 'Faculty Scholar',
+            title: instObj.title || 'Instructor of Islamic Sciences',
+            specialization: instObj.specialization || '',
+            bio: instObj.bio || '',
+            avatar: instObj.avatar_url || null,
+          },
+          instructorName: instObj.name || enriched.instructor || 'Faculty Scholar',
+          resources: enriched.resources || [],
+          discussions: enriched.discussions || [],
+        });
+      } else {
+        setCourse(null);
+      }
+
+      setHasLoaded(true);
+      setError(null);
+    } catch (err) {
+      console.error('Error fetching Supabase course detail:', err);
+      setError(err.message);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [courseId, studentId]);
+
+  useEffect(() => {
+    fetchDetail();
+  }, [fetchDetail]);
+
+  return { course, isVideoRestricted, isLoading, hasLoaded, error, refetch: fetchDetail };
+}
+
+/**
+ * Mutation: Persist student lesson completion toggle to public.lesson_progress
+ */
+export async function toggleLessonProgressSupabase({ studentId, courseId, lessonId, completed }) {
+  if (!isSupabaseConfigured || !UUID_REGEX.test(String(studentId || '')) || !UUID_REGEX.test(String(lessonId || ''))) {
+    return { success: false, error: 'Valid student and lesson UUIDs required' };
+  }
+  try {
+    const { error } = await supabase
+      .from('lesson_progress')
+      .upsert(
+        {
+          student_id: studentId,
+          course_id: courseId,
+          lesson_id: lessonId,
+          completed: Boolean(completed),
+          completed_at: completed ? new Date().toISOString() : null,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'student_id,lesson_id' }
+      );
+    if (error) throw error;
+    try {
+      window.dispatchEvent(new Event('ilm-course-progress-updated'));
+    } catch (_) {}
+    return { success: true };
+  } catch (err) {
+    console.error('Failed to persist lesson progress to Supabase:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Hook: Retrieve live student video restriction & profile status from public.students
+ */
+export function useStudentProfileStatus(studentId = null) {
+  const [profile, setProfile] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+
+  const fetchProfile = useCallback(async () => {
+    if (!isSupabaseConfigured || !UUID_REGEX.test(String(studentId || ''))) {
+      setIsLoading(false);
+      return;
+    }
+    try {
+      setIsLoading(true);
+      const { data, error } = await supabase
+        .from('students')
+        .select('id, name, email, role, cohort_id, format, is_video_restricted')
+        .eq('id', studentId)
+        .maybeSingle();
+      if (!error && data) {
+        setProfile(data);
+        setHasLoaded(true);
+      }
+    } catch (err) {
+      console.warn('Error fetching student profile status:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [studentId]);
+
+  useEffect(() => {
+    fetchProfile();
+  }, [fetchProfile]);
+
+  return {
+    profile,
+    isVideoRestricted: Boolean(profile?.is_video_restricted),
+    isLoading,
+    hasLoaded,
+    refetch: fetchProfile,
+  };
+}
+
+/**
+ * Hook: Retrieve a student's attendance records for a specific course from public.attendance_sessions & attendance_records
+ */
+export function useStudentCourseAttendance(studentId = null, courseId = null) {
+  const [attendance, setAttendance] = useState({
+    rate: '100%',
+    rateNumber: 100,
+    totalSessions: 0,
+    presentCount: 0,
+    lateCount: 0,
+    absentCount: 0,
+    hasRecords: false,
+    history: [],
+  });
+  const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+
+  const fetchAttendance = useCallback(async () => {
+    if (!isSupabaseConfigured || !UUID_REGEX.test(String(studentId || '')) || !courseId) {
+      setIsLoading(false);
+      return;
+    }
+    try {
+      setIsLoading(true);
+      const { data, error } = await supabase
+        .from('attendance_sessions')
+        .select(`
+          id,
+          course_id,
+          session_date,
+          topic,
+          delivery_mode,
+          records:attendance_records(student_id, status)
+        `)
+        .eq('course_id', courseId)
+        .order('session_date', { ascending: false });
+
+      if (error) throw error;
+
+      const history = [];
+      let presentCount = 0;
+      let lateCount = 0;
+      let absentCount = 0;
+
+      (data || []).forEach((session) => {
+        const rec = (session.records || []).find((r) => r.student_id === studentId);
+        if (rec) {
+          if (rec.status === 'present') presentCount += 1;
+          else if (rec.status === 'late') lateCount += 1;
+          else if (rec.status === 'absent') absentCount += 1;
+
+          history.push({
+            id: session.id,
+            date: session.session_date,
+            topic: session.topic,
+            deliveryMode: session.delivery_mode,
+            status: rec.status,
+          });
+        }
+      });
+
+      const totalSessions = history.length;
+      const rateNumber =
+        totalSessions > 0
+          ? Math.min(100, Math.max(0, Math.round(((presentCount + lateCount * 0.75) / totalSessions) * 100)))
+          : 100;
+
+      setAttendance({
+        rate: `${rateNumber}%`,
+        rateNumber,
+        totalSessions,
+        presentCount,
+        lateCount,
+        absentCount,
+        hasRecords: totalSessions > 0,
+        history,
+      });
+      setHasLoaded(true);
+    } catch (err) {
+      console.error('Error fetching student course attendance:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [studentId, courseId]);
+
+  useEffect(() => {
+    fetchAttendance();
+  }, [fetchAttendance]);
+
+  return { attendance, isLoading, hasLoaded, refetch: fetchAttendance };
+}

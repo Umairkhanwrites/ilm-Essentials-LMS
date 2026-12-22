@@ -17,8 +17,8 @@ import {
   BookOpen,
 } from 'lucide-react';
 import clsx from 'clsx';
-import { enrolledCourses as defaultEnrolledCourses } from '../../data/mockData';
-import { getEnrolledCourses, getCourseDetailById } from '../../services/courseStorage';
+import { useAuth } from '../../context/AuthContext';
+import { useStudentEnrolledCourses } from '../../hooks/useSupabaseData';
 import ProgressBar from '../../components/ui/ProgressBar';
 
 /** Category definitions */
@@ -36,40 +36,20 @@ const categories = [
 ];
 
 export default function ProgressOverview() {
-  const [courses, setCourses] = useState(() => getEnrolledCourses());
+  const { user } = useAuth();
+  const { courses, hasLoaded } = useStudentEnrolledCourses(user?.id);
 
   const hasFoundations = courses.some((c) => c.category === 'foundations');
   const hasIntensives = courses.some((c) => c.category === 'intensives');
 
   // Intelligently default to 'intensives' if the student only has intensives courses
-  const [activeTab, setActiveTab] = useState(() => (!hasFoundations && hasIntensives ? 'intensives' : 'foundations'));
+  const [activeTab, setActiveTab] = useState('foundations');
 
   useEffect(() => {
-    // Refresh courses on mount
-    const currentCourses = getEnrolledCourses();
-    setCourses(currentCourses);
-
-    const foundationsCount = currentCourses.filter((c) => c.category === 'foundations').length;
-    const intensivesCount = currentCourses.filter((c) => c.category === 'intensives').length;
-
-    if (foundationsCount === 0 && intensivesCount > 0) {
+    if (hasLoaded && !hasFoundations && hasIntensives) {
       setActiveTab('intensives');
     }
-
-    // Listen for real-time progress updates when user marks lessons complete
-    const handleProgressUpdate = () => {
-      const refreshed = getEnrolledCourses();
-      setCourses(refreshed);
-    };
-
-    window.addEventListener('ilm-course-progress-updated', handleProgressUpdate);
-    window.addEventListener('storage', handleProgressUpdate);
-
-    return () => {
-      window.removeEventListener('ilm-course-progress-updated', handleProgressUpdate);
-      window.removeEventListener('storage', handleProgressUpdate);
-    };
-  }, []);
+  }, [hasLoaded, hasFoundations, hasIntensives]);
 
   const filteredCourses = courses.filter(
     (c) => c.category === activeTab
@@ -164,8 +144,7 @@ export default function ProgressOverview() {
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
               {filteredCourses.map((course, index) => {
-                const courseDetail = getCourseDetailById(course.id);
-                const allCourseLessons = (courseDetail?.modules || []).flatMap((m) => m.lessons || []);
+                const allCourseLessons = (course.modules || []).flatMap((m) => m.lessons || []);
                 const nextAccessibleLesson = allCourseLessons.find((l) => !l.completed);
                 const isCourseCompleted = allCourseLessons.length > 0 && !nextAccessibleLesson;
 

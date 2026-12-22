@@ -13,13 +13,12 @@ import {
 import { Link } from 'react-router-dom';
 import clsx from 'clsx';
 import {
-  isStudentEnrolledInFoundations,
-  getStudentScheduleSlots,
-  getEnrolledCourses,
   formatSlotTimeRange,
   formatTime12h,
   timeToMinutes,
 } from '../services/courseStorage';
+import { useAuth } from '../context/AuthContext';
+import { useSupabaseSchedule, useStudentEnrolledCourses } from '../hooks/useSupabaseData';
 
 const DAYS_OF_WEEK = [
   'Monday',
@@ -32,27 +31,39 @@ const DAYS_OF_WEEK = [
 ];
 
 export default function AcademicSchedule() {
-  const isFoundationsEnrolled = useMemo(() => isStudentEnrolledInFoundations(), []);
-  const enrolledCourses = useMemo(() => getEnrolledCourses(), []);
-  const [slots, setSlots] = useState(() => getStudentScheduleSlots());
+  const { user } = useAuth();
+  const { schedule: sbSchedule } = useSupabaseSchedule(false);
+  const { courses: enrolledCourses } = useStudentEnrolledCourses(user?.id);
+
+  const isFoundationsEnrolled = useMemo(
+    () => enrolledCourses.some((c) => c.category === 'foundations'),
+    [enrolledCourses]
+  );
+
+  const slots = useMemo(() => {
+    const enrolledIds = new Set(enrolledCourses.map((c) => c.id));
+    return (sbSchedule || [])
+      .filter((s) => s.status !== 'cancelled')
+      .filter((s) => enrolledIds.size === 0 || enrolledIds.has(s.course_id))
+      .map((s) => ({
+        id: s.id,
+        courseId: s.course_id,
+        courseTitle: s.course?.title || 'Scheduled Class',
+        instructorName: s.instructor?.name || 'Faculty Scholar',
+        dayOfWeek: s.day_of_week,
+        startTime: (s.start_time || '').slice(0, 5),
+        endTime: (s.end_time || '').slice(0, 5),
+        modality: s.modality || 'online_meet',
+        meetLink: s.meet_link || '',
+        campusRoom: s.campus_room || '',
+        topic: s.topic || '',
+        status: s.status || 'active',
+      }));
+  }, [sbSchedule, enrolledCourses]);
+
   const [selectedModality, setSelectedModality] = useState('all');
   const [selectedDay, setSelectedDay] = useState('all');
   const [viewMode, setViewMode] = useState('table'); // Default to exact timetable table view
-
-  // Live synchronization with Admin timetable modifications
-  useEffect(() => {
-    const handleUpdate = (e) => {
-      if (!e || !e.key || e.key === 'ilm_schedule_slots') {
-        setSlots(getStudentScheduleSlots());
-      }
-    };
-    window.addEventListener('ilm_schedule_updated', handleUpdate);
-    window.addEventListener('storage', handleUpdate);
-    return () => {
-      window.removeEventListener('ilm_schedule_updated', handleUpdate);
-      window.removeEventListener('storage', handleUpdate);
-    };
-  }, []);
 
   const getSlotForGrid = (day, timeWindow) => {
     return slots.find((s) => {

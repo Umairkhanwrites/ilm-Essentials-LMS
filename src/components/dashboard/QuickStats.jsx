@@ -6,37 +6,14 @@
  * @module components/dashboard/QuickStats
  */
 
-import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { BookOpen, Clock, FileText, CheckCircle2 } from 'lucide-react';
-import { quickStats as defaultQuickStats } from '../../data/mockData';
-import { getEnrolledCourses } from '../../services/courseStorage';
-
-const iconMap = {
-  BookOpen,
-  Clock,
-  FileText,
-  CheckCircle: CheckCircle2,
-};
+import { useAuth } from '../../context/AuthContext';
+import { useStudentEnrolledCourses } from '../../hooks/useSupabaseData';
 
 export default function QuickStats() {
-  const [courses, setCourses] = useState(() => getEnrolledCourses());
-
-  useEffect(() => {
-    setCourses(getEnrolledCourses());
-
-    const handleProgressUpdate = () => {
-      setCourses(getEnrolledCourses());
-    };
-
-    window.addEventListener('ilm-course-progress-updated', handleProgressUpdate);
-    window.addEventListener('storage', handleProgressUpdate);
-
-    return () => {
-      window.removeEventListener('ilm-course-progress-updated', handleProgressUpdate);
-      window.removeEventListener('storage', handleProgressUpdate);
-    };
-  }, []);
+  const { user } = useAuth();
+  const { courses } = useStudentEnrolledCourses(user?.id);
 
   const totalCompletedLessons = courses.reduce(
     (sum, c) => sum + (Number(c.completedLessons) || 0),
@@ -48,15 +25,16 @@ export default function QuickStats() {
     0
   );
 
-  const completionPercentage = totalLessonsCount > 0
-    ? Math.round((totalCompletedLessons / totalLessonsCount) * 100)
-    : 0;
+  const totalCompletedMinutes = courses.reduce(
+    (sum, c) => sum + (Number(c.completedDurationMinutes) || 0),
+    0
+  );
 
-  // Synchronized Hours Learned (approx 45 min = ~0.75h per completed lesson, 0h when 0 completed)
+  // Synchronized Hours Learned from actual completed lesson durations
   const hoursLearned =
     totalCompletedLessons === 0
       ? '0h'
-      : `${Math.max(1, Math.round(totalCompletedLessons * 0.75))}h`;
+      : `${Math.max(1, Math.round(totalCompletedMinutes / 60))}h`;
 
   const stats = [
     {

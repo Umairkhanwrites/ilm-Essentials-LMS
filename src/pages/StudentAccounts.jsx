@@ -40,17 +40,30 @@ import {
   getStudentAccountsSummary,
   uploadInstallmentReceipt,
 } from '../services/courseStorage';
-import { useSupabaseInvoices, useSubmitReceiptProof, resolveReceiptUrl } from '../hooks/useSupabaseData';
+import {
+  useSupabaseInvoices,
+  useSubmitReceiptProof,
+  resolveReceiptUrl,
+  useStudentProfileStatus,
+} from '../hooks/useSupabaseData';
 import { isSupabaseConfigured, supabase } from '../services/supabase';
 import { validateUploadFile, compressReceiptImage, fileToDataUrl } from '../utils/imageCompression';
 
 export default function StudentAccounts() {
   const { user } = useAuth();
-  const [installments, setInstallments] = useState(() => getStudentInstallments(user?.id));
-  const [summary, setSummary] = useState(() => getStudentAccountsSummary(user?.id));
+  const [installments, setInstallments] = useState([]);
+  const [summary, setSummary] = useState({
+    totalFee: 0,
+    receivedAmount: 0,
+    receivableAmount: 0,
+    overdueCount: 0,
+    installmentsCount: 0,
+    isVideoRestricted: Boolean(user?.isVideoRestricted),
+  });
 
-  // Reactive Supabase Invoices & Receipts hook
-  const { invoices: sbInvoices, refetch: refetchInvoices } = useSupabaseInvoices(user?.id);
+  // Reactive Supabase Invoices, Receipts & Live Profile Status hooks
+  const { invoices: sbInvoices, hasLoaded: invoicesLoaded, refetch: refetchInvoices } = useSupabaseInvoices(user?.id);
+  const { isVideoRestricted: liveVideoRestricted } = useStudentProfileStatus(user?.id);
   const { submitProof, isSubmitting: isRpcSubmitting } = useSubmitReceiptProof();
 
   // Modals & Upload State
@@ -78,42 +91,38 @@ export default function StudentAccounts() {
   const [copiedField, setCopiedField] = useState(null);
   const fileInputRef = useRef(null);
 
-  // Synchronize installments and financial ledger
+  // Synchronize installments and financial ledger directly from Supabase
   const refreshAccounts = () => {
-    setInstallments(getStudentInstallments(user?.id));
-    setSummary(getStudentAccountsSummary(user?.id));
+    refetchInvoices();
   };
 
-  // Sync Supabase ledger if available
+  // Sync Supabase ledger as single source of truth
   useEffect(() => {
-    if (Array.isArray(sbInvoices) && sbInvoices.length > 0) {
-      const allSbInsts = sbInvoices.flatMap((inv) => inv.installments || []);
-      if (allSbInsts.length > 0) {
-        setInstallments(allSbInsts);
+    if (!invoicesLoaded) return;
+    const allSbInsts = (sbInvoices || []).flatMap((inv) => inv.installments || []);
+    setInstallments(allSbInsts);
 
-        const totalFee = allSbInsts.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
-        const receivedAmount = allSbInsts
-          .filter((inst) => inst.status === 'APPROVED')
-          .reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
-        const receivableAmount = allSbInsts
-          .filter((inst) => ['UNPAID', 'UNDER_REVIEW', 'REJECTED', 'Pending'].includes(inst.status))
-          .reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
-        const todayStr = new Date().toISOString().split('T')[0];
-        const overdueCount = allSbInsts.filter(
-          (inst) => inst.status !== 'APPROVED' && inst.dueDate < todayStr
-        ).length;
+    const totalFee = allSbInsts.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
+    const receivedAmount = allSbInsts
+      .filter((inst) => inst.status === 'APPROVED')
+      .reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
+    const receivableAmount = allSbInsts
+      .filter((inst) => ['UNPAID', 'UNDER_REVIEW', 'REJECTED', 'Pending'].includes(inst.status))
+      .reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
+    const todayStr = new Date().toISOString().split('T')[0];
+    const overdueCount = allSbInsts.filter(
+      (inst) => inst.status !== 'APPROVED' && inst.dueDate < todayStr
+    ).length;
 
-        setSummary((prev) => ({
-          ...prev,
-          totalFee,
-          receivedAmount,
-          receivableAmount,
-          overdueCount,
-          installmentsCount: allSbInsts.length,
-        }));
-      }
-    }
-  }, [sbInvoices]);
+    setSummary({
+      totalFee,
+      receivedAmount,
+      receivableAmount,
+      overdueCount,
+      installmentsCount: allSbInsts.length,
+      isVideoRestricted: Boolean(liveVideoRestricted || user?.isVideoRestricted),
+    });
+  }, [sbInvoices, invoicesLoaded, liveVideoRestricted, user?.isVideoRestricted]);
 
   useEffect(() => {
     refreshAccounts();

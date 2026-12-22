@@ -18,14 +18,15 @@ import {
   Send,
 } from 'lucide-react';
 import {
-  getStudentCourseAttendance,
   submitAttendanceReviewRequest,
   getAttendanceReviewRequests,
 } from '../../services/courseStorage';
+import { useStudentCourseAttendance } from '../../hooks/useSupabaseData';
 
 export default function AttendanceTab({ courseId, courseTitle, student }) {
-  const [attendanceData, setAttendanceData] = useState(() =>
-    getStudentCourseAttendance(student, courseId)
+  const { attendance: attendanceData, refetch: refetchAttendance } = useStudentCourseAttendance(
+    student?.id || student?.uid,
+    courseId
   );
   const [filter, setFilter] = useState('all');
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
@@ -36,7 +37,7 @@ export default function AttendanceTab({ courseId, courseTitle, student }) {
 
   useEffect(() => {
     const handleUpdate = () => {
-      setAttendanceData(getStudentCourseAttendance(student, courseId));
+      refetchAttendance();
       setReviewRequests(getAttendanceReviewRequests());
     };
 
@@ -49,11 +50,7 @@ export default function AttendanceTab({ courseId, courseTitle, student }) {
       window.removeEventListener('ilm-attendance-review-submitted', handleUpdate);
       window.removeEventListener('storage', handleUpdate);
     };
-  }, [student, courseId]);
-
-  useEffect(() => {
-    setAttendanceData(getStudentCourseAttendance(student, courseId));
-  }, [student, courseId]);
+  }, [refetchAttendance]);
 
   const {
     rate,

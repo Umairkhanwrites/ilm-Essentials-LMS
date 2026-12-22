@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -10,12 +10,13 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import {
-  getStudentScheduleSlots,
   formatSlotTimeRange,
   timeToMinutes,
   getSynchronizedNow,
   syncServerTime,
 } from '../../services/courseStorage';
+import { useAuth } from '../../context/AuthContext';
+import { useSupabaseSchedule, useStudentEnrolledCourses } from '../../hooks/useSupabaseData';
 
 /**
  * Calculates the next occurrence of a recurring slot relative to `now`.
@@ -104,9 +105,12 @@ function getCurrentTime() {
 }
 
 export default function UpcomingSchedule() {
-  const [sessions, setSessions] = useState([]);
+  const { user } = useAuth();
+  const { schedule: sbSchedule } = useSupabaseSchedule(false);
+  const { courses: enrolledCourses } = useStudentEnrolledCourses(user?.id);
+
   const [isExpanded, setIsExpanded] = useState(false);
-  const [, setTick] = useState(0); // used to trigger re-render every minute for live-status checks
+  const [tick, setTick] = useState(0); // used to trigger re-render every minute for live-status checks
 
   // Synchronize with server authoritative clock to eliminate local time drift
   useEffect(() => {
@@ -115,14 +119,39 @@ export default function UpcomingSchedule() {
     });
   }, []);
 
-  function buildSessions() {
+  // Re-evaluate live status every minute so the button appears/disappears automatically
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setTick((t) => t + 1);
+    }, 60_000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const sessions = useMemo(() => {
     try {
-      const scheduleSlots = getStudentScheduleSlots();
-      const activeSlots = scheduleSlots.filter((s) => s.status !== 'cancelled');
+      const enrolledIds = new Set(enrolledCourses.map((c) => c.id));
+      const normalizedSlots = (sbSchedule || [])
+        .filter((s) => s.status !== 'cancelled')
+        .filter((s) => enrolledIds.size === 0 || enrolledIds.has(s.course_id))
+        .map((s) => ({
+          id: s.id,
+          courseId: s.course_id,
+          courseTitle: s.course?.title || 'Scheduled Class',
+          instructorName: s.instructor?.name || 'Faculty Scholar',
+          dayOfWeek: s.day_of_week,
+          startTime: (s.start_time || '').slice(0, 5),
+          endTime: (s.end_time || '').slice(0, 5),
+          modality: s.modality || 'online_meet',
+          meetLink: s.meet_link || '',
+          campusRoom: s.campus_room || '',
+          topic: s.topic || '',
+          status: s.status || 'active',
+        }));
+
       const now = getCurrentTime();
 
       // Pair each slot with its computed next occurrence and sort chronologically from right now forward
-      const sortedSlotsWithOccurrence = activeSlots
+      const sortedSlotsWithOccurrence = normalizedSlots
         .map((slot) => ({
           slot,
           occurrence: getSlotOccurrence(slot, now),
@@ -139,7 +168,7 @@ export default function UpcomingSchedule() {
         Saturday: 'Sat',
       };
 
-      const mappedSessions = sortedSlotsWithOccurrence.slice(0, 4).map(({ slot, occurrence }) => {
+      return sortedSlotsWithOccurrence.slice(0, 4).map(({ slot, occurrence }) => {
         const { isToday, isTomorrow, isLiveNow, slotDate } = occurrence;
 
         const monthShort = slotDate.toLocaleDateString('en-US', { month: 'short' });
@@ -158,9 +187,9 @@ export default function UpcomingSchedule() {
 
         const formattedTime = slot.startTime && slot.endTime
           ? formatSlotTimeRange(slot.startTime, slot.endTime)
-          : (slot.time || '6:00 PM – 8:30 PM');
+          : (slot.time || '6:30 PM – 7:30 PM');
 
-        const isOnline = slot.modality ? slot.modality.includes('online') : true;
+        const isOnline = slot.modality ? slot.modality.includes('online') || slot.modality === 'hybrid' : true;
 
         return {
           id: slot.id,
@@ -178,46 +207,11 @@ export default function UpcomingSchedule() {
           endTime: slot.endTime,
         };
       });
-
-      setSessions(mappedSessions);
     } catch (err) {
-      console.error('Failed to load dynamic schedule:', err);
+      console.error('Failed to build dynamic schedule:', err);
+      return [];
     }
-  }
-
-  useEffect(() => {
-    buildSessions();
-
-    const handleUpdate = (e) => {
-      if (!e || !e.key || e.key === 'ilm_schedule_slots') {
-        buildSessions();
-      }
-    };
-    window.addEventListener('ilm_schedule_updated', handleUpdate);
-    window.addEventListener('storage', handleUpdate);
-    window.addEventListener('focus', buildSessions);
-
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        buildSessions();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-
-    // Re-evaluate live status every minute so the button appears/disappears automatically
-    const interval = setInterval(() => {
-      setTick((t) => t + 1);
-      buildSessions();
-    }, 60_000);
-
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('ilm_schedule_updated', handleUpdate);
-      window.removeEventListener('storage', handleUpdate);
-      window.removeEventListener('focus', buildSessions);
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, []);
+  }, [sbSchedule, enrolledCourses, tick]);
 
   if (sessions.length === 0) return null;
 

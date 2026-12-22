@@ -6,8 +6,9 @@ import {
   Clock, Users, MapPin, Video, PlayCircle, ChevronRight 
 } from 'lucide-react';
 import Layout from '../components/layout/Layout';
-import { enrolledCourses as defaultEnrolledCourses, courseFormats } from '../data/mockData';
-import { getEnrolledCourses, getCourseDetailById } from '../services/courseStorage';
+import { courseFormats } from '../data/mockData';
+import { useAuth } from '../context/AuthContext';
+import { useStudentEnrolledCourses } from '../hooks/useSupabaseData';
 
 /**
  * MyCourses Page — Lists all enrolled courses with filtering.
@@ -17,10 +18,11 @@ import { getEnrolledCourses, getCourseDetailById } from '../services/courseStora
  * TODO: Add pagination for large course lists
  */
 export function MyCourses() {
+  const { user } = useAuth();
+  const { courses } = useStudentEnrolledCourses(user?.id);
   const [searchParams, setSearchParams] = useSearchParams();
   const categoryParam = searchParams.get('category');
 
-  const [courses, setCourses] = useState(() => getEnrolledCourses());
   const [activeCategory, setActiveCategory] = useState(() => {
     if (categoryParam === 'foundations' || categoryParam === 'intensives') {
       return categoryParam;
@@ -46,22 +48,6 @@ export function MyCourses() {
       setSearchParams({ category: catId });
     }
   };
-
-  useEffect(() => {
-    setCourses(getEnrolledCourses());
-
-    const handleProgressUpdate = () => {
-      setCourses(getEnrolledCourses());
-    };
-
-    window.addEventListener('ilm-course-progress-updated', handleProgressUpdate);
-    window.addEventListener('storage', handleProgressUpdate);
-
-    return () => {
-      window.removeEventListener('ilm-course-progress-updated', handleProgressUpdate);
-      window.removeEventListener('storage', handleProgressUpdate);
-    };
-  }, []);
 
   // --- Filter courses ---
   const filteredCourses = courses.filter((course) => {
@@ -136,8 +122,7 @@ export function MyCourses() {
           {filteredCourses.map((course, index) => {
             const FormatIcon = formatIcons[course.format] || BookOpen;
             const format = courseFormats[course.format];
-            const courseDetail = getCourseDetailById(course.id);
-            const allCourseLessons = (courseDetail?.modules || []).flatMap((m) => m.lessons || []);
+            const allCourseLessons = (course.modules || []).flatMap((m) => m.lessons || []);
             const nextAccessibleLesson = allCourseLessons.find((l) => !l.completed);
             const targetUrl = nextAccessibleLesson?.id
               ? `/course/${course.id}?lessonId=${nextAccessibleLesson.id}`

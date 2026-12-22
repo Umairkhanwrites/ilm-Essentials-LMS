@@ -56,7 +56,13 @@ import {
   getStudentCourseAttendance,
 } from '../services/courseStorage';
 import { evaluateLessonPlaybackAccess } from '../services/accessEngine';
-import { useSupabaseAccessOverrides, useSupabaseInvoices } from '../hooks/useSupabaseData';
+import {
+  useSupabaseAccessOverrides,
+  useSupabaseInvoices,
+  useSupabaseCourseDetail,
+  toggleLessonProgressSupabase,
+  useStudentCourseAttendance,
+} from '../hooks/useSupabaseData';
 import { useAuth } from '../context/AuthContext';
 
 export default function CourseView() {
@@ -75,33 +81,42 @@ export default function CourseView() {
   const { id } = useParams();
   const navigate = useNavigate();
 
-  // Fetch course details by id from storage or fallback
+  // Live Supabase Course Detail, Lesson Progress, and Student Video Restriction
+  const {
+    course: sbCourse,
+    isVideoRestricted: sbVideoRestricted,
+    isLoading: isSbCourseLoading,
+    hasLoaded: hasSbCourseLoaded,
+  } = useSupabaseCourseDetail(id, user?.id);
+
+  // Fallback while loading
   const initialCourse = useMemo(() => {
+    if (sbCourse) return sbCourse;
     if (id) {
       return getCourseDetailById(id);
     }
     return defaultCourseDetail;
-  }, [id]);
+  }, [id, sbCourse]);
 
   const [course, setCourse] = useState(initialCourse);
-  const [restriction, setRestriction] = useState(() => getStudentVideoRestriction(null, initialCourse?.category));
 
   useEffect(() => {
-    setCourse(initialCourse);
-    setRestriction(getStudentVideoRestriction(null, initialCourse?.category));
-  }, [initialCourse]);
+    if (sbCourse) {
+      setCourse(sbCourse);
+    } else if (!hasSbCourseLoaded) {
+      setCourse(initialCourse);
+    }
+  }, [sbCourse, hasSbCourseLoaded, initialCourse]);
 
-  useEffect(() => {
-    const handleRestrictionUpdate = () => {
-      setRestriction(getStudentVideoRestriction(null, course?.category));
+  const restriction = useMemo(() => {
+    const isRestricted = user?.role === 'admin'
+      ? false
+      : Boolean(sbVideoRestricted || user?.isVideoRestricted);
+    return {
+      isVideoRestricted: isRestricted,
+      reason: isRestricted ? 'Your video lecture access is currently restricted by administration.' : null,
     };
-    window.addEventListener('ilm-video-restriction-updated', handleRestrictionUpdate);
-    window.addEventListener('storage', handleRestrictionUpdate);
-    return () => {
-      window.removeEventListener('ilm-video-restriction-updated', handleRestrictionUpdate);
-      window.removeEventListener('storage', handleRestrictionUpdate);
-    };
-  }, [course?.category]);
+  }, [sbVideoRestricted, user?.isVideoRestricted, user?.role]);
 
   const formatMeta = courseFormats[course.format] || courseFormats['live-online'];
 
@@ -232,7 +247,7 @@ export default function CourseView() {
   // BUT if it is an explicit admin lock, DO NOT redirect away—let MediaPlayer show the restriction overlay!
   useEffect(() => {
     if (currentLesson && !unlockedLessonIds.has(currentLesson.id) && user?.role !== 'admin') {
-      const isExplicitAdminLock = accessOverrides[currentLesson.id]?.status === 'locked';
+      const isExplicitAdminLock = effectiveOverrides[currentLesson.id]?.status === 'locked';
       if (isExplicitAdminLock) {
         return; // Stay on the locked lesson so student sees the lockout screen!
       }
@@ -243,7 +258,7 @@ export default function CourseView() {
         setCurrentLesson(fallback);
       }
     }
-  }, [unlockedLessonIds, currentLesson, allLessons, user, accessOverrides]);
+  }, [unlockedLessonIds, currentLesson, allLessons, user, effectiveOverrides]);
 
   // Keep currentLesson synchronized with course changes
   useEffect(() => {
@@ -251,15 +266,20 @@ export default function CourseView() {
       const updated = allLessons.find((l) => l.id === currentLesson.id);
       if (updated) {
         setCurrentLesson(updated);
+      } else if (allLessons.length > 0) {
+        setCurrentLesson(defaultLesson || allLessons[0]);
       }
+    } else if (allLessons.length > 0) {
+      setCurrentLesson(defaultLesson || allLessons[0]);
     }
   }, [allLessons]);
 
-  // Simulate initial course loading
+  // Sync loading state with Supabase course fetch
   useEffect(() => {
-    const timer = setTimeout(() => setIsLoading(false), 300);
-    return () => clearTimeout(timer);
-  }, [id]);
+    if (!isSbCourseLoading) {
+      setIsLoading(false);
+    }
+  }, [isSbCourseLoading]);
 
   // Handle lesson selection from syllabus: allow selecting locked lessons so player displays restriction overlay
   const handleLessonSelect = useCallback(
@@ -320,7 +340,15 @@ export default function CourseView() {
         progress,
       };
 
-      // Persist to storage so dashboard & curriculum stay permanently synchronized
+      // Persist to PostgreSQL lesson_progress so dashboard & curriculum stay permanently synchronized across devices
+      if (user?.id) {
+        toggleLessonProgressSupabase({
+          studentId: user.id,
+          courseId: prevCourse.id,
+          lessonId,
+          completed: isNowCompleted,
+        });
+      }
       saveCourseDetail(prevCourse.id, updatedCourseObj);
       updateCourseProgress(prevCourse.id, completedLessons, totalLessons, progress);
 
@@ -362,15 +390,15 @@ export default function CourseView() {
   const activeLessonForPlayer = useMemo(() => {
     if (!currentLesson) return null;
     const isUnlocked = unlockedLessonIds.has(currentLesson.id);
-    const isExplicitAdminLock = accessOverrides[currentLesson.id]?.status === 'locked';
+    const isExplicitAdminLock = effectiveOverrides[currentLesson.id]?.status === 'locked';
     return {
       ...currentLesson,
       isLocked: (!isUnlocked || isExplicitAdminLock) && user?.role !== 'admin',
-      lockReason: lockedLessonReasons[currentLesson.id] || (isExplicitAdminLock ? (accessOverrides[currentLesson.id]?.reason || 'Lesson restricted.') : null),
+      lockReason: lockedLessonReasons[currentLesson.id] || (isExplicitAdminLock ? (effectiveOverrides[currentLesson.id]?.reason || 'Lesson restricted.') : null),
       isOverrideLocked: isExplicitAdminLock,
       overrideInfo: overrideDetails[currentLesson.id],
     };
-  }, [currentLesson, unlockedLessonIds, lockedLessonReasons, accessOverrides, overrideDetails, user]);
+  }, [currentLesson, unlockedLessonIds, lockedLessonReasons, effectiveOverrides, overrideDetails, user]);
 
   // Add discussion thread to active course state
   const handleAddDiscussion = useCallback((newThread) => {
@@ -380,23 +408,8 @@ export default function CourseView() {
     }));
   }, []);
 
-  // Student course attendance stats
-  const [courseAttendance, setCourseAttendance] = useState(() =>
-    getStudentCourseAttendance(user, course.id)
-  );
-
-  useEffect(() => {
-    setCourseAttendance(getStudentCourseAttendance(user, course.id));
-    const handleAttUpdate = () => {
-      setCourseAttendance(getStudentCourseAttendance(user, course.id));
-    };
-    window.addEventListener('ilm-attendance-updated', handleAttUpdate);
-    window.addEventListener('storage', handleAttUpdate);
-    return () => {
-      window.removeEventListener('ilm-attendance-updated', handleAttUpdate);
-      window.removeEventListener('storage', handleAttUpdate);
-    };
-  }, [user, course.id]);
+  // Student course attendance stats from Supabase
+  const { attendance: courseAttendance } = useStudentCourseAttendance(user?.id, course?.id);
 
   // Tabs setup
   const tabItems = useMemo(

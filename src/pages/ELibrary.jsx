@@ -1,11 +1,10 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { 
   Library, Search, BookOpen, Download, ExternalLink, 
   BookMarked, ScrollText, FileText, Star, Filter 
 } from 'lucide-react';
 import Layout from '../components/layout/Layout';
-import { getLibraryItems } from '../services/courseStorage';
 import { useSupabaseLibrary, resolveLibraryPdfUrl } from '../hooks/useSupabaseData';
 
 /**
@@ -20,53 +19,32 @@ const typeIcons = {
 };
 
 export function ELibrary() {
-  const [libraryList, setLibraryList] = useState(() => getLibraryItems());
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState('All');
 
-  // Reactive Supabase e-Library items
+  // Reactive Supabase e-Library items (single source of truth from public.library_items)
   const { items: supabaseItems } = useSupabaseLibrary();
 
-  // Combine Supabase catalog items with local fallback
   const combinedList = useMemo(() => {
-    if (Array.isArray(supabaseItems) && supabaseItems.length > 0) {
-      const mappedSb = supabaseItems.map((sb) => ({
-        id: sb.id,
-        title: sb.title,
-        titleArabic: sb.title_arabic,
-        author: sb.author,
-        category: sb.category,
-        type: sb.type,
-        language: sb.language,
-        pages: sb.pages,
-        storagePath: sb.storage_path,
-        downloadUrl: sb.storage_path,
-        externalUrl: sb.storage_path,
-        fileSize: sb.file_size_bytes ? `${(sb.file_size_bytes / (1024 * 1024)).toFixed(1)} MB` : null,
-        isDownloadAllowed: sb.is_download_allowed,
-        featured: sb.featured,
-        description: sb.title_arabic ? `${sb.title_arabic} — Canonical reference work` : '',
-      }));
-      const sbTitles = new Set(mappedSb.map((i) => i.title?.toLowerCase()));
-      const remainingLocal = libraryList.filter((loc) => !sbTitles.has(loc.title?.toLowerCase()));
-      return [...mappedSb, ...remainingLocal];
-    }
-    return libraryList;
-  }, [supabaseItems, libraryList]);
-
-  // Synchronize dynamically with Admin dashboard updates
-  useEffect(() => {
-    const handleUpdate = () => {
-      setLibraryList(getLibraryItems());
-    };
-
-    window.addEventListener('ilm-library-updated', handleUpdate);
-    window.addEventListener('storage', handleUpdate);
-    return () => {
-      window.removeEventListener('ilm-library-updated', handleUpdate);
-      window.removeEventListener('storage', handleUpdate);
-    };
-  }, []);
+    if (!Array.isArray(supabaseItems)) return [];
+    return supabaseItems.map((sb) => ({
+      id: sb.id,
+      title: sb.title,
+      titleArabic: sb.title_arabic,
+      author: sb.author,
+      category: sb.category,
+      type: sb.type,
+      language: sb.language,
+      pages: sb.pages,
+      storagePath: sb.storage_path,
+      downloadUrl: sb.storage_path,
+      externalUrl: sb.storage_path,
+      fileSize: sb.file_size_bytes ? `${(sb.file_size_bytes / (1024 * 1024)).toFixed(1)} MB` : null,
+      isDownloadAllowed: sb.is_download_allowed,
+      featured: sb.featured,
+      description: sb.title_arabic ? `${sb.title_arabic} — Canonical reference work` : '',
+    }));
+  }, [supabaseItems]);
 
   // Compute dynamic category list from existing items
   const categories = useMemo(() => {
