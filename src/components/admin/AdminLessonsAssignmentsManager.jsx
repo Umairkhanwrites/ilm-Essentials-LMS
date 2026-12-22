@@ -755,6 +755,175 @@ export default function AdminLessonsAssignmentsManager({
   };
 
   // =========================================================================
+  // FULL-PAGE DEDICATED COMPOSER VIEW (Add Downloadable Handout / Reading Material)
+  // =========================================================================
+  if (isHandoutModalOpen) {
+    return (
+      <div className="space-y-6">
+        {/* Top Back & Action Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-sand-200">
+          <div>
+            <button
+              type="button"
+              disabled={handoutSaving}
+              onClick={() => setIsHandoutModalOpen(false)}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-500 hover:text-primary-900 mb-1.5 cursor-pointer"
+            >
+              <ArrowLeft size={14} />
+              <span>Back to Lessons &amp; Assignments</span>
+            </button>
+            <h2 className="font-heading text-2xl font-bold text-ink-900">
+              Add Downloadable Handout / Reading Material
+            </h2>
+            <p className="text-xs text-ink-500 mt-0.5">
+              Uploaded PDFs, slides, classical texts, or lecture notes sync immediately to the student&apos;s Course Resources tab.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={handoutSaving}
+              onClick={() => setIsHandoutModalOpen(false)}
+              className="px-4 py-2.5 rounded-xl border border-sand-300 text-xs font-semibold text-ink-700 hover:bg-sand-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="course-handout-form"
+              disabled={handoutSaving || !handoutForm.courseId || !handoutForm.file}
+              className="px-5 py-2.5 rounded-xl bg-[#0B3324] hover:bg-[#072318] disabled:opacity-50 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+            >
+              {handoutSaving ? 'Uploading...' : 'Publish Handout'}
+            </button>
+          </div>
+        </div>
+
+        <form id="course-handout-form" onSubmit={handleSaveCourseHandout} className="space-y-5 max-w-3xl">
+          {handoutError && (
+            <p className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 px-4 py-3 rounded-xl">
+              {handoutError}
+            </p>
+          )}
+
+          {/* 1. Target Course & Optional Lesson */}
+          <div className="p-5 rounded-2xl bg-white border border-sand-200 space-y-4">
+            <div className="text-xs font-bold uppercase tracking-wider text-ink-600">
+              1. Destination Course &amp; Scope
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-ink-700 mb-1.5">Course *</label>
+                <select
+                  required
+                  value={handoutForm.courseId}
+                  onChange={(e) =>
+                    setHandoutForm((prev) => ({ ...prev, courseId: e.target.value, lessonId: '' }))
+                  }
+                  className="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-xl border border-sand-300 bg-white font-semibold text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                >
+                  <option value="">-- Select Course --</option>
+                  {courses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-ink-700 mb-1.5">
+                  Attach to Specific Lesson <span className="font-normal text-ink-400">(Optional)</span>
+                </label>
+                <select
+                  value={handoutForm.lessonId}
+                  onChange={(e) => setHandoutForm((prev) => ({ ...prev, lessonId: e.target.value }))}
+                  className="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-xl border border-sand-300 bg-white text-ink-800 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                >
+                  <option value="">Course-Wide (All Lessons / Syllabus / Classical Text)</option>
+                  {handoutCourseLessons.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* 2. Handout Details & File Upload */}
+          <div className="p-5 rounded-2xl bg-white border border-sand-200 space-y-4">
+            <div className="text-xs font-bold uppercase tracking-wider text-ink-600">
+              2. Handout Title &amp; File Upload
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-ink-700 mb-1.5">Handout Title *</label>
+              <input
+                type="text"
+                required
+                value={handoutForm.title}
+                onChange={(e) => setHandoutForm((prev) => ({ ...prev, title: e.target.value }))}
+                placeholder="e.g. Week 1 Tafsir Notes / Course Syllabus PDF"
+                className="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-xl border border-sand-300 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-ink-700 mb-1.5">
+                Upload File * <span className="font-normal text-ink-400">(PDF, DOCX, Slides, Image — Max 15 MB)</span>
+              </label>
+              <label className="flex flex-col items-center justify-center gap-2 p-8 rounded-2xl border-2 border-dashed border-sand-300 bg-sand-50/60 hover:bg-sand-100/70 transition-colors cursor-pointer text-xs text-ink-700">
+                <UploadCloud size={26} className="text-primary-800" />
+                <span className="font-bold text-sm text-ink-900">
+                  {handoutForm.file
+                    ? `${handoutForm.file.name} (${(handoutForm.file.size / (1024 * 1024)).toFixed(2)} MB)`
+                    : 'Click to choose a file from your computer'}
+                </span>
+                <span className="text-[11px] text-ink-500">
+                  PDF, Word, Excel, PowerPoint, or Images up to 15 MB
+                </span>
+                <input
+                  type="file"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    setHandoutForm((prev) => ({
+                      ...prev,
+                      file: f,
+                      title: prev.title || f.name.replace(/\.[^/.]+$/, ''),
+                    }));
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Bottom Save Bar */}
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-sand-200">
+            <button
+              type="button"
+              disabled={handoutSaving}
+              onClick={() => setIsHandoutModalOpen(false)}
+              className="px-4 py-2.5 rounded-xl border border-sand-300 text-xs font-semibold text-ink-700 hover:bg-sand-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={handoutSaving || !handoutForm.courseId || !handoutForm.file}
+              className="px-5 py-2.5 rounded-xl bg-[#0B3324] hover:bg-[#072318] disabled:opacity-50 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+            >
+              {handoutSaving ? 'Uploading...' : 'Publish Handout'}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
+  // =========================================================================
   // FULL-PAGE DEDICATED COMPOSER VIEW (Add / Edit Lesson, Quiz, or Assignment)
   // =========================================================================
   if (isFormOpen) {
@@ -1604,141 +1773,6 @@ export default function AdminLessonsAssignmentsManager({
             onPageSizeChange={contentPg.setPageSize}
             itemLabel="items"
           />
-        </div>
-      )}
-
-      {/* Add Downloadable Handout / Reading Material Modal */}
-      {isHandoutModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink-950/50 backdrop-blur-xs">
-          <div className="w-full max-w-lg rounded-2xl bg-white border border-sand-200 shadow-elevated overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-sand-200 bg-sand-50/80">
-              <div className="flex items-center gap-2">
-                <div className="p-1.5 rounded-lg bg-teal-100 text-teal-800">
-                  <Paperclip size={16} />
-                </div>
-                <div>
-                  <h3 className="font-heading font-bold text-sm text-ink-900">
-                    Add Downloadable Handout / Reading Material
-                  </h3>
-                  <p className="text-[11px] text-ink-500">
-                    Immediately available in the student&apos;s Course Resources tab.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={handoutSaving}
-                onClick={() => setIsHandoutModalOpen(false)}
-                className="p-1.5 rounded-lg text-ink-500 hover:bg-sand-200 cursor-pointer"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveCourseHandout} className="p-5 space-y-4">
-              {handoutError && (
-                <p className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 px-3.5 py-2.5 rounded-xl">
-                  {handoutError}
-                </p>
-              )}
-
-              <div>
-                <label className="block text-xs font-bold text-ink-700 mb-1">Course *</label>
-                <select
-                  required
-                  value={handoutForm.courseId}
-                  onChange={(e) =>
-                    setHandoutForm((prev) => ({ ...prev, courseId: e.target.value, lessonId: '' }))
-                  }
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-sand-300 bg-white font-semibold text-ink-900"
-                >
-                  <option value="">-- Select Course --</option>
-                  {courses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-ink-700 mb-1">
-                  Attach to Specific Lesson <span className="font-normal text-ink-400">(Optional)</span>
-                </label>
-                <select
-                  value={handoutForm.lessonId}
-                  onChange={(e) => setHandoutForm((prev) => ({ ...prev, lessonId: e.target.value }))}
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-sand-300 bg-white text-ink-800"
-                >
-                  <option value="">Course-Wide (All Lessons / Syllabus / Classical Text)</option>
-                  {handoutCourseLessons.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-ink-700 mb-1">
-                  Handout Title *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={handoutForm.title}
-                  onChange={(e) => setHandoutForm((prev) => ({ ...prev, title: e.target.value }))}
-                  placeholder="e.g. Week 1 Tafsir Notes / Course Syllabus PDF"
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-sand-300 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-ink-700 mb-1">
-                  Upload File * <span className="font-normal text-ink-400">(PDF, DOCX, Slides, Image — Max 15 MB)</span>
-                </label>
-                <label className="flex flex-col items-center justify-center gap-1.5 p-5 rounded-xl border-2 border-dashed border-sand-300 bg-sand-50/60 hover:bg-sand-100/70 transition-colors cursor-pointer text-xs text-ink-700">
-                  <UploadCloud size={20} className="text-primary-800" />
-                  <span className="font-semibold">
-                    {handoutForm.file
-                      ? `${handoutForm.file.name} (${(handoutForm.file.size / (1024 * 1024)).toFixed(2)} MB)`
-                      : 'Click to choose file'}
-                  </span>
-                  <input
-                    type="file"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (!f) return;
-                      setHandoutForm((prev) => ({
-                        ...prev,
-                        file: f,
-                        title: prev.title || f.name.replace(/\.[^/.]+$/, ''),
-                      }));
-                    }}
-                  />
-                </label>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-sand-200">
-                <button
-                  type="button"
-                  disabled={handoutSaving}
-                  onClick={() => setIsHandoutModalOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-sand-300 text-xs font-semibold text-ink-700 hover:bg-sand-100 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={handoutSaving || !handoutForm.courseId || !handoutForm.file}
-                  className="px-5 py-2 rounded-xl bg-[#0B3324] hover:bg-[#072318] disabled:opacity-50 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
-                >
-                  {handoutSaving ? 'Uploading...' : 'Publish Handout'}
-                </button>
-              </div>
-            </form>
-          </div>
         </div>
       )}
 
