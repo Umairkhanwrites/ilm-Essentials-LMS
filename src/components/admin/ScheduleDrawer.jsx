@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+﻿import React, { useState, useEffect, useMemo } from 'react';
 import {
   X,
   Calendar,
@@ -530,7 +530,6 @@ export default function ScheduleDrawer({
                   required
                   value={formData.topic}
                   onChange={(e) => setFormData({ ...formData, topic: e.target.value })}
-                  placeholder="e.g. Surah Al-Baqarah: Verses 142–152 (The Change of Qiblah)"
                   className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20 text-ink-900 placeholder:text-ink-400"
                 />
               </div>

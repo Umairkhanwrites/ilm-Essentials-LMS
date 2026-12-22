@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+﻿import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X,
@@ -1158,7 +1158,6 @@ export default function BillingDrawer({
                               type="text"
                               value={paymentNotes}
                               onChange={(e) => setPaymentNotes(e.target.value)}
-                              placeholder="e.g. Combined transfer"
                               className="w-full px-2.5 py-1.5 text-xs border border-sand-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
                             />
                           </div>
@@ -1328,7 +1327,6 @@ export default function BillingDrawer({
                             type="text"
                             value={paymentNotes}
                             onChange={(e) => setPaymentNotes(e.target.value)}
-                            placeholder="e.g. Verified by campus accounts officer"
                             className="w-full px-2.5 py-1.5 text-xs border border-sand-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
                           />
                         </div>
@@ -1884,7 +1882,6 @@ export default function BillingDrawer({
                             required
                             value={discountReason}
                             onChange={(e) => setDiscountReason(e.target.value)}
-                            placeholder="e.g. Need-Based Financial Aid"
                             className="w-full px-3 py-1.5 text-xs border border-sand-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
                           />
                         </div>
@@ -1896,7 +1893,6 @@ export default function BillingDrawer({
                             type="text"
                             value={approvedBy}
                             onChange={(e) => setApprovedBy(e.target.value)}
-                            placeholder="e.g. Faculty Dean"
                             className="w-full px-3 py-1.5 text-xs border border-sand-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
                           />
                         </div>

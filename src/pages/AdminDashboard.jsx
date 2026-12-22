@@ -1,4 +1,4 @@
-/**
+﻿/**
  * AdminDashboard — Administration Portal for Ilm Essentials LMS
  *
  * Core Administrative Capabilities:
@@ -4885,7 +4885,6 @@ export default function AdminDashboard() {
                               type="text"
                               value={attendanceTopic}
                               onChange={(e) => setAttendanceTopic(e.target.value)}
-                              placeholder="e.g. Lesson 4: The Definite Noun or Exam Review"
                               className="w-full px-2.5 py-2 text-xs border border-sand-300 rounded-xl bg-white font-semibold text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                             />
                           )}
@@ -8130,7 +8129,6 @@ export default function AdminDashboard() {
                       required
                       value={studentFormData.name}
                       onChange={(e) => setStudentFormData({ ...studentFormData, name: e.target.value })}
-                      placeholder="e.g. Ibrahim Qasim"
                       className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     />
                   </div>
@@ -8143,7 +8141,6 @@ export default function AdminDashboard() {
                       required
                       value={studentFormData.email}
                       onChange={(e) => setStudentFormData({ ...studentFormData, email: e.target.value })}
-                      placeholder="student@example.com"
                       className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     />
                   </div>
@@ -8158,7 +8155,6 @@ export default function AdminDashboard() {
                       type="text"
                       value={studentFormData.phone}
                       onChange={(e) => setStudentFormData({ ...studentFormData, phone: e.target.value })}
-                      placeholder="+92 300 1234567"
                       className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     />
                   </div>
@@ -8191,7 +8187,6 @@ export default function AdminDashboard() {
                         type="text"
                         value={studentFormData.city}
                         onChange={(e) => setStudentFormData({ ...studentFormData, city: e.target.value })}
-                        placeholder="e.g. Lahore"
                         className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                       />
                     </div>
@@ -8201,7 +8196,6 @@ export default function AdminDashboard() {
                         type="text"
                         value={studentFormData.country}
                         onChange={(e) => setStudentFormData({ ...studentFormData, country: e.target.value })}
-                        placeholder="e.g. Pakistan"
                         className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                       />
                     </div>
@@ -8211,7 +8205,6 @@ export default function AdminDashboard() {
                         type="text"
                         value={studentFormData.timezone}
                         onChange={(e) => setStudentFormData({ ...studentFormData, timezone: e.target.value })}
-                        placeholder="e.g. PKT (UTC+5)"
                         className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                       />
                     </div>
@@ -8233,7 +8226,6 @@ export default function AdminDashboard() {
                         type="text"
                         value={studentFormData.cnic}
                         onChange={(e) => setStudentFormData({ ...studentFormData, cnic: e.target.value })}
-                        placeholder="e.g. 35202-1234567-1"
                         className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                       />
                     </div>
@@ -8248,7 +8240,6 @@ export default function AdminDashboard() {
                         type="text"
                         value={studentFormData.guardianName}
                         onChange={(e) => setStudentFormData({ ...studentFormData, guardianName: e.target.value })}
-                        placeholder="e.g. Muhammad Qasim"
                         className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                       />
                     </div>
@@ -8260,7 +8251,6 @@ export default function AdminDashboard() {
                         type="text"
                         value={studentFormData.guardianPhone}
                         onChange={(e) => setStudentFormData({ ...studentFormData, guardianPhone: e.target.value })}
-                        placeholder="+92 300 7654321"
                         className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                       />
                     </div>
@@ -8509,7 +8499,6 @@ export default function AdminDashboard() {
                       required
                       value={instructorFormData.name}
                       onChange={(e) => setInstructorFormData({ ...instructorFormData, name: e.target.value })}
-                      placeholder="e.g. Sheikh Abdullah Nasir"
                       className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     />
                   </div>
@@ -8522,7 +8511,6 @@ export default function AdminDashboard() {
                       required
                       value={instructorFormData.title}
                       onChange={(e) => setInstructorFormData({ ...instructorFormData, title: e.target.value })}
-                      placeholder="e.g. Senior Scholar of Fiqh & Usul"
                       className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     />
                   </div>
@@ -8550,7 +8538,6 @@ export default function AdminDashboard() {
                       type="text"
                       value={instructorFormData.phone}
                       onChange={(e) => setInstructorFormData({ ...instructorFormData, phone: e.target.value })}
-                      placeholder="+92 300 8472910"
                       className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     />
                   </div>
@@ -8564,7 +8551,6 @@ export default function AdminDashboard() {
                     type="text"
                     value={instructorFormData.specialization}
                     onChange={(e) => setInstructorFormData({ ...instructorFormData, specialization: e.target.value })}
-                    placeholder="e.g. Comparative Fiqh, Islamic Legal Theory"
                     className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                   />
                 </div>
@@ -8577,7 +8563,6 @@ export default function AdminDashboard() {
                     type="text"
                     value={instructorFormData.assignedCourses}
                     onChange={(e) => setInstructorFormData({ ...instructorFormData, assignedCourses: e.target.value })}
-                    placeholder="e.g. Fiqh — Acts of Worship, Tafsir Al-Baqarah"
                     className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                   />
                 </div>
@@ -8683,7 +8668,6 @@ export default function AdminDashboard() {
                     type="text"
                     value={pathwayFormData.name}
                     onChange={(e) => setPathwayFormData({ ...pathwayFormData, name: e.target.value })}
-                    placeholder="e.g. Ilm Foundations"
                     required
                     className="w-full px-3 py-2 text-xs sm:text-sm border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-600 font-medium text-ink-900 bg-white"
                   />
@@ -8865,7 +8849,6 @@ export default function AdminDashboard() {
                     required
                     value={libraryFormData.title}
                     onChange={(e) => setLibraryFormData({ ...libraryFormData, title: e.target.value })}
-                    placeholder="e.g. Tafsir Ibn Kathir — Abridged"
                     className="w-full px-3 py-2 border border-sand-300 rounded-xl bg-white text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-600"
                   />
                 </div>
@@ -8877,7 +8860,6 @@ export default function AdminDashboard() {
                       type="text"
                       value={libraryFormData.author}
                       onChange={(e) => setLibraryFormData({ ...libraryFormData, author: e.target.value })}
-                      placeholder="e.g. Imam Ibn Kathir"
                       className="w-full px-3 py-2 border border-sand-300 rounded-xl bg-white text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     />
                   </div>
@@ -8887,7 +8869,6 @@ export default function AdminDashboard() {
                       type="text"
                       value={libraryFormData.category}
                       onChange={(e) => setLibraryFormData({ ...libraryFormData, category: e.target.value })}
-                      placeholder="e.g. Tafsir, Hadith, Fiqh, Arabic"
                       className="w-full px-3 py-2 border border-sand-300 rounded-xl bg-white text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     />
                   </div>
@@ -8913,7 +8894,6 @@ export default function AdminDashboard() {
                       type="number"
                       value={libraryFormData.pages}
                       onChange={(e) => setLibraryFormData({ ...libraryFormData, pages: e.target.value })}
-                      placeholder="e.g. 450"
                       className="w-full px-3 py-2 border border-sand-300 rounded-xl bg-white text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     />
                   </div>
@@ -8937,7 +8917,6 @@ export default function AdminDashboard() {
                       type="text"
                       value={libraryFormData.fileSize}
                       onChange={(e) => setLibraryFormData({ ...libraryFormData, fileSize: e.target.value })}
-                      placeholder="e.g. 12.5 MB"
                       className="w-full px-3 py-2 border border-sand-300 rounded-xl bg-white text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     />
                   </div>
@@ -8947,7 +8926,6 @@ export default function AdminDashboard() {
                       type="text"
                       value={libraryFormData.language}
                       onChange={(e) => setLibraryFormData({ ...libraryFormData, language: e.target.value })}
-                      placeholder="e.g. Arabic / English"
                       className="w-full px-3 py-2 border border-sand-300 rounded-xl bg-white text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     />
                   </div>
@@ -9117,7 +9095,6 @@ export default function AdminDashboard() {
                     required
                     value={quoteFormData.text}
                     onChange={(e) => setQuoteFormData({ ...quoteFormData, text: e.target.value })}
-                    placeholder="e.g. The seeking of knowledge is obligatory for every Muslim."
                     className="w-full px-3 py-2 border border-sand-300 rounded-xl bg-white text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-600 resize-none text-xs leading-relaxed"
                   />
                 </div>
@@ -9135,7 +9112,6 @@ export default function AdminDashboard() {
                       required
                       value={quoteFormData.source}
                       onChange={(e) => setQuoteFormData({ ...quoteFormData, source: e.target.value })}
-                      placeholder="e.g. Sunan Ibn Majah 224"
                       className="w-full px-3 py-2 border border-sand-300 rounded-xl bg-white text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     />
                   </div>
@@ -9474,7 +9450,6 @@ export default function AdminDashboard() {
                       rows={2}
                       value={rejectionReasonInput}
                       onChange={(e) => setRejectionReasonInput(e.target.value)}
-                      placeholder="e.g. Transaction ID unreadable, transfer amount mismatch, blurred bank statement..."
                       className="w-full p-2.5 rounded-lg border border-rose-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-rose-500/30 text-ink-900 placeholder:text-ink-400"
                     />
                     <div className="flex justify-end">
@@ -9944,7 +9919,6 @@ export default function AdminDashboard() {
                         required
                         value={singleTitle}
                         onChange={(e) => setSingleTitle(e.target.value)}
-                        placeholder="e.g. Registration Fee, Semester 1 Dues"
                         className="w-full px-3 py-2 rounded-xl border border-sand-200 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                       />
                     </div>

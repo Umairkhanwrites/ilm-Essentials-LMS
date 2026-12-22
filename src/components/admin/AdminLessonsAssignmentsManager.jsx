@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+﻿import React, { useState, useMemo, useEffect } from 'react';
 import {
   FileText,
   Video,
@@ -864,7 +864,6 @@ export default function AdminLessonsAssignmentsManager({
                 required
                 value={handoutForm.title}
                 onChange={(e) => setHandoutForm((prev) => ({ ...prev, title: e.target.value }))}
-                placeholder="e.g. Week 1 Tafsir Notes / Course Syllabus PDF"
                 className="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-xl border border-sand-300 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
               />
             </div>
@@ -1052,7 +1051,6 @@ export default function AdminLessonsAssignmentsManager({
                   type="text"
                   value={formState.newModuleTitle}
                   onChange={(e) => setFormState((s) => ({ ...s, newModuleTitle: e.target.value }))}
-                  placeholder="e.g., Week 2: Foundations of Grammar"
                   className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm"
                 />
               </div>
@@ -1151,7 +1149,6 @@ export default function AdminLessonsAssignmentsManager({
                     onChange={(e) =>
                       setFormState((s) => ({ ...s, assignmentInstructions: e.target.value }))
                     }
-                    placeholder="Write clear instructions for students (e.g., download the attached worksheet, answer questions 1–5, and submit below)..."
                     className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm leading-relaxed"
                   />
                 </div>

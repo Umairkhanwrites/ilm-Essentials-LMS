@@ -1,4 +1,4 @@
-/**
+﻿/**
  * CreateCourse — Dedicated Admin Course Creation & Curriculum Builder Page
  *
  * Supports both CREATE mode (/admin/courses/new) and EDIT mode (/admin/courses/edit/:id)
@@ -1321,7 +1321,6 @@ export default function CreateCourse() {
                       type="text"
                       value={formData.title}
                       onChange={(e) => updateFormField('title', e.target.value)}
-                      placeholder="e.g. Usūl al-Fiqh — Principles & Legal Maxims of Islamic Jurisprudence"
                       className={`w-full px-4 py-3 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-500/20 ${
                         formErrors.title ? 'border-red-400 bg-red-50/20' : 'border-sand-200 focus:border-primary-600'
                       }`}
@@ -1337,7 +1336,6 @@ export default function CreateCourse() {
                       type="text"
                       value={formData.subtitle}
                       onChange={(e) => updateFormField('subtitle', e.target.value)}
-                      placeholder="e.g. Semester 2 — Ilm Foundations Certificate Programme"
                       className="w-full px-4 py-3 border border-sand-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-600"
                     />
                   </div>
@@ -1605,14 +1603,12 @@ export default function CreateCourse() {
                     <div className="space-y-3 pt-2">
                       <input
                         type="text"
-                        placeholder="Scholar's Full Name (e.g. Sheikh Dr. Ahmad Al-Qadri)"
                         value={formData.customInstructorName}
                         onChange={(e) => updateFormField('customInstructorName', e.target.value)}
                         className="w-full px-4 py-2.5 border border-sand-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                       />
                       <input
                         type="text"
-                        placeholder="Academic Credentials / Title (e.g. Graduate of Islamic University of Madinah)"
                         value={formData.customInstructorTitle}
                         onChange={(e) => updateFormField('customInstructorTitle', e.target.value)}
                         className="w-full px-4 py-2.5 border border-sand-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20"
@@ -1686,7 +1682,6 @@ export default function CreateCourse() {
                         type="text"
                         value={formData.duration}
                         onChange={(e) => updateFormField('duration', e.target.value)}
-                        placeholder="e.g. 8 Weeks, 16 Sessions"
                         className="w-full px-4 py-2.5 border border-sand-200 rounded-xl text-sm font-semibold text-primary-950 bg-sand-50/50 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                       />
                     </div>
@@ -1768,7 +1763,6 @@ export default function CreateCourse() {
                             `${formData.selectedDays.join(' & ')}, ${e.target.value} – ${formData.endTime} PKT`
                           );
                         }}
-                        placeholder="e.g. 06:00 PM"
                         className="w-full px-4 py-2.5 border border-sand-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                       />
                     </div>
@@ -1787,7 +1781,6 @@ export default function CreateCourse() {
                             `${formData.selectedDays.join(' & ')}, ${formData.startTime} – ${e.target.value} PKT`
                           );
                         }}
-                        placeholder="e.g. 08:30 PM"
                         className="w-full px-4 py-2.5 border border-sand-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                       />
                     </div>
@@ -1802,7 +1795,6 @@ export default function CreateCourse() {
                       type="text"
                       value={formData.scheduleNotes}
                       onChange={(e) => updateFormField('scheduleNotes', e.target.value)}
-                      placeholder="e.g. Tuesdays & Thursdays, 6:00 PM – 8:30 PM PKT"
                       className="w-full px-4 py-2.5 border border-sand-200 rounded-xl text-sm font-semibold bg-sand-50/50 text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     />
                   </div>
@@ -1874,7 +1866,6 @@ export default function CreateCourse() {
                           type="text"
                           value={formData.meetingPasscode}
                           onChange={(e) => updateFormField('meetingPasscode', e.target.value)}
-                          placeholder="e.g. ilm2026 or leave blank if no passcode"
                           className="w-full px-3.5 py-2.5 border border-sand-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                         />
                       </div>
@@ -1886,7 +1877,6 @@ export default function CreateCourse() {
                           type="text"
                           value={formData.meetingInstructions}
                           onChange={(e) => updateFormField('meetingInstructions', e.target.value)}
-                          placeholder="e.g. Join with mic muted. Q&A at the end."
                           className="w-full px-3.5 py-2.5 border border-sand-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                         />
                       </div>
@@ -1917,7 +1907,6 @@ export default function CreateCourse() {
                           type="text"
                           value={formData.campusLocation}
                           onChange={(e) => updateFormField('campusLocation', e.target.value)}
-                          placeholder="e.g. Ilm Essentials Campus, DHA Phase 6, Lahore"
                           className="w-full px-4 py-2.5 border border-sand-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20"
                         />
                       </div>
@@ -1930,7 +1919,6 @@ export default function CreateCourse() {
                           type="text"
                           value={formData.campusRoom}
                           onChange={(e) => updateFormField('campusRoom', e.target.value)}
-                          placeholder="e.g. Executive Lecture Hall 3 (2nd Floor)"
                           className="w-full px-4 py-2.5 border border-sand-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20"
                         />
                       </div>
@@ -2329,7 +2317,6 @@ export default function CreateCourse() {
                                                 type="text"
                                                 value={lesson.sessionSchedule || ''}
                                                 onChange={(e) => handleLessonFieldChange(modIdx, lesIdx, 'sessionSchedule', e.target.value)}
-                                                placeholder="e.g. Tuesday, 6:00 PM PKT"
                                                 className="w-full px-2.5 py-1.5 border border-emerald-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
                                               />
                                             </div>
@@ -3087,7 +3074,6 @@ export default function CreateCourse() {
                       onChange={(e) =>
                         setNewResourceData({ ...newResourceData, title: e.target.value })
                       }
-                      placeholder="e.g. Classical Arabic Grammar Reference Chart (PDF)"
                       className="w-full px-3.5 py-2.5 border border-sand-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     />
                   </div>
@@ -3124,7 +3110,6 @@ export default function CreateCourse() {
                         onChange={(e) =>
                           setNewResourceData({ ...newResourceData, size: e.target.value })
                         }
-                        placeholder="e.g. 2.4 MB"
                         className="w-full px-3.5 py-2.5 border border-sand-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                       />
                     </div>
@@ -3189,7 +3174,6 @@ export default function CreateCourse() {
                             description: e.target.value,
                           })
                         }
-                        placeholder="e.g. Essential reading prior to Module 1 seminar"
                         className="w-full px-3.5 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                       />
                     </div>
@@ -3253,7 +3237,6 @@ export default function CreateCourse() {
                       type="text"
                       value={pathwayForm.name}
                       onChange={(e) => setPathwayForm({ ...pathwayForm, name: e.target.value })}
-                      placeholder="e.g. Classical Arabic & Sarf Immersion"
                       required
                       className="w-full px-3 py-2 text-xs sm:text-sm border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-600 font-medium text-ink-900 bg-white"
                     />

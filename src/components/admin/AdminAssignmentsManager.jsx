@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+﻿import React, { useState, useMemo } from 'react';
 import {
   FileText,
   Plus,
@@ -342,7 +342,6 @@ export default function AdminAssignmentsManager({ courses = [], adminName = 'Fac
                   type="text"
                   value={formState.title}
                   onChange={(e) => setFormState((s) => ({ ...s, title: e.target.value }))}
-                  placeholder="e.g., Week 2 Surah Al-Fatiha Reflection"
                   className="w-full rounded-xl border border-sand-300 px-3 py-2 text-sm"
                   required
                 />
