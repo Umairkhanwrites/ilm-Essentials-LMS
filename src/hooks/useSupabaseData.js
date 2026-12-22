@@ -2259,8 +2259,11 @@ export async function savePathwaySupabase(pathwayData) {
     const rawName = (pathwayData.name || '').trim();
     if (!rawName) throw new Error('Pathway name is required.');
 
-    const cleanSlug = (pathwayData.slug || rawName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')).trim();
-    const cleanId = (pathwayData.id || cleanSlug).trim();
+    const rawSlug = (pathwayData.slug || rawName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')).trim();
+    const fallbackId = `pathway_${Date.now()}`;
+    const cleanSlug = rawSlug || fallbackId;
+    const cleanId = (pathwayData.id || cleanSlug || fallbackId).trim() || fallbackId;
+    const beforePathway = await captureRowSnapshot('pathways', cleanId);
 
     const isCohort = pathwayData.type === 'cohort' || pathwayData.programStructure === 'multi_semester';
     const semesters = isCohort ? (Number(pathwayData.semesters) || 1) : 1;
@@ -2289,6 +2292,15 @@ export async function savePathwaySupabase(pathwayData) {
       .single();
 
     if (error) throw error;
+    await logAdminActivity({
+      category: 'pathways',
+      actionType: beforePathway ? 'update' : 'create',
+      entityType: 'pathway',
+      entityId: data.id,
+      summary: `${beforePathway ? 'Updated' : 'Created'} academic pathway "${data.name}"`,
+      beforeSnapshot: beforePathway,
+      afterSnapshot: data,
+    });
     return { success: true, data: normalizePathway(data) };
   } catch (err) {
     console.error('Failed to save academic pathway in Supabase:', err);
