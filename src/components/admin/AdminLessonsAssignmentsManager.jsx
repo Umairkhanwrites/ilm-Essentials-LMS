@@ -34,6 +34,8 @@ import {
   resolveLibraryPdfUrl,
   uploadAssignmentPromptFileSupabase,
   uploadLessonHandoutSupabase,
+  saveCourseHandoutSupabase,
+  deleteCourseHandoutSupabase,
   detectVideoDurationMinutes,
 } from '../../hooks/useSupabaseData';
 import PaginationBar, { usePagination } from './PaginationBar';
@@ -62,6 +64,12 @@ const TYPE_META = {
     fullLabel: 'Assignment',
     icon: FileText,
     badgeClass: 'bg-amber-50 text-amber-900 border-amber-200',
+  },
+  handout: {
+    label: 'Handout',
+    fullLabel: 'Handout / Reading Material',
+    icon: Paperclip,
+    badgeClass: 'bg-teal-50 text-teal-800 border-teal-200',
   },
 };
 
@@ -161,8 +169,10 @@ export default function AdminLessonsAssignmentsManager({
     const list = [];
 
     (courses || []).forEach((course) => {
+      const lessonTitleById = {};
       (course.modules || []).forEach((mod, modIdx) => {
         (mod.lessons || []).forEach((les, lesIdx) => {
+          lessonTitleById[les.id] = les.title;
           const linkedAsg = assignmentsByLessonId[les.id] || null;
           const itemType = linkedAsg ? 'assignment' : les.type || 'video';
           list.push({
@@ -196,6 +206,33 @@ export default function AdminLessonsAssignmentsManager({
             createdAt: les.created_at || linkedAsg?.created_at || null,
             rawAssignment: linkedAsg,
           });
+        });
+      });
+
+      // Course-wide & lesson-attached downloadable handouts / reading materials
+      (course.courseResources || []).forEach((resItem, rIdx) => {
+        const attachedLessonTitle = resItem.lessonId ? lessonTitleById[resItem.lessonId] : null;
+        const sizeLabel = resItem.fileSizeBytes
+          ? resItem.fileSizeBytes >= 1024 * 1024
+            ? `${(resItem.fileSizeBytes / (1024 * 1024)).toFixed(1)} MB`
+            : `${Math.max(1, Math.round(resItem.fileSizeBytes / 1024))} KB`
+          : 'Uploaded';
+        list.push({
+          key: `res_${resItem.id}`,
+          kind: 'handout',
+          id: resItem.id,
+          courseId: course.id,
+          courseTitle: course.title,
+          moduleId: null,
+          moduleTitle: attachedLessonTitle ? `Lesson: ${attachedLessonTitle}` : 'Course-Wide Handout',
+          moduleOrder: 998,
+          lessonOrder: rIdx + 1,
+          type: 'handout',
+          title: resItem.title,
+          fileType: (resItem.fileType || 'pdf').toUpperCase(),
+          fileSizeLabel: sizeLabel,
+          storagePath: resItem.storagePath,
+          createdAt: resItem.createdAt || null,
         });
       });
     });
@@ -248,6 +285,7 @@ export default function AdminLessonsAssignmentsManager({
       reading: scoped.filter((i) => i.type === 'reading').length,
       assessment: scoped.filter((i) => i.type === 'assessment').length,
       assignment: scoped.filter((i) => i.type === 'assignment').length,
+      handout: scoped.filter((i) => i.type === 'handout').length,
     };
   }, [unifiedItems, courseFilter]);
 
@@ -568,12 +606,91 @@ export default function AdminLessonsAssignmentsManager({
     showToast(editingItem ? `Updated "${formState.title}"` : `Published "${formState.title}"`);
   };
 
+  // Quick Course/Lesson Handout Upload Modal State
+  const [isHandoutModalOpen, setIsHandoutModalOpen] = useState(false);
+  const [handoutForm, setHandoutForm] = useState({
+    courseId: '',
+    lessonId: '',
+    title: '',
+    file: null,
+  });
+  const [handoutSaving, setHandoutSaving] = useState(false);
+  const [handoutError, setHandoutError] = useState('');
+
+  const openHandoutModal = () => {
+    const defaultCourseId =
+      courseFilter !== 'all' ? courseFilter : (courses[0]?.id || '');
+    setHandoutForm({
+      courseId: defaultCourseId,
+      lessonId: '',
+      title: '',
+      file: null,
+    });
+    setHandoutError('');
+    setIsHandoutModalOpen(true);
+  };
+
+  const handoutCourseLessons = useMemo(() => {
+    const crs = courses.find((c) => c.id === handoutForm.courseId);
+    if (!crs) return [];
+    return (crs.modules || []).flatMap((m) =>
+      (m.lessons || []).map((l) => ({
+        id: l.id,
+        title: `${m.title ? `${m.title} — ` : ''}${l.title}`,
+      }))
+    );
+  }, [courses, handoutForm.courseId]);
+
+  const handleSaveCourseHandout = async (e) => {
+    e.preventDefault();
+    setHandoutError('');
+    if (!handoutForm.courseId) {
+      setHandoutError('Please select a course.');
+      return;
+    }
+    if (!handoutForm.file) {
+      setHandoutError('Please upload a PDF, DOCX, slides, or image file.');
+      return;
+    }
+    setHandoutSaving(true);
+    try {
+      const up = await uploadLessonHandoutSupabase(handoutForm.file, handoutForm.courseId, 15);
+      if (!up.success) {
+        setHandoutError(up.error || 'Failed to upload handout file.');
+        setHandoutSaving(false);
+        return;
+      }
+      const saveRes = await saveCourseHandoutSupabase({
+        courseId: handoutForm.courseId,
+        lessonId: handoutForm.lessonId || null,
+        title: handoutForm.title.trim() || up.title,
+        fileType: up.fileType,
+        storagePath: up.storagePath,
+        fileSizeBytes: up.fileSizeBytes,
+      });
+      if (!saveRes.success) {
+        setHandoutError(saveRes.error || 'Failed to save handout record.');
+        setHandoutSaving(false);
+        return;
+      }
+      setIsHandoutModalOpen(false);
+      await onContentChanged?.();
+      showToast(`Added handout "${handoutForm.title.trim() || up.title}"`);
+    } catch (err) {
+      setHandoutError(err?.message || 'Unexpected error saving handout.');
+    } finally {
+      setHandoutSaving(false);
+    }
+  };
+
   const handleDelete = async (item) => {
     const label = TYPE_META[item.type]?.fullLabel || 'item';
     if (!window.confirm(`Delete ${label} "${item.title}"? This cannot be undone.`)) {
       return;
     }
-    if (item.kind === 'standalone_assignment') {
+    if (item.kind === 'handout') {
+      await deleteCourseHandoutSupabase(item.id);
+    } else if (item.kind === 'standalone_assignment') {
       await deleteAssignmentSupabase(item.id);
     } else {
       await deleteLessonSupabase(item.id);
@@ -688,7 +805,9 @@ export default function AdminLessonsAssignmentsManager({
                 1. Choose Content Type
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {Object.entries(TYPE_META).map(([key, meta]) => {
+                {Object.entries(TYPE_META)
+                  .filter(([key]) => key !== 'handout')
+                  .map(([key, meta]) => {
                   const Icon = meta.icon;
                   const active = formState.type === key;
                   return (
@@ -1241,12 +1360,20 @@ export default function AdminLessonsAssignmentsManager({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
           {toastMsg && (
             <span className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl">
               {toastMsg}
             </span>
           )}
+          <button
+            type="button"
+            onClick={openHandoutModal}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-sand-100 text-primary-900 border border-sand-300 text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+          >
+            <Paperclip size={14} />
+            <span>Add Handout / Reading Material</span>
+          </button>
           <button
             type="button"
             onClick={() => openCreatePage()}
@@ -1266,6 +1393,7 @@ export default function AdminLessonsAssignmentsManager({
           { id: 'reading', label: 'Readings', count: typeCounts.reading },
           { id: 'assessment', label: 'Quizzes', count: typeCounts.assessment },
           { id: 'assignment', label: 'Assignments', count: typeCounts.assignment },
+          { id: 'handout', label: 'Handouts', count: typeCounts.handout },
         ].map((tab) => {
           const active = typeFilter === tab.id;
           return (
@@ -1408,6 +1536,10 @@ export default function AdminLessonsAssignmentsManager({
                           <Users size={11} /> {subs.length} submitted ({gradedCount} graded)
                         </span>
                       </>
+                    ) : item.type === 'handout' ? (
+                      <span className="inline-flex items-center gap-1.5 font-medium text-teal-800">
+                        <Paperclip size={11} /> {item.fileType || 'PDF'} &bull; {item.fileSizeLabel || 'Uploaded'}
+                      </span>
                     ) : item.type === 'assessment' ? (
                       <span>
                         {item.quizQuestions?.length || 0} questions &bull; Pass {item.passingScore}%
@@ -1431,14 +1563,26 @@ export default function AdminLessonsAssignmentsManager({
                       <span>Submissions ({subs.length})</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => openEditPage(item)}
-                    className="p-2 rounded-xl border border-sand-200 text-ink-600 hover:text-primary-800 hover:bg-sand-50 transition-colors cursor-pointer"
-                    title="Edit"
-                  >
-                    <Pencil size={14} />
-                  </button>
+                  {item.kind === 'handout' ? (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenHandout(item.storagePath)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-200 text-xs font-bold transition-colors cursor-pointer"
+                      title="Download / Preview handout"
+                    >
+                      <Download size={13} />
+                      <span>Open File</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => openEditPage(item)}
+                      className="p-2 rounded-xl border border-sand-200 text-ink-600 hover:text-primary-800 hover:bg-sand-50 transition-colors cursor-pointer"
+                      title="Edit"
+                    >
+                      <Pencil size={14} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleDelete(item)}
@@ -1460,6 +1604,141 @@ export default function AdminLessonsAssignmentsManager({
             onPageSizeChange={contentPg.setPageSize}
             itemLabel="items"
           />
+        </div>
+      )}
+
+      {/* Add Downloadable Handout / Reading Material Modal */}
+      {isHandoutModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink-950/50 backdrop-blur-xs">
+          <div className="w-full max-w-lg rounded-2xl bg-white border border-sand-200 shadow-elevated overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-sand-200 bg-sand-50/80">
+              <div className="flex items-center gap-2">
+                <div className="p-1.5 rounded-lg bg-teal-100 text-teal-800">
+                  <Paperclip size={16} />
+                </div>
+                <div>
+                  <h3 className="font-heading font-bold text-sm text-ink-900">
+                    Add Downloadable Handout / Reading Material
+                  </h3>
+                  <p className="text-[11px] text-ink-500">
+                    Immediately available in the student&apos;s Course Resources tab.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={handoutSaving}
+                onClick={() => setIsHandoutModalOpen(false)}
+                className="p-1.5 rounded-lg text-ink-500 hover:bg-sand-200 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveCourseHandout} className="p-5 space-y-4">
+              {handoutError && (
+                <p className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 px-3.5 py-2.5 rounded-xl">
+                  {handoutError}
+                </p>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-ink-700 mb-1">Course *</label>
+                <select
+                  required
+                  value={handoutForm.courseId}
+                  onChange={(e) =>
+                    setHandoutForm((prev) => ({ ...prev, courseId: e.target.value, lessonId: '' }))
+                  }
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-sand-300 bg-white font-semibold text-ink-900"
+                >
+                  <option value="">-- Select Course --</option>
+                  {courses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-ink-700 mb-1">
+                  Attach to Specific Lesson <span className="font-normal text-ink-400">(Optional)</span>
+                </label>
+                <select
+                  value={handoutForm.lessonId}
+                  onChange={(e) => setHandoutForm((prev) => ({ ...prev, lessonId: e.target.value }))}
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-sand-300 bg-white text-ink-800"
+                >
+                  <option value="">Course-Wide (All Lessons / Syllabus / Classical Text)</option>
+                  {handoutCourseLessons.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-ink-700 mb-1">
+                  Handout Title *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={handoutForm.title}
+                  onChange={(e) => setHandoutForm((prev) => ({ ...prev, title: e.target.value }))}
+                  placeholder="e.g. Week 1 Tafsir Notes / Course Syllabus PDF"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-sand-300 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-ink-700 mb-1">
+                  Upload File * <span className="font-normal text-ink-400">(PDF, DOCX, Slides, Image — Max 15 MB)</span>
+                </label>
+                <label className="flex flex-col items-center justify-center gap-1.5 p-5 rounded-xl border-2 border-dashed border-sand-300 bg-sand-50/60 hover:bg-sand-100/70 transition-colors cursor-pointer text-xs text-ink-700">
+                  <UploadCloud size={20} className="text-primary-800" />
+                  <span className="font-semibold">
+                    {handoutForm.file
+                      ? `${handoutForm.file.name} (${(handoutForm.file.size / (1024 * 1024)).toFixed(2)} MB)`
+                      : 'Click to choose file'}
+                  </span>
+                  <input
+                    type="file"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      setHandoutForm((prev) => ({
+                        ...prev,
+                        file: f,
+                        title: prev.title || f.name.replace(/\.[^/.]+$/, ''),
+                      }));
+                    }}
+                  />
+                </label>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-sand-200">
+                <button
+                  type="button"
+                  disabled={handoutSaving}
+                  onClick={() => setIsHandoutModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-sand-300 text-xs font-semibold text-ink-700 hover:bg-sand-100 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={handoutSaving || !handoutForm.courseId || !handoutForm.file}
+                  className="px-5 py-2 rounded-xl bg-[#0B3324] hover:bg-[#072318] disabled:opacity-50 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                >
+                  {handoutSaving ? 'Uploading...' : 'Publish Handout'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

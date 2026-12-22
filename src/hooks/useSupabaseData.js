@@ -153,6 +153,18 @@ export function normalizeSupabaseCourse(c) {
     rawStatus: c.status || 'active',
     learningObjectives: Array.isArray(c.learning_objectives) ? c.learning_objectives : [],
     learningOutcomes: Array.isArray(c.learning_objectives) ? c.learning_objectives : [],
+    courseResources: Array.isArray(c.courseResources)
+      ? c.courseResources.map((r) => ({
+          id: r.id,
+          courseId: r.course_id,
+          lessonId: r.lesson_id || null,
+          title: r.title,
+          fileType: r.file_type || 'pdf',
+          storagePath: r.storage_path,
+          fileSizeBytes: Number(r.file_size_bytes) || 0,
+          createdAt: r.created_at,
+        }))
+      : [],
     modules: sortedModules,
   };
 }
@@ -191,7 +203,8 @@ export function useSupabaseCourses() {
               )
             )
           ),
-          enrollments(id, student_id, cohort_id, pathway_id, status, delivery_mode)
+          enrollments(id, student_id, cohort_id, pathway_id, status, delivery_mode),
+          courseResources:lesson_resources(*)
         `)
         .order('id', { ascending: true });
 
@@ -4430,6 +4443,62 @@ export async function uploadLessonHandoutSupabase(file, courseId = 'general', ma
     };
   } catch (err) {
     console.error('Failed to upload lesson handout:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Mutation: Save a downloadable handout / reading material row in public.lesson_resources
+ * (lessonId = null attaches it as a course-wide handout shown in the student's Resources tab)
+ */
+export async function saveCourseHandoutSupabase({
+  courseId,
+  lessonId = null,
+  title,
+  fileType = 'pdf',
+  storagePath,
+  fileSizeBytes = 0,
+}) {
+  if (!isSupabaseConfigured || !courseId || !storagePath) {
+    return { success: false, error: 'Course and uploaded file are required.' };
+  }
+  try {
+    const { data, error } = await supabase
+      .from('lesson_resources')
+      .insert({
+        course_id: courseId,
+        lesson_id: lessonId || null,
+        title: String(title || 'Course Handout').trim(),
+        file_type: fileType || 'pdf',
+        storage_path: storagePath,
+        file_size_bytes: Number(fileSizeBytes) || 0,
+      })
+      .select()
+      .single();
+    if (error) throw error;
+    return { success: true, resource: data };
+  } catch (err) {
+    console.error('Failed to save course handout:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Mutation: Delete a downloadable handout / reading material row from public.lesson_resources
+ */
+export async function deleteCourseHandoutSupabase(resourceId) {
+  if (!isSupabaseConfigured || !resourceId) {
+    return { success: false, error: 'Resource ID is required.' };
+  }
+  try {
+    const { error } = await supabase
+      .from('lesson_resources')
+      .delete()
+      .eq('id', resourceId);
+    if (error) throw error;
+    return { success: true };
+  } catch (err) {
+    console.error('Failed to delete course handout:', err);
     return { success: false, error: err.message };
   }
 }
