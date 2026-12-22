@@ -3733,10 +3733,32 @@ export async function gradeAssignmentSubmissionSupabase({
         graded_at: new Date().toISOString(),
       })
       .eq('id', submissionId)
-      .select()
+      .select('*, assignment:assignments(id, title, course_id, lesson_id)')
       .single();
 
     if (error) throw error;
+
+    // Notify student automatically when their assignment is graded or returned
+    if (data?.student_id && data?.assignment) {
+      const asgTitle = data.assignment.title || 'Assignment';
+      const gradeLabel = data.grade ? ` (Grade: ${data.grade})` : '';
+      const msg =
+        status === 'returned'
+          ? `Your submission for "${asgTitle}" was returned for revision.`
+          : `Your submission for "${asgTitle}" has been graded${gradeLabel}.`;
+      const targetLink = data.assignment.lesson_id
+        ? `/course/${data.assignment.course_id}?lessonId=${data.assignment.lesson_id}`
+        : `/dashboard`;
+      await notifyStudentSupabase({
+        studentId: data.student_id,
+        courseId: data.assignment.course_id,
+        type: 'grade_posted',
+        title: status === 'returned' ? 'Revision Requested' : 'Assignment Graded',
+        message: msg,
+        link: targetLink,
+      });
+    }
+
     return { success: true, data };
   } catch (err) {
     console.error('Failed to grade assignment submission:', err);
@@ -3953,6 +3975,29 @@ export async function saveQuickLessonSupabase({
       await supabase.from('lesson_quizzes').delete().eq('lesson_id', savedLes.id);
     }
 
+    // Auto-notify enrolled students when a brand-new lesson, quiz, or assignment is published
+    if (!isEditing && savedLes?.id) {
+      const notifType =
+        type === 'assignment'
+          ? 'new_assignment'
+          : type === 'assessment'
+          ? 'new_quiz'
+          : 'new_lesson';
+      const kindLabel =
+        type === 'assignment'
+          ? 'New Assignment'
+          : type === 'assessment'
+          ? 'New Quiz'
+          : 'New Lesson';
+      await notifyCourseEnrolledStudentsSupabase({
+        courseId,
+        type: notifType,
+        title: kindLabel,
+        message: `${kindLabel}: "${String(title).trim()}" is now available.`,
+        link: `/course/${courseId}?lessonId=${savedLes.id}`,
+      });
+    }
+
     try {
       window.dispatchEvent(new Event('ilm-assignments-updated'));
       window.dispatchEvent(new Event('ilm-course-progress-updated'));
@@ -3984,4 +4029,161 @@ export async function deleteLessonSupabase(lessonId) {
     console.error('Failed to delete lesson:', err);
     return { success: false, error: err.message };
   }
+}
+
+/**
+ * Helper: Notify a single student in public.notifications
+ */
+export async function notifyStudentSupabase({
+  studentId,
+  courseId = null,
+  type = 'announcement',
+  title = '',
+  message,
+  link = null,
+}) {
+  if (!isSupabaseConfigured || !UUID_REGEX.test(String(studentId || '')) || !message) {
+    return { success: false };
+  }
+  try {
+    const { error } = await supabase.from('notifications').insert({
+      student_id: studentId,
+      course_id: courseId || null,
+      type,
+      title: title || null,
+      message,
+      link: link || null,
+      is_read: false,
+    });
+    if (error) throw error;
+    return { success: true };
+  } catch (err) {
+    console.warn('Notification insert notice:', err.message);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Helper: Fan out a notification to all students actively enrolled in a course
+ */
+export async function notifyCourseEnrolledStudentsSupabase({
+  courseId,
+  type = 'new_lesson',
+  title = '',
+  message,
+  link = null,
+}) {
+  if (!isSupabaseConfigured || !courseId || !message) {
+    return { success: false };
+  }
+  try {
+    const { data: enrollments, error: enrErr } = await supabase
+      .from('enrollments')
+      .select('student_id')
+      .eq('course_id', courseId)
+      .in('status', ['active', 'completed']);
+    if (enrErr) throw enrErr;
+
+    const uniqueIds = Array.from(
+      new Set((enrollments || []).map((e) => e.student_id).filter((id) => UUID_REGEX.test(String(id || ''))))
+    );
+    if (uniqueIds.length === 0) return { success: true, count: 0 };
+
+    const rows = uniqueIds.map((sid) => ({
+      student_id: sid,
+      course_id: courseId,
+      type,
+      title: title || null,
+      message,
+      link: link || null,
+      is_read: false,
+    }));
+
+    const { error: insErr } = await supabase.from('notifications').insert(rows);
+    if (insErr) throw insErr;
+    return { success: true, count: rows.length };
+  } catch (err) {
+    console.warn('Course notification fan-out notice:', err.message);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Student Hook: Live PostgreSQL notifications with markRead, markAllRead, and clearAll
+ */
+export function useSupabaseNotifications(studentId = null) {
+  const [notifications, setNotifications] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+
+  const fetchNotifications = useCallback(async () => {
+    if (!isSupabaseConfigured || !UUID_REGEX.test(String(studentId || ''))) {
+      setNotifications([]);
+      setIsLoading(false);
+      return;
+    }
+    try {
+      setIsLoading(true);
+      const { data, error } = await supabase
+        .from('notifications')
+        .select('*')
+        .eq('student_id', studentId)
+        .order('created_at', { ascending: false })
+        .limit(30);
+      if (error) throw error;
+      setNotifications(data || []);
+      setHasLoaded(true);
+    } catch (err) {
+      console.warn('Error fetching notifications:', err.message);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [studentId]);
+
+  useEffect(() => {
+    fetchNotifications();
+  }, [fetchNotifications]);
+
+  const markRead = useCallback(async (notifId) => {
+    if (!notifId) return;
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === notifId ? { ...n, is_read: true } : n))
+    );
+    if (isSupabaseConfigured) {
+      await supabase.from('notifications').update({ is_read: true }).eq('id', notifId);
+    }
+  }, []);
+
+  const markAllRead = useCallback(async () => {
+    if (!studentId) return;
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    if (isSupabaseConfigured && UUID_REGEX.test(String(studentId))) {
+      await supabase
+        .from('notifications')
+        .update({ is_read: true })
+        .eq('student_id', studentId)
+        .eq('is_read', false);
+    }
+  }, [studentId]);
+
+  const clearAll = useCallback(async () => {
+    if (!studentId) return;
+    setNotifications([]);
+    if (isSupabaseConfigured && UUID_REGEX.test(String(studentId))) {
+      await supabase.from('notifications').delete().eq('student_id', studentId);
+    }
+  }, [studentId]);
+
+  const unreadCount = notifications.filter((n) => !n.is_read).length;
+
+  return {
+    notifications,
+    unreadCount,
+    isLoading,
+    hasLoaded,
+    markRead,
+    markAllRead,
+    clearAll,
+    refetch: fetchNotifications,
+  };
 }

@@ -32,22 +32,36 @@ import {
   Calendar,
   CreditCard,
   Lock,
+  FileText,
+  Award,
 } from 'lucide-react';
 
 import logo from '../../assets/logo.png';
 import { useAuth } from '../../context/AuthContext';
 import {
-  getStudentNotifications,
-  markNotificationAsRead,
-  markAllNotificationsAsRead,
-  clearStudentNotifications,
-} from '../../services/courseStorage';
-import {
   useStudentEnrolledCourses,
   useStudentProfileStatus,
+  useSupabaseNotifications,
   extractEnrolledPathways,
 } from '../../hooks/useSupabaseData';
 import { SHOW_STUDENT_ACCOUNTS } from '../../config/featureFlags';
+
+function formatNotifTime(isoDate) {
+  if (!isoDate) return '';
+  try {
+    const diffMs = Date.now() - new Date(isoDate).getTime();
+    const mins = Math.floor(diffMs / 60000);
+    if (mins < 1) return 'Just now';
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs}h ago`;
+    const days = Math.floor(hrs / 24);
+    if (days < 7) return `${days}d ago`;
+    return new Date(isoDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  } catch {
+    return '';
+  }
+}
 
 const NAVBAR_PATHWAY_ICONS = {
   GraduationCap,
@@ -121,19 +135,13 @@ export default function Navbar() {
   const notifRef = useRef(null);
   const userRef = useRef(null);
 
-  const [notificationList, setNotificationList] = useState(() => getStudentNotifications());
-
-  useEffect(() => {
-    const refreshNotifications = () => {
-      setNotificationList(getStudentNotifications());
-    };
-    window.addEventListener('ilm-notifications-updated', refreshNotifications);
-    window.addEventListener('storage', refreshNotifications);
-    return () => {
-      window.removeEventListener('ilm-notifications-updated', refreshNotifications);
-      window.removeEventListener('storage', refreshNotifications);
-    };
-  }, []);
+  const {
+    notifications: notificationList,
+    unreadCount,
+    markRead,
+    markAllRead,
+    clearAll,
+  } = useSupabaseNotifications(user?.id);
 
   const { courses: enrolledCourses } = useStudentEnrolledCourses(user?.id);
   const { isVideoRestricted: liveVideoRestricted } = useStudentProfileStatus(user?.id);
@@ -143,14 +151,12 @@ export default function Navbar() {
     [liveVideoRestricted, user?.isVideoRestricted]
   );
 
-  const unreadCount = notificationList.filter((n) => !n.read).length;
-
   const handleMarkAllRead = () => {
-    markAllNotificationsAsRead();
+    markAllRead();
   };
 
   const handleClearAll = () => {
-    clearStudentNotifications();
+    clearAll();
   };
 
   // Handle scroll shadow
@@ -385,64 +391,64 @@ export default function Navbar() {
                         </div>
                       ) : (
                         <ul className="max-h-80 overflow-y-auto divide-y divide-sand-100">
-                          {notificationList.map((n) => (
-                            <li
-                              key={n.id}
-                              onClick={() => {
-                                markNotificationAsRead(n.id);
-                                if (n.link) {
-                                  navigate(n.link);
-                                  setNotifOpen(false);
-                                } else if (n.courseId) {
-                                  navigate(`/course/${n.courseId}`);
-                                  setNotifOpen(false);
-                                }
-                              }}
-                              className={clsx(
-                                'px-4 py-3 text-sm transition-colors hover:bg-sand-50 cursor-pointer',
-                                !n.read && 'bg-primary-50/40'
-                              )}
-                            >
-                              <div className="flex items-start gap-2.5">
-                              {n.type === 'new_lesson' ? (
-                                <span className="flex-shrink-0 mt-0.5 p-1 rounded-md bg-emerald-100 text-emerald-800">
-                                  <BookOpen size={13} />
-                                </span>
-                              ) : n.type === 'live_class' || n.meetingLink ? (
-                                <span className="flex-shrink-0 mt-0.5 p-1 rounded-md bg-emerald-100 text-emerald-800">
-                                  <Video size={13} />
-                                </span>
-                              ) : null}
-                              <div className="flex-1 min-w-0">
-                                <p className={clsx('text-ink-800 text-xs leading-relaxed', !n.read && 'font-medium')}>
-                                  {n.message}
-                                </p>
-                                <div className="flex items-center justify-between mt-1.5">
-                                  <span className="text-[11px] text-ink-400">{n.time}</span>
-                                  {n.type === 'new_lesson' && (
-                                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:text-emerald-900">
-                                      Start Learning →
+                          {notificationList.map((n) => {
+                            const isRead = Boolean(n.is_read);
+                            return (
+                              <li
+                                key={n.id}
+                                onClick={() => {
+                                  markRead(n.id);
+                                  if (n.link) {
+                                    navigate(n.link);
+                                    setNotifOpen(false);
+                                  } else if (n.course_id) {
+                                    navigate(`/course/${n.course_id}`);
+                                    setNotifOpen(false);
+                                  }
+                                }}
+                                className={clsx(
+                                  'px-4 py-3 text-sm transition-colors hover:bg-sand-50 cursor-pointer',
+                                  !isRead && 'bg-primary-50/40'
+                                )}
+                              >
+                                <div className="flex items-start gap-2.5">
+                                  {n.type === 'new_assignment' ? (
+                                    <span className="flex-shrink-0 mt-0.5 p-1 rounded-md bg-amber-100 text-amber-800">
+                                      <FileText size={13} />
+                                    </span>
+                                  ) : n.type === 'grade_posted' ? (
+                                    <span className="flex-shrink-0 mt-0.5 p-1 rounded-md bg-indigo-100 text-indigo-800">
+                                      <Award size={13} />
+                                    </span>
+                                  ) : n.type === 'schedule_update' ? (
+                                    <span className="flex-shrink-0 mt-0.5 p-1 rounded-md bg-emerald-100 text-emerald-800">
+                                      <Video size={13} />
+                                    </span>
+                                  ) : (
+                                    <span className="flex-shrink-0 mt-0.5 p-1 rounded-md bg-emerald-100 text-emerald-800">
+                                      <BookOpen size={13} />
                                     </span>
                                   )}
-                                  {n.meetingLink && (
-                                    <a
-                                      href={n.meetingLink}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      onClick={(e) => e.stopPropagation()}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold shadow-xs transition-colors"
-                                    >
-                                      <Video size={11} />
-                                      Join Class
-                                      <ExternalLink size={10} />
-                                    </a>
-                                  )}
+                                  <div className="flex-1 min-w-0">
+                                    <p className={clsx('text-ink-800 text-xs leading-relaxed', !isRead && 'font-semibold')}>
+                                      {n.message}
+                                    </p>
+                                    <div className="flex items-center justify-between mt-1.5">
+                                      <span className="text-[11px] text-ink-400">
+                                        {formatNotifTime(n.created_at)}
+                                      </span>
+                                      {(n.link || n.course_id) && (
+                                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:text-emerald-900">
+                                          Open →
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
                                 </div>
-                              </div>
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
+                              </li>
+                            );
+                          })}
+                        </ul>
                       )}
                     </motion.div>
                   )}
