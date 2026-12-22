@@ -151,6 +151,8 @@ export function normalizeSupabaseCourse(c) {
     year: academicYear,
     status: uiStatus,
     rawStatus: c.status || 'active',
+    learningObjectives: Array.isArray(c.learning_objectives) ? c.learning_objectives : [],
+    learningOutcomes: Array.isArray(c.learning_objectives) ? c.learning_objectives : [],
     modules: sortedModules,
   };
 }
@@ -2407,6 +2409,12 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
       if (sMatch) semNum = parseInt(sMatch[0], 10) || 1;
     }
 
+    const cleanObjectives = Array.isArray(courseData.learningObjectives)
+      ? courseData.learningObjectives.map((o) => String(o || '').trim()).filter(Boolean)
+      : Array.isArray(courseData.learning_objectives)
+      ? courseData.learning_objectives.map((o) => String(o || '').trim()).filter(Boolean)
+      : undefined;
+
     const coursePayload = {
       id: cleanId,
       pathway_id: pathwayId,
@@ -2419,6 +2427,7 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
       tuition_fee: tuitionFee,
       status,
       semester: semNum,
+      ...(cleanObjectives !== undefined ? { learning_objectives: cleanObjectives } : {}),
     };
 
     // 1. Upsert course record

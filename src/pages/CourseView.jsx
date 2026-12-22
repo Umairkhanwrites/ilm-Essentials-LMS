@@ -704,41 +704,31 @@ export default function CourseView() {
                       </p>
                     </div>
 
-                    {/* What you'll learn */}
-                    <div className="p-5 rounded-xl bg-sand-50 border border-sand-200">
-                      <h4 className="font-heading text-base font-bold text-ink-900 mb-3">
-                        Learning Outcomes
-                      </h4>
-                      {Array.isArray(course.learningOutcomes) && course.learningOutcomes.length > 0 ? (
-                        <ul className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-sm text-ink-700">
-                          {course.learningOutcomes.map((outcome, idx) => (
-                            <li key={idx} className="flex items-start gap-2">
-                              <span className="text-primary-600 font-bold mt-0.5 shrink-0">✓</span>
-                              <span>{outcome}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <ul className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-sm text-ink-700">
-                          <li className="flex items-start gap-2">
-                            <span className="text-primary-600 font-bold mt-0.5">✓</span>
-                            <span>Understand traditional Asbab al-Nuzul (contexts of revelation)</span>
-                          </li>
-                          <li className="flex items-start gap-2">
-                            <span className="text-primary-600 font-bold mt-0.5">✓</span>
-                            <span>Learn linguistic nuances of classical Qur'anic vocabulary</span>
-                          </li>
-                          <li className="flex items-start gap-2">
-                            <span className="text-primary-600 font-bold mt-0.5">✓</span>
-                            <span>Extract timeless principles for modern ethical decision-making</span>
-                          </li>
-                          <li className="flex items-start gap-2">
-                            <span className="text-primary-600 font-bold mt-0.5">✓</span>
-                            <span>Harmonize classical foundations with contemporary scholarship</span>
-                          </li>
-                        </ul>
-                      )}
-                    </div>
+                    {/* What you'll learn — synced strictly from public.courses.learning_objectives */}
+                    {(() => {
+                      const outcomes =
+                        Array.isArray(course.learningObjectives) && course.learningObjectives.length > 0
+                          ? course.learningObjectives
+                          : Array.isArray(course.learningOutcomes) && course.learningOutcomes.length > 0
+                          ? course.learningOutcomes
+                          : [];
+                      if (outcomes.length === 0) return null;
+                      return (
+                        <div className="p-5 rounded-xl bg-sand-50 border border-sand-200">
+                          <h4 className="font-heading text-base font-bold text-ink-900 mb-3">
+                            Learning Outcomes
+                          </h4>
+                          <ul className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-sm text-ink-700">
+                            {outcomes.map((outcome, idx) => (
+                              <li key={idx} className="flex items-start gap-2">
+                                <span className="text-primary-600 font-bold mt-0.5 shrink-0">✓</span>
+                                <span>{outcome}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      );
+                    })()}
 
                     {/* Instructor Bio */}
                     <div className="pt-4 border-t border-sand-200">

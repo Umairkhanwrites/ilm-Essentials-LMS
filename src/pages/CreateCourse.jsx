@@ -550,7 +550,9 @@ export default function CreateCourse() {
         fee: isFoundations ? 'Ilm Foundations' : (existing.fee || 'PKR 30,000'),
         capacity: existing.capacity || (isFoundations ? 150 : 100),
         status: existing.status || 'Active',
-        learningObjectives: existing.learningObjectives || [],
+        learningObjectives: Array.isArray(sbMatch?.learningObjectives)
+          ? sbMatch.learningObjectives
+          : existing.learningObjectives || existing.learningOutcomes || [],
         resources: existing.resources || [],
         modules: existing.modules || [],
       });
@@ -2516,10 +2518,10 @@ export default function CreateCourse() {
                                         onChange={(e) =>
                                           handleLessonFieldChange(modIdx, lesIdx, 'type', e.target.value)
                                         }
-                                        className="px-2.5 py-1.5 rounded-lg border border-sand-200 bg-sand-50 text-xs font-semibold text-ink-700 focus:outline-none"
+                                        className="px-2 py-1 rounded-md border border-sand-200/80 hover:border-sand-300 bg-transparent text-xs font-medium text-ink-600 focus:outline-none focus:border-primary-500 transition-colors cursor-pointer"
                                       >
-                                        <option value="video">Video Lecture</option>
-                                        <option value="reading">Reading Text</option>
+                                        <option value="video">Video</option>
+                                        <option value="reading">Reading</option>
                                         <option value="assessment">Quiz</option>
                                         <option value="assignment">Assignment</option>
                                       </select>
@@ -2843,25 +2845,15 @@ export default function CreateCourse() {
                               );
                             })}
 
-                            {/* Add Lesson & Add Assignment Buttons */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-3">
-                              <button
-                                type="button"
-                                onClick={() => handleAddLesson(modIdx, 'video')}
-                                className="w-full py-2.5 border border-dashed border-primary-300 hover:border-primary-500 bg-primary-50/50 text-primary-900 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                              >
-                                <Plus size={14} />
-                                Add Lesson to Module {modIdx + 1}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleAddLesson(modIdx, 'assignment')}
-                                className="w-full py-2.5 border border-dashed border-amber-400 hover:border-amber-500 bg-amber-50/60 text-amber-950 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                              >
-                                <FileText size={14} />
-                                Add Assignment to Module {modIdx + 1}
-                              </button>
-                            </div>
+                            {/* Add Lesson Button */}
+                            <button
+                              type="button"
+                              onClick={() => handleAddLesson(modIdx, 'video')}
+                              className="w-full py-2.5 border border-dashed border-primary-300 hover:border-primary-500 bg-primary-50/50 text-primary-900 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer mt-3"
+                            >
+                              <Plus size={14} />
+                              Add Lesson to Module {modIdx + 1}
+                            </button>
                           </div>
                         )}
                       </div>
