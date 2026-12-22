@@ -22,6 +22,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import Card from '../../components/ui/Card';
+import { resolveLibraryPdfUrl } from '../../hooks/useSupabaseData';
 
 /** Map resource type → minimal icon + subtle styling */
 const RESOURCE_TYPE_META = {
@@ -136,18 +137,25 @@ export default function ResourceTab({ resources = [] }) {
                   </p>
                 </div>
 
-                {/* Download button */}
-                <a
-                  href={resource.downloadUrl}
-                  download
+                {/* Download button (resolves private Supabase Storage signed URL on click) */}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const target = resource.storagePath || resource.downloadUrl;
+                    if (!target) return;
+                    const resolved = await resolveLibraryPdfUrl(target);
+                    if (resolved) {
+                      window.open(resolved, '_blank', 'noopener,noreferrer');
+                    }
+                  }}
                   className="flex items-center gap-1.5 text-xs font-semibold text-primary-600
                              hover:text-primary-800 bg-primary-50 hover:bg-primary-100
-                             px-3 py-1.5 rounded-lg transition-colors flex-shrink-0"
+                             px-3 py-1.5 rounded-lg transition-colors flex-shrink-0 cursor-pointer"
                   aria-label={`Download ${resource.title}`}
                 >
                   <Download size={14} />
                   Download
-                </a>
+                </button>
               </Card>
             </motion.div>
           );

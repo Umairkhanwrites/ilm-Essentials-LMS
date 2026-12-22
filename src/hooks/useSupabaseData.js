@@ -3036,10 +3036,12 @@ export function useSupabaseCourseDetail(courseId, studentId = null) {
             *,
             instructor:instructors(*),
             pathway:pathways(*),
+            resources:course_resources(*),
             modules(
               *,
               lessons(
                 *,
+                assignment:assignments(*),
                 quizzes:lesson_quizzes(
                   *,
                   questions:quiz_questions(*)
@@ -3092,7 +3094,15 @@ export function useSupabaseCourseDetail(courseId, studentId = null) {
             avatar: instObj.avatar_url || null,
           },
           instructorName: instObj.name || enriched.instructor || 'Faculty Scholar',
-          resources: enriched.resources || [],
+          resources: (courseRes.data.resources || []).map((r) => ({
+            id: r.id,
+            title: r.title,
+            type: r.file_type || 'pdf',
+            size: r.file_size || 'PDF',
+            storagePath: r.storage_path,
+            downloadUrl: r.storage_path,
+            lessonId: r.lesson_id || null,
+          })),
           discussions: enriched.discussions || [],
         });
       } else {
@@ -4186,4 +4196,142 @@ export function useSupabaseNotifications(studentId = null) {
     clearAll,
     refetch: fetchNotifications,
   };
+}
+
+/**
+ * Helper: Detect short file type key from filename
+ */
+function detectResourceFileType(fileName = '') {
+  const ext = String(fileName).split('.').pop()?.toLowerCase() || '';
+  if (ext === 'pdf') return 'pdf';
+  if (['doc', 'docx', 'txt', 'rtf'].includes(ext)) return 'doc';
+  if (['xls', 'xlsx', 'csv'].includes(ext)) return 'xls';
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) return 'img';
+  return 'default';
+}
+
+/**
+ * Admin Mutation: Upload a downloadable handout / reading material for a course or lesson
+ */
+export async function uploadCourseResourceSupabase({
+  file = null,
+  externalUrl = '',
+  courseId,
+  lessonId = null,
+  title = '',
+  maxMb = 15,
+}) {
+  if (!isSupabaseConfigured || !courseId) {
+    return { success: false, error: 'Course ID is required.' };
+  }
+  try {
+    let storagePath = (externalUrl || '').trim();
+    let fileType = 'pdf';
+    let fileSize = 'Link';
+    let finalTitle = String(title || '').trim();
+
+    if (typeof File !== 'undefined' && file instanceof File) {
+      if (file.size > maxMb * 1024 * 1024) {
+        return {
+          success: false,
+          error: `Handout exceeds the ${maxMb} MB limit (selected file is ${(file.size / (1024 * 1024)).toFixed(1)} MB).`,
+        };
+      }
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      storagePath = `handouts/${courseId}/${Date.now()}_${safeName}`;
+      const { error: upErr } = await supabase.storage
+        .from('library_docs')
+        .upload(storagePath, file, { upsert: true });
+      if (upErr) throw upErr;
+
+      fileType = detectResourceFileType(file.name);
+      fileSize =
+        file.size >= 1024 * 1024
+          ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+      if (!finalTitle) finalTitle = file.name.replace(/\.[^/.]+$/, '');
+    }
+
+    if (!storagePath) {
+      return { success: false, error: 'Please attach a file or paste a URL.' };
+    }
+    if (!finalTitle) finalTitle = 'Course Handout';
+
+    const { data, error } = await supabase
+      .from('course_resources')
+      .insert({
+        course_id: courseId,
+        lesson_id: lessonId && UUID_REGEX.test(String(lessonId)) ? lessonId : null,
+        title: finalTitle,
+        file_type: fileType,
+        file_size: fileSize,
+        storage_path: storagePath,
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+    return { success: true, data };
+  } catch (err) {
+    console.error('Failed to upload course resource:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Admin Mutation: Delete a downloadable handout from public.course_resources & storage
+ */
+export async function deleteCourseResourceSupabase(resourceId, storagePath = null) {
+  if (!isSupabaseConfigured || !UUID_REGEX.test(String(resourceId || ''))) {
+    return { success: false, error: 'Valid resource UUID required' };
+  }
+  try {
+    if (storagePath && !String(storagePath).startsWith('http://') && !String(storagePath).startsWith('https://')) {
+      await supabase.storage.from('library_docs').remove([storagePath]).catch(() => {});
+    }
+    const { error } = await supabase.from('course_resources').delete().eq('id', resourceId);
+    if (error) throw error;
+    return { success: true };
+  } catch (err) {
+    console.error('Failed to delete course resource:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Hook: Fetch downloadable handouts for a course (optionally filtered to a specific lesson)
+ */
+export function useCourseResources(courseId = null, lessonId = null) {
+  const [resources, setResources] = useState([]);
+  const [isLoading, setIsLoading] = useState(false);
+
+  const fetchResources = useCallback(async () => {
+    if (!isSupabaseConfigured || !courseId) {
+      setResources([]);
+      return;
+    }
+    try {
+      setIsLoading(true);
+      let query = supabase
+        .from('course_resources')
+        .select('*')
+        .eq('course_id', courseId)
+        .order('created_at', { ascending: false });
+      if (lessonId && UUID_REGEX.test(String(lessonId))) {
+        query = query.eq('lesson_id', lessonId);
+      }
+      const { data, error } = await query;
+      if (!error) setResources(data || []);
+    } catch (err) {
+      console.warn('Error fetching course resources:', err.message);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [courseId, lessonId]);
+
+  useEffect(() => {
+    fetchResources();
+  }, [fetchResources]);
+
+  return { resources, isLoading, refetch: fetchResources };
 }

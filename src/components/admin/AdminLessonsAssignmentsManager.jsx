@@ -32,6 +32,10 @@ import {
   purgeSubmissionFileSupabase,
   resolveAssignmentFileUrl,
   uploadAssignmentPromptFileSupabase,
+  uploadCourseResourceSupabase,
+  deleteCourseResourceSupabase,
+  useCourseResources,
+  resolveLibraryPdfUrl,
 } from '../../hooks/useSupabaseData';
 
 const TYPE_META = {
@@ -119,9 +123,18 @@ export default function AdminLessonsAssignmentsManager({
     quizQuestions: [],
   });
   const [pendingPromptFile, setPendingPromptFile] = useState(null);
+  const [queuedHandouts, setQueuedHandouts] = useState([]);
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [toastMsg, setToastMsg] = useState('');
+
+  const {
+    resources: existingHandouts,
+    refetch: refetchHandouts,
+  } = useCourseResources(
+    isFormOpen ? formState.courseId : null,
+    isFormOpen && editingItem?.kind === 'lesson' ? editingItem.id : null
+  );
 
   // Submissions Grading Modal State
   const [reviewingAssignment, setReviewingAssignment] = useState(null);
@@ -283,6 +296,7 @@ export default function AdminLessonsAssignmentsManager({
 
     setEditingItem(null);
     setPendingPromptFile(null);
+    setQueuedHandouts([]);
     setFormState({
       courseId: targetCourseId,
       moduleId: defaultModId,
@@ -310,6 +324,7 @@ export default function AdminLessonsAssignmentsManager({
   const openEditPage = (item) => {
     setEditingItem(item);
     setPendingPromptFile(null);
+    setQueuedHandouts([]);
     setFormState({
       courseId: item.courseId,
       moduleId: item.moduleId || '__new__',
@@ -478,9 +493,30 @@ export default function AdminLessonsAssignmentsManager({
       return;
     }
 
+    // Upload any queued Downloadable Handouts & Reading Materials
+    const savedLessonId =
+      editingItem?.kind === 'standalone_assignment' ? null : (res.data?.id || editingItem?.id || null);
+    if (queuedHandouts.length > 0) {
+      for (const h of queuedHandouts) {
+        const hRes = await uploadCourseResourceSupabase({
+          file: h.file,
+          courseId: formState.courseId,
+          lessonId: savedLessonId,
+          title: h.title,
+          maxMb: 15,
+        });
+        if (!hRes.success) {
+          setFormError(`Saved lesson, but handout "${h.title}" failed: ${hRes.error}`);
+          setIsSaving(false);
+          return;
+        }
+      }
+    }
+
     setIsFormOpen(false);
     setPendingPromptFile(null);
-    await Promise.all([refetchAssignments(), onContentChanged?.()]);
+    setQueuedHandouts([]);
+    await Promise.all([refetchAssignments(), refetchHandouts(), onContentChanged?.()]);
     showToast(editingItem ? `Updated "${formState.title}"` : `Published "${formState.title}"`);
   };
 
@@ -1044,6 +1080,138 @@ export default function AdminLessonsAssignmentsManager({
                     </button>
                   </div>
                 )}
+              </div>
+            )}
+          </div>
+
+          {/* 4. Downloadable Handouts & Reading Materials */}
+          <div className="p-5 rounded-2xl bg-white border border-sand-200 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-ink-600">
+                  4. Downloadable Handouts &amp; Reading Materials (Optional)
+                </label>
+                <p className="text-[11px] text-ink-500 mt-0.5">
+                  Attach slides, PDFs, or study sheets (Max 15 MB per file). Students see these automatically in the course&apos;s Resources tab.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary-50 hover:bg-primary-100 text-primary-900 border border-primary-200 text-xs font-bold transition-colors cursor-pointer">
+                <UploadCloud size={14} />
+                <span>Add Handout / PDF</span>
+                <input
+                  type="file"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files || []);
+                    setFormError('');
+                    const next = [];
+                    for (const f of files) {
+                      if (f.size > 15 * 1024 * 1024) {
+                        setFormError(
+                          `Handout "${f.name}" exceeds the 15 MB limit (${(f.size / (1024 * 1024)).toFixed(1)} MB).`
+                        );
+                        continue;
+                      }
+                      next.push({
+                        id: `qh_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                        file: f,
+                        title: f.name.replace(/\.[^/.]+$/, ''),
+                      });
+                    }
+                    if (next.length > 0) {
+                      setQueuedHandouts((prev) => [...prev, ...next]);
+                    }
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            </div>
+
+            {/* Queued New Handouts */}
+            {queuedHandouts.length > 0 && (
+              <div className="space-y-2">
+                {queuedHandouts.map((h) => (
+                  <div
+                    key={h.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-emerald-50/50 border border-emerald-200"
+                  >
+                    <div className="flex items-center gap-2 flex-1 min-w-0">
+                      <FileText size={15} className="text-primary-800 shrink-0" />
+                      <input
+                        type="text"
+                        value={h.title}
+                        onChange={(e) =>
+                          setQueuedHandouts((prev) =>
+                            prev.map((item) =>
+                              item.id === h.id ? { ...item, title: e.target.value } : item
+                            )
+                          )
+                        }
+                        className="flex-1 bg-white border border-sand-200 rounded-lg px-2.5 py-1 text-xs font-medium text-ink-900"
+                        placeholder="Handout display title"
+                      />
+                      <span className="text-[11px] text-ink-500 shrink-0">
+                        {(h.file.size / 1024).toFixed(0)} KB
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setQueuedHandouts((prev) => prev.filter((item) => item.id !== h.id))
+                      }
+                      className="text-xs font-semibold text-red-600 hover:underline self-end sm:self-auto cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Existing Saved Handouts */}
+            {existingHandouts.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold text-ink-500">
+                  Already Attached ({existingHandouts.length})
+                </p>
+                {existingHandouts.map((resItem) => (
+                  <div
+                    key={resItem.id}
+                    className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-sand-50 border border-sand-200 text-xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <FileText size={14} className="text-primary-800 shrink-0" />
+                      <span className="font-semibold text-ink-900 truncate">{resItem.title}</span>
+                      <span className="text-[11px] text-ink-500 shrink-0">
+                        ({resItem.file_size || 'PDF'})
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const url = await resolveLibraryPdfUrl(resItem.storage_path);
+                          if (url) window.open(url, '_blank', 'noopener,noreferrer');
+                        }}
+                        className="text-primary-800 hover:underline font-semibold cursor-pointer"
+                      >
+                        Download
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!window.confirm(`Delete handout "${resItem.title}"?`)) return;
+                          await deleteCourseResourceSupabase(resItem.id, resItem.storage_path);
+                          refetchHandouts();
+                        }}
+                        className="text-red-600 hover:underline font-semibold cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </div>
