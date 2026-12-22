@@ -2815,6 +2815,33 @@ export async function syncStudentEnrollmentsSupabase({
 }
 
 /**
+ * Helper: Derive distinct academic pathways directly from a student's enrolled courses
+ */
+export function extractEnrolledPathways(courses = []) {
+  const map = new Map();
+  for (const c of courses || []) {
+    const key = c.pathway_id || c.category || 'general';
+    if (!map.has(key)) {
+      map.set(key, {
+        id: key,
+        key,
+        label: c.pathway?.name || c.program || key,
+        iconName:
+          c.pathway?.icon ||
+          (key === 'foundations'
+            ? 'GraduationCap'
+            : key === 'intensives'
+            ? 'Zap'
+            : 'Compass'),
+        count: 0,
+      });
+    }
+    map.get(key).count += 1;
+  }
+  return Array.from(map.values());
+}
+
+/**
  * Helper: Build normalized student-facing course object with completion metrics
  */
 function enrichCourseWithProgress(normalizedCourse, completedLessonIdsSet) {

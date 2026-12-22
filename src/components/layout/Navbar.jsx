@@ -9,7 +9,7 @@
  * - Clean mobile drawer without administrative leaks
  */
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { NavLink, Link, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import clsx from 'clsx';
@@ -24,6 +24,7 @@ import {
   BookOpen,
   GraduationCap,
   Zap,
+  Compass,
   LogIn,
   Library,
   Video,
@@ -40,8 +41,19 @@ import {
   markNotificationAsRead,
   markAllNotificationsAsRead,
   clearStudentNotifications,
-  getStudentVideoRestriction,
 } from '../../services/courseStorage';
+import {
+  useStudentEnrolledCourses,
+  useStudentProfileStatus,
+  extractEnrolledPathways,
+} from '../../hooks/useSupabaseData';
+
+const NAVBAR_PATHWAY_ICONS = {
+  GraduationCap,
+  Zap,
+  Compass,
+  BookOpen,
+};
 
 /** Returns user initials from full name */
 function getInitials(name) {
@@ -122,19 +134,13 @@ export default function Navbar() {
     };
   }, []);
 
-  const [restriction, setRestriction] = useState(() => getStudentVideoRestriction());
+  const { courses: enrolledCourses } = useStudentEnrolledCourses(user?.id);
+  const { isVideoRestricted: liveVideoRestricted } = useStudentProfileStatus(user?.id);
 
-  useEffect(() => {
-    const handleRestrictionUpdate = () => {
-      setRestriction(getStudentVideoRestriction());
-    };
-    window.addEventListener('ilm-video-restriction-updated', handleRestrictionUpdate);
-    window.addEventListener('storage', handleRestrictionUpdate);
-    return () => {
-      window.removeEventListener('ilm-video-restriction-updated', handleRestrictionUpdate);
-      window.removeEventListener('storage', handleRestrictionUpdate);
-    };
-  }, []);
+  const restriction = useMemo(
+    () => ({ isVideoRestricted: Boolean(liveVideoRestricted || user?.isVideoRestricted) }),
+    [liveVideoRestricted, user?.isVideoRestricted]
+  );
 
   const unreadCount = notificationList.filter((n) => !n.read).length;
 
@@ -185,10 +191,14 @@ export default function Navbar() {
     };
   }, [mobileOpen]);
 
-  const courseSubLinks = [
-    { to: '/courses?category=foundations', label: 'Ilm Foundations', icon: GraduationCap },
-    { to: '/courses?category=intensives', label: 'Ilm Intensives', icon: Zap },
-  ];
+  const courseSubLinks = useMemo(() => {
+    const enrolledPathways = extractEnrolledPathways(enrolledCourses);
+    return enrolledPathways.map((p) => ({
+      to: `/courses?category=${encodeURIComponent(p.id)}`,
+      label: p.label,
+      icon: NAVBAR_PATHWAY_ICONS[p.iconName] || Compass,
+    }));
+  }, [enrolledCourses]);
 
   const handleLogout = () => {
     setUserOpen(false);

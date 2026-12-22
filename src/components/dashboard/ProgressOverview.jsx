@@ -7,7 +7,7 @@
  * @module components/dashboard/ProgressOverview
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -15,131 +15,109 @@ import {
   GraduationCap,
   Zap,
   BookOpen,
+  Compass,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useAuth } from '../../context/AuthContext';
-import { useStudentEnrolledCourses } from '../../hooks/useSupabaseData';
+import { useStudentEnrolledCourses, extractEnrolledPathways } from '../../hooks/useSupabaseData';
 import ProgressBar from '../../components/ui/ProgressBar';
 
-/** Category definitions */
-const categories = [
-  {
-    key: 'foundations',
-    label: 'Ilm Foundations',
-    Icon: GraduationCap,
-  },
-  {
-    key: 'intensives',
-    label: 'Ilm Intensives',
-    Icon: Zap,
-  },
-];
+const PATHWAY_ICON_MAP = {
+  GraduationCap,
+  Zap,
+  Compass,
+  BookOpen,
+};
 
 export default function ProgressOverview() {
   const { user } = useAuth();
   const { courses, hasLoaded } = useStudentEnrolledCourses(user?.id);
 
-  const hasFoundations = courses.some((c) => c.category === 'foundations');
-  const hasIntensives = courses.some((c) => c.category === 'intensives');
+  // Dynamically derive pathways strictly from the student's actual enrolled courses
+  const pathways = useMemo(() => extractEnrolledPathways(courses), [courses]);
 
-  // Intelligently default to 'intensives' if the student only has intensives courses
-  const [activeTab, setActiveTab] = useState('foundations');
+  const [activeTab, setActiveTab] = useState(null);
 
   useEffect(() => {
-    if (hasLoaded && !hasFoundations && hasIntensives) {
-      setActiveTab('intensives');
+    if (pathways.length === 0) {
+      setActiveTab(null);
+      return;
     }
-  }, [hasLoaded, hasFoundations, hasIntensives]);
+    if (!activeTab || !pathways.some((p) => p.key === activeTab)) {
+      setActiveTab(pathways[0].key);
+    }
+  }, [pathways, activeTab]);
 
-  const filteredCourses = courses.filter(
-    (c) => c.category === activeTab
-  );
+  const filteredCourses = useMemo(() => {
+    if (!activeTab) return courses;
+    return courses.filter((c) => (c.pathway_id || c.category) === activeTab);
+  }, [courses, activeTab]);
 
   return (
     <section>
-      {/* Section Header with Title & Program Tabs */}
+      {/* Section Header with Title & Dynamic Enrolled Pathway Tabs */}
       <div className="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <h2 className="font-heading text-xl sm:text-2xl font-bold text-ink-900">
           My Courses
         </h2>
 
-        {/* Program Tabs: Ilm Foundations & Ilm Intensives */}
-        <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-xl bg-sand-100 p-1 border border-sand-200 text-xs">
-            {categories.map((cat) => {
-              const isActive = cat.key === activeTab;
-              const Icon = cat.Icon;
-              return (
-                <button
-                  key={cat.key}
-                  type="button"
-                  onClick={() => setActiveTab(cat.key)}
-                  className={clsx(
-                    'relative inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition-all duration-200 cursor-pointer',
-                    isActive
-                      ? 'bg-white text-primary-800 shadow-2xs font-bold'
-                      : 'text-ink-600 hover:text-ink-900'
-                  )}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{cat.label}</span>
-                </button>
-              );
-            })}
+        {/* Show pathway badge (1 pathway) or switcher tabs (2+ pathways) strictly from enrollments */}
+        {pathways.length === 1 && (
+          <div className="inline-flex items-center gap-1.5 rounded-xl bg-sand-100 px-3 py-1.5 border border-sand-200 text-xs font-semibold text-primary-800 self-start sm:self-auto">
+            {(() => {
+              const Icon = PATHWAY_ICON_MAP[pathways[0].iconName] || Compass;
+              return <Icon className="h-3.5 w-3.5" />;
+            })()}
+            <span>{pathways[0].label}</span>
           </div>
-        </div>
+        )}
+
+        {pathways.length > 1 && (
+          <div className="flex items-center gap-2">
+            <div className="inline-flex flex-wrap rounded-xl bg-sand-100 p-1 border border-sand-200 text-xs">
+              {pathways.map((cat) => {
+                const isActive = cat.key === activeTab;
+                const Icon = PATHWAY_ICON_MAP[cat.iconName] || Compass;
+                return (
+                  <button
+                    key={cat.key}
+                    type="button"
+                    onClick={() => setActiveTab(cat.key)}
+                    className={clsx(
+                      'relative inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition-all duration-200 cursor-pointer',
+                      isActive
+                        ? 'bg-white text-primary-800 shadow-2xs font-bold'
+                        : 'text-ink-600 hover:text-ink-900'
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{cat.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Courses Grid */}
       <AnimatePresence mode="wait">
         <motion.div
-          key={activeTab}
+          key={activeTab || 'empty'}
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -8 }}
           transition={{ duration: 0.2 }}
         >
-          {filteredCourses.length === 0 ? (
+          {hasLoaded && filteredCourses.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-sand-300 p-8 sm:p-10 text-center bg-white space-y-3">
-              {activeTab === 'foundations' ? (
-                <>
-                  <GraduationCap className="mx-auto h-10 w-10 text-sand-400 mb-2" />
-                  <h4 className="font-heading font-bold text-base text-ink-900">
-                    Not Enrolled in Ilm Foundations
-                  </h4>
-                  <p className="text-xs sm:text-sm text-ink-600 max-w-md mx-auto leading-relaxed">
-                    You are not currently enrolled in the 8-Month Certificate Programme. Explore the comprehensive classical curriculum covering Qur'ānic Arabic, Tajwīd, Fiqh, Tafsīr, Why Islām, and Sīrah.
-                  </p>
-                  <div className="pt-2">
-                    <Link
-                      to="/courses"
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B3324] hover:bg-[#072318] text-white text-xs font-semibold transition-colors shadow-2xs"
-                    >
-                      <span>Explore Ilm Foundations Curriculum</span>
-                      <ArrowRight size={13} />
-                    </Link>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <Zap className="mx-auto h-10 w-10 text-sand-400 mb-2" />
-                  <h4 className="font-heading font-bold text-base text-ink-900">
-                    No Modular Intensives Enrolled
-                  </h4>
-                  <p className="text-xs sm:text-sm text-ink-600 max-w-md mx-auto leading-relaxed">
-                    Discover specialized masterclasses and deep-dive workshops taught by leading scholars and guest lecturers.
-                  </p>
-                  <div className="pt-2">
-                    <Link
-                      to="/courses"
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B3324] hover:bg-[#072318] text-white text-xs font-semibold transition-colors shadow-2xs"
-                    >
-                      <span>Browse Intensives Catalog</span>
-                      <ArrowRight size={13} />
-                    </Link>
-                  </div>
-                </>
-              )}
+              <BookOpen className="mx-auto h-10 w-10 text-sand-400 mb-2" />
+              <h4 className="font-heading font-bold text-base text-ink-900">
+                No Active Course Enrollments Yet
+              </h4>
+              <p className="text-xs sm:text-sm text-ink-600 max-w-md mx-auto leading-relaxed">
+                You are not currently enrolled in any courses. Once administration enrolls you into a pathway or course, it will appear here automatically.
+              </p>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">

@@ -1,14 +1,21 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { 
-  BookOpen, Search, Filter, GraduationCap, Zap, 
+  BookOpen, Search, Filter, GraduationCap, Zap, Compass,
   Clock, Users, MapPin, Video, PlayCircle, ChevronRight 
 } from 'lucide-react';
 import Layout from '../components/layout/Layout';
 import { courseFormats } from '../data/mockData';
 import { useAuth } from '../context/AuthContext';
-import { useStudentEnrolledCourses } from '../hooks/useSupabaseData';
+import { useStudentEnrolledCourses, extractEnrolledPathways } from '../hooks/useSupabaseData';
+
+const PATHWAY_ICON_MAP = {
+  GraduationCap,
+  Zap,
+  Compass,
+  BookOpen,
+};
 
 /**
  * MyCourses Page — Lists all enrolled courses with filtering.
@@ -23,22 +30,21 @@ export function MyCourses() {
   const [searchParams, setSearchParams] = useSearchParams();
   const categoryParam = searchParams.get('category');
 
-  const [activeCategory, setActiveCategory] = useState(() => {
-    if (categoryParam === 'foundations' || categoryParam === 'intensives') {
-      return categoryParam;
-    }
-    return 'all';
-  });
+  const enrolledPathways = useMemo(() => extractEnrolledPathways(courses), [courses]);
+
+  const [activeCategory, setActiveCategory] = useState(() => categoryParam || 'all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Keep active category in sync if URL query parameter changes
+  // Keep active category in sync if URL query parameter or enrolled pathways change
   useEffect(() => {
-    if (categoryParam === 'foundations' || categoryParam === 'intensives') {
+    if (categoryParam && enrolledPathways.some((p) => p.id === categoryParam)) {
       setActiveCategory(categoryParam);
     } else if (!categoryParam) {
       setActiveCategory('all');
+    } else if (enrolledPathways.length > 0 && !enrolledPathways.some((p) => p.id === categoryParam)) {
+      setActiveCategory('all');
     }
-  }, [categoryParam]);
+  }, [categoryParam, enrolledPathways]);
 
   const handleCategoryChange = (catId) => {
     setActiveCategory(catId);
@@ -51,7 +57,8 @@ export function MyCourses() {
 
   // --- Filter courses ---
   const filteredCourses = courses.filter((course) => {
-    const matchesCategory = activeCategory === 'all' || course.category === activeCategory;
+    const pathwayId = course.pathway_id || course.category;
+    const matchesCategory = activeCategory === 'all' || pathwayId === activeCategory;
     const matchesSearch = course.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
                           course.instructor.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesCategory && matchesSearch;
@@ -64,11 +71,25 @@ export function MyCourses() {
     'self-paced': PlayCircle,
   };
 
-  const categories = [
-    { id: 'all', label: 'All Courses', icon: BookOpen, count: courses.length },
-    { id: 'foundations', label: 'Ilm Foundations', icon: GraduationCap, count: courses.filter(c => c.category === 'foundations').length },
-    { id: 'intensives', label: 'Ilm Intensives', icon: Zap, count: courses.filter(c => c.category === 'intensives').length },
-  ];
+  const categories = useMemo(() => {
+    if (enrolledPathways.length <= 1) {
+      return enrolledPathways.map((p) => ({
+        id: p.id,
+        label: p.label,
+        icon: PATHWAY_ICON_MAP[p.iconName] || Compass,
+        count: p.count,
+      }));
+    }
+    return [
+      { id: 'all', label: 'All Courses', icon: BookOpen, count: courses.length },
+      ...enrolledPathways.map((p) => ({
+        id: p.id,
+        label: p.label,
+        icon: PATHWAY_ICON_MAP[p.iconName] || Compass,
+        count: p.count,
+      })),
+    ];
+  }, [enrolledPathways, courses.length]);
 
   return (
     <Layout>
@@ -93,28 +114,35 @@ export function MyCourses() {
             />
           </div>
 
-          {/* Category Tabs */}
-          <div className="flex gap-1 bg-white border border-sand-200 rounded-xl p-1">
-            {categories.map((cat) => (
-              <button
-                key={cat.id}
-                onClick={() => handleCategoryChange(cat.id)}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-200 cursor-pointer ${
-                  activeCategory === cat.id
-                    ? 'bg-primary-900 text-white shadow-sm'
-                    : 'text-ink-600 hover:bg-sand-100'
-                }`}
-              >
-                <cat.icon className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">{cat.label}</span>
-                <span className={`text-xs px-1.5 py-0.5 rounded-full ${
-                  activeCategory === cat.id ? 'bg-white/20' : 'bg-sand-100'
-                }`}>
-                  {cat.count}
-                </span>
-              </button>
-            ))}
-          </div>
+          {/* Dynamic Pathway Tabs (shown when student is enrolled in 1+ pathways) */}
+          {categories.length > 0 && (
+            <div className="flex gap-1 bg-white border border-sand-200 rounded-xl p-1 overflow-x-auto">
+              {categories.map((cat) => {
+                const isSelected = categories.length === 1 || activeCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    onClick={() => categories.length > 1 && handleCategoryChange(cat.id)}
+                    className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-200 whitespace-nowrap ${
+                      categories.length > 1 ? 'cursor-pointer' : 'cursor-default'
+                    } ${
+                      isSelected
+                        ? 'bg-primary-900 text-white shadow-sm'
+                        : 'text-ink-600 hover:bg-sand-100'
+                    }`}
+                  >
+                    <cat.icon className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{cat.label}</span>
+                    <span className={`text-xs px-1.5 py-0.5 rounded-full ${
+                      isSelected ? 'bg-white/20' : 'bg-sand-100'
+                    }`}>
+                      {cat.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Course Grid */}
