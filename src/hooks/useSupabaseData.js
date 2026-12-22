@@ -3674,3 +3674,208 @@ export async function gradeAssignmentSubmissionSupabase({
     return { success: false, error: err.message };
   }
 }
+
+/**
+ * Admin Mutation: Quickly create or update a single lesson (Video, Reading, Quiz, or Assignment)
+ * directly inside a course module without needing to run the full 5-step Course Builder.
+ */
+export async function saveQuickLessonSupabase({
+  id = null,
+  courseId,
+  moduleId = null,
+  newModuleTitle = '',
+  title,
+  type = 'video',
+  durationMinutes = 45,
+  videoUrl = '',
+  readingNotes = '',
+  assignmentInstructions = '',
+  assignmentDueDate = '',
+  assignmentMaxPoints = 100,
+  quizQuestions = [],
+  passingScore = 70,
+  adminName = 'Faculty Administrator',
+}) {
+  if (!isSupabaseConfigured || !courseId || !String(title || '').trim()) {
+    return { success: false, error: 'Course and title are required.' };
+  }
+
+  try {
+    let targetModuleId = moduleId && UUID_REGEX.test(String(moduleId)) ? moduleId : null;
+
+    // Resolve or create target module
+    if (!targetModuleId) {
+      const { data: existingMods } = await supabase
+        .from('modules')
+        .select('id, display_order')
+        .eq('course_id', courseId)
+        .order('display_order', { ascending: true });
+
+      if (newModuleTitle.trim() || !existingMods || existingMods.length === 0) {
+        const nextModOrder = (existingMods?.length || 0) + 1;
+        const { data: createdMod, error: modErr } = await supabase
+          .from('modules')
+          .insert({
+            course_id: courseId,
+            title: newModuleTitle.trim() || `Module ${nextModOrder}`,
+            display_order: nextModOrder,
+          })
+          .select('id')
+          .single();
+        if (modErr) throw modErr;
+        targetModuleId = createdMod.id;
+      } else {
+        targetModuleId = existingMods[existingMods.length - 1].id;
+      }
+    }
+
+    const isEditing = Boolean(id && UUID_REGEX.test(String(id)));
+    const lessonId = isEditing ? id : generateUuid();
+
+    let displayOrder = 1;
+    if (isEditing) {
+      const { data: curLes } = await supabase
+        .from('lessons')
+        .select('display_order')
+        .eq('id', lessonId)
+        .maybeSingle();
+      displayOrder = Number(curLes?.display_order) || 1;
+    } else {
+      const { data: modLessons } = await supabase
+        .from('lessons')
+        .select('display_order')
+        .eq('module_id', targetModuleId)
+        .order('display_order', { ascending: false })
+        .limit(1);
+      displayOrder = (Number(modLessons?.[0]?.display_order) || 0) + 1;
+    }
+
+    const parsedBunny = type === 'video' ? extractBunnyFromUrl(videoUrl) : { libraryId: null, videoGuid: null };
+    const cleanNotes =
+      type === 'reading'
+        ? readingNotes
+        : type === 'assignment'
+        ? assignmentInstructions
+        : readingNotes;
+
+    const { data: savedLes, error: lesErr } = await supabase
+      .from('lessons')
+      .upsert(
+        {
+          id: lessonId,
+          module_id: targetModuleId,
+          title: String(title).trim(),
+          display_order: displayOrder,
+          duration_minutes: type === 'assignment' ? 0 : (parseInt(String(durationMinutes || '0').replace(/\D/g, ''), 10) || 0),
+          bunny_library_id: parsedBunny.libraryId,
+          bunny_video_guid: parsedBunny.videoGuid,
+          reading_notes: (cleanNotes || '').trim() || null,
+        },
+        { onConflict: 'id' }
+      )
+      .select()
+      .single();
+
+    if (lesErr) throw lesErr;
+
+    // Sync Assignment row if type === 'assignment'
+    if (type === 'assignment') {
+      const formattedDue = assignmentDueDate
+        ? assignmentDueDate.includes('T')
+          ? assignmentDueDate
+          : new Date(`${assignmentDueDate}T23:59:00`).toISOString()
+        : null;
+      const { error: asgErr } = await supabase
+        .from('assignments')
+        .upsert(
+          {
+            course_id: courseId,
+            lesson_id: savedLes.id,
+            title: String(title).trim(),
+            instructions: (assignmentInstructions || '').trim(),
+            due_date: formattedDue,
+            max_points: Number(assignmentMaxPoints) || 100,
+            status: 'published',
+            created_by: adminName,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'lesson_id' }
+        );
+      if (asgErr) throw asgErr;
+    } else {
+      await supabase.from('assignments').delete().eq('lesson_id', savedLes.id);
+    }
+
+    // Sync Quiz rows if type === 'assessment'
+    if (type === 'assessment' && Array.isArray(quizQuestions) && quizQuestions.length > 0) {
+      const passingPct = parseInt(String(passingScore || '70').replace(/\D/g, ''), 10) || 70;
+      const { data: existingQuiz } = await supabase
+        .from('lesson_quizzes')
+        .select('id')
+        .eq('lesson_id', savedLes.id)
+        .maybeSingle();
+
+      let quizId = existingQuiz?.id;
+      if (quizId) {
+        await supabase.from('lesson_quizzes').update({ passing_score_percentage: passingPct }).eq('id', quizId);
+      } else {
+        const { data: createdQuiz } = await supabase
+          .from('lesson_quizzes')
+          .insert({ lesson_id: savedLes.id, passing_score_percentage: passingPct })
+          .select('id')
+          .single();
+        quizId = createdQuiz?.id;
+      }
+
+      if (quizId) {
+        await supabase.from('quiz_questions').delete().eq('quiz_id', quizId);
+        const qRows = quizQuestions
+          .filter((q) => q && (q.question || q.question_text))
+          .map((q, qIdx) => ({
+            quiz_id: quizId,
+            question_text: (q.question || q.question_text || '').trim(),
+            options: Array.isArray(q.options) ? q.options : [],
+            correct_option_index: Number(q.correctIndex ?? q.correct_option_index ?? 0),
+            explanation: q.explanation || null,
+            display_order: qIdx + 1,
+          }));
+        if (qRows.length > 0) {
+          await supabase.from('quiz_questions').insert(qRows);
+        }
+      }
+    } else {
+      await supabase.from('lesson_quizzes').delete().eq('lesson_id', savedLes.id);
+    }
+
+    try {
+      window.dispatchEvent(new Event('ilm-assignments-updated'));
+      window.dispatchEvent(new Event('ilm-course-progress-updated'));
+    } catch (_) {}
+
+    return { success: true, data: savedLes };
+  } catch (err) {
+    console.error('Failed to save quick lesson:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Admin Mutation: Delete a single lesson from public.lessons (cascades linked quiz/assignment/progress)
+ */
+export async function deleteLessonSupabase(lessonId) {
+  if (!isSupabaseConfigured || !UUID_REGEX.test(String(lessonId || ''))) {
+    return { success: false, error: 'Valid lesson UUID required' };
+  }
+  try {
+    const { error } = await supabase.from('lessons').delete().eq('id', lessonId);
+    if (error) throw error;
+    try {
+      window.dispatchEvent(new Event('ilm-assignments-updated'));
+      window.dispatchEvent(new Event('ilm-course-progress-updated'));
+    } catch (_) {}
+    return { success: true };
+  } catch (err) {
+    console.error('Failed to delete lesson:', err);
+    return { success: false, error: err.message };
+  }
+}

@@ -143,7 +143,7 @@ import {
   updateApplicationStatusSupabase,
   useSupabaseAssignments,
 } from '../hooks/useSupabaseData';
-import AdminAssignmentsManager from '../components/admin/AdminAssignmentsManager';
+import AdminLessonsAssignmentsManager from '../components/admin/AdminLessonsAssignmentsManager';
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 import {
   adminOverviewStats,
@@ -229,6 +229,8 @@ export default function AdminDashboard() {
   // Tabs state
   const [activeTab, setActiveTab] = useState('courses'); // 'courses' | 'assignments' | 'access' | 'students' | 'applications' | 'schedules'
   const [accessToast, setAccessToast] = useState(null);
+  const [quickContentCourseId, setQuickContentCourseId] = useState(null);
+  const [quickContentTrigger, setQuickContentTrigger] = useState(0);
   const { assignments: sbAssignments } = useSupabaseAssignments();
 
   // Student search & filter
@@ -3132,7 +3134,17 @@ export default function AdminDashboard() {
                   {[
                     { id: 'pathways', label: 'Academic Pathways', icon: Compass, count: pathways.length },
                     { id: 'courses', label: 'Course Management', icon: BookOpen, count: courses.length },
-                    { id: 'assignments', label: 'Assignments', icon: FileText, count: sbAssignments.length },
+                    {
+                      id: 'assignments',
+                      label: 'Lessons & Assignments',
+                      icon: FileText,
+                      count:
+                        courses.reduce(
+                          (acc, c) =>
+                            acc + (c.modules || []).reduce((mAcc, m) => mAcc + (m.lessons || []).length, 0),
+                          0
+                        ) + (sbAssignments || []).filter((a) => !a.lesson_id).length,
+                    },
                     { id: 'students', label: 'Students', icon: Users, count: students.length },
                     { id: 'access', label: 'Lecture Access', icon: ShieldCheck, count: activeLectureOverridesCount },
                     { id: 'attendance', label: 'Attendance', icon: ClipboardCheck, count: attendanceSessions.length },
@@ -3419,6 +3431,19 @@ export default function AdminDashboard() {
                             <div className="flex items-center justify-end gap-1.5">
                               <button
                                 type="button"
+                                onClick={() => {
+                                  setQuickContentCourseId(c.id);
+                                  setQuickContentTrigger((n) => n + 1);
+                                  setActiveTab('assignments');
+                                }}
+                                className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-primary-50 hover:bg-primary-100 text-primary-900 font-semibold border border-primary-200/70 transition-colors cursor-pointer"
+                                title="Quickly add a lesson, quiz, or assignment to this course"
+                              >
+                                <Plus size={12} />
+                                <span>Content</span>
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => handleOpenRosterModal(c)}
                                 className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold border border-emerald-200/60 transition-colors cursor-pointer"
                                 title="Manage enrolled students roster for this course"
@@ -3463,12 +3488,15 @@ export default function AdminDashboard() {
           </div>
         )}
 
-        {/* Tab: Course Assignments */}
+        {/* Tab: Lessons & Assignments Hub */}
         {activeTab === 'assignments' && (
           <div className="bg-white rounded-2xl border border-sand-200 p-6 shadow-xs">
-            <AdminAssignmentsManager
+            <AdminLessonsAssignmentsManager
               courses={courses}
               adminName={user?.name || 'Faculty Administrator'}
+              initialCourseId={quickContentCourseId}
+              autoOpenTrigger={quickContentTrigger}
+              onContentChanged={refetchSbCourses}
             />
           </div>
         )}
