@@ -584,12 +584,21 @@ export default function CourseView() {
                 )}
 
               {/* Media Player */}
-              <div className="bg-black rounded-xl sm:rounded-2xl overflow-hidden shadow-elevated">
+              <div className={clsx(
+                'rounded-xl sm:rounded-2xl overflow-hidden shadow-elevated',
+                activeLessonForPlayer?.type === 'assignment' ? 'bg-white' : 'bg-black'
+              )}>
                 <MediaPlayer
                   currentLesson={activeLessonForPlayer}
+                  courseId={course.id}
                   courseCategory={course.category}
                   isLive={false}
                   onGoToUnlockedLesson={() => setCurrentLesson(defaultLesson)}
+                  onAssignmentSubmitted={(lessonId) => {
+                    if (lessonId && !currentLesson?.completed) {
+                      handleToggleLessonCompletion(lessonId);
+                    }
+                  }}
                 />
               </div>
 

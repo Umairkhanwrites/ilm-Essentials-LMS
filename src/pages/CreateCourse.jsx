@@ -827,21 +827,26 @@ export default function CreateCourse() {
     }));
   };
 
-  // Lesson Management — Guaranteed exactly 1 lesson added (pure immutable update)
-  const handleAddLesson = (moduleIndex) => {
+  // Lesson Management — Guaranteed exactly 1 lesson or assignment added (pure immutable update)
+  const handleAddLesson = (moduleIndex, initialType = 'video') => {
     setIsDirty(true);
+    const isAssignment = initialType === 'assignment';
     const newLesson = {
       id: `les_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      title: 'New Lesson',
-      type: 'video',
-      duration: '45 min',
-      videoUrl: DEFAULT_BUNNY_VIDEO_URL,
+      title: isAssignment ? 'Module Assignment' : 'New Lesson',
+      type: initialType,
+      duration: isAssignment ? 'Assignment' : '45 min',
+      videoUrl: isAssignment ? '' : DEFAULT_BUNNY_VIDEO_URL,
       lectureNotes: '',
       content: '',
       passingScore: '70%',
       quizQuestions: [],
+      assignmentInstructions: '',
+      assignmentDueDate: '',
+      assignmentMaxPoints: 100,
     };
 
+    const nextIdx = (formData.modules[moduleIndex]?.lessons || []).length;
     setFormData((prev) => ({
       ...prev,
       modules: prev.modules.map((mod, idx) => {
@@ -854,6 +859,9 @@ export default function CreateCourse() {
         return mod;
       }),
     }));
+    if (isAssignment) {
+      setActiveLessonEditor({ modIdx: moduleIndex, lesIdx: nextIdx });
+    }
   };
 
   const handleDeleteLesson = (moduleIndex, lessonIndex) => {
@@ -2513,6 +2521,7 @@ export default function CreateCourse() {
                                         <option value="video">Video Lecture</option>
                                         <option value="reading">Reading Text</option>
                                         <option value="assessment">Quiz / Assessment</option>
+                                        <option value="assignment">Assignment</option>
                                       </select>
 
                                       <input
@@ -2767,21 +2776,92 @@ export default function CreateCourse() {
                                           )}
                                         </div>
                                       )}
+
+                                      {/* COURSE ASSIGNMENT CONTENT */}
+                                      {lesson.type === 'assignment' && (
+                                        <div className="space-y-3">
+                                          <div className="flex items-center justify-between gap-2 text-xs font-bold text-primary-900">
+                                            <div className="flex items-center gap-2">
+                                              <FileText size={14} />
+                                              <span>Course Assignment Instructions &amp; Deadline</span>
+                                            </div>
+                                            <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                                              Syncs to Student Dashboard &amp; Grading Inbox
+                                            </span>
+                                          </div>
+                                          <div>
+                                            <label className="block text-[11px] font-semibold text-ink-700 mb-1">
+                                              Assignment Prompt / Instructions
+                                            </label>
+                                            <textarea
+                                              rows={3}
+                                              value={lesson.assignmentInstructions ?? lesson.readingNotes ?? ''}
+                                              onChange={(e) =>
+                                                handleLessonFieldChange(modIdx, lesIdx, 'assignmentInstructions', e.target.value)
+                                              }
+                                              placeholder="Describe what students need to write, research, or upload before moving to the next lesson..."
+                                              className="w-full px-3 py-2 rounded-lg border border-sand-200 bg-white text-xs text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                                            />
+                                          </div>
+                                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                            <div>
+                                              <label className="block text-[11px] font-semibold text-ink-700 mb-1">
+                                                Due Date (optional)
+                                              </label>
+                                              <input
+                                                type="date"
+                                                value={lesson.assignmentDueDate || ''}
+                                                onChange={(e) =>
+                                                  handleLessonFieldChange(modIdx, lesIdx, 'assignmentDueDate', e.target.value)
+                                                }
+                                                className="w-full px-3 py-1.5 rounded-lg border border-sand-200 bg-white text-xs text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                                              />
+                                            </div>
+                                            <div>
+                                              <label className="block text-[11px] font-semibold text-ink-700 mb-1">
+                                                Max Points
+                                              </label>
+                                              <input
+                                                type="number"
+                                                min="0"
+                                                value={lesson.assignmentMaxPoints ?? 100}
+                                                onChange={(e) =>
+                                                  handleLessonFieldChange(modIdx, lesIdx, 'assignmentMaxPoints', e.target.value)
+                                                }
+                                                className="w-full px-3 py-1.5 rounded-lg border border-sand-200 bg-white text-xs text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                                              />
+                                            </div>
+                                          </div>
+                                          <p className="text-[11px] text-ink-500">
+                                            Students will submit their response/file directly in this step of the course. Submitting automatically marks this assignment complete and unlocks the next lesson.
+                                          </p>
+                                        </div>
+                                      )}
                                     </div>
                                   )}
                                 </div>
                               );
                             })}
 
-                            {/* Add Lesson Button: strictly adds 1 lesson */}
-                            <button
-                              type="button"
-                              onClick={() => handleAddLesson(modIdx)}
-                              className="w-full py-2.5 border border-dashed border-primary-300 hover:border-primary-500 bg-primary-50/50 text-primary-900 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer mt-3"
-                            >
-                              <Plus size={14} />
-                              Add Lesson to Module {modIdx + 1}
-                            </button>
+                            {/* Add Lesson & Add Assignment Buttons */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-3">
+                              <button
+                                type="button"
+                                onClick={() => handleAddLesson(modIdx, 'video')}
+                                className="w-full py-2.5 border border-dashed border-primary-300 hover:border-primary-500 bg-primary-50/50 text-primary-900 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                              >
+                                <Plus size={14} />
+                                Add Lesson to Module {modIdx + 1}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleAddLesson(modIdx, 'assignment')}
+                                className="w-full py-2.5 border border-dashed border-amber-400 hover:border-amber-500 bg-amber-50/60 text-amber-950 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                              >
+                                <FileText size={14} />
+                                Add Assignment to Module {modIdx + 1}
+                              </button>
+                            </div>
                           </div>
                         )}
                       </div>

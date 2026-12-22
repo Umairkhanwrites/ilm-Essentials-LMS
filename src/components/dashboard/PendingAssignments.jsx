@@ -77,6 +77,8 @@ export default function PendingAssignments({ isOpen, onClose }) {
     const res = await submitAssignmentSupabase({
       assignmentId: activeAssignment.id,
       studentId: user.id,
+      courseId: activeAssignment.courseId,
+      lessonId: activeAssignment.lessonId,
       submissionText,
       attachmentLink,
       file: selectedFile,
@@ -383,7 +385,7 @@ export default function PendingAssignments({ isOpen, onClose }) {
                         </div>
                       </div>
 
-                      <div className="shrink-0">
+                      <div className="shrink-0 flex items-center gap-2">
                         {isQuiz ? (
                           <Link
                             to={`/course/${item.courseId}?lessonId=${item.lessonId}`}
@@ -395,18 +397,30 @@ export default function PendingAssignments({ isOpen, onClose }) {
                             <ExternalLink size={11} />
                           </Link>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleOpenSubmit(item)}
-                            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                              item.isPending
-                                ? 'bg-[#0B3324] hover:bg-[#072318] text-white'
-                                : 'bg-white border border-sand-300 text-ink-700 hover:bg-sand-100'
-                            }`}
-                          >
-                            <UploadCloud size={13} />
-                            <span>{item.isPending ? 'Submit Work' : 'View / Edit'}</span>
-                          </button>
+                          <>
+                            {item.lessonId && (
+                              <Link
+                                to={`/course/${item.courseId}?lessonId=${item.lessonId}`}
+                                onClick={onClose}
+                                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-sand-300 bg-white hover:bg-sand-100 text-ink-700 text-xs font-semibold transition-colors"
+                              >
+                                <BookOpen size={12} />
+                                <span>Open in Course</span>
+                              </Link>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleOpenSubmit(item)}
+                              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                                item.isPending
+                                  ? 'bg-[#0B3324] hover:bg-[#072318] text-white'
+                                  : 'bg-white border border-sand-300 text-ink-700 hover:bg-sand-100'
+                              }`}
+                            >
+                              <UploadCloud size={13} />
+                              <span>{item.isPending ? 'Submit Work' : 'View / Edit'}</span>
+                            </button>
+                          </>
                         )}
                       </div>
                     </div>

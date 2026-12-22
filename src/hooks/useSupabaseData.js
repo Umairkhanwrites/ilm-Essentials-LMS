@@ -60,8 +60,11 @@ export function normalizeSupabaseCourse(c) {
                   explanation: q.explanation || '',
                 }))
             : [];
+          const assignmentRow = Array.isArray(les.assignment) ? les.assignment[0] : les.assignment;
           const inferredType =
-            quizQuestions.length > 0 && !videoUrl
+            assignmentRow
+              ? 'assignment'
+              : quizQuestions.length > 0 && !videoUrl
               ? 'assessment'
               : !videoUrl && les.reading_notes
               ? 'reading'
@@ -72,7 +75,7 @@ export function normalizeSupabaseCourse(c) {
             id: les.id,
             title: les.title,
             type: inferredType,
-            duration: les.duration_minutes ? `${les.duration_minutes} min` : '45 min',
+            duration: les.duration_minutes ? `${les.duration_minutes} min` : (inferredType === 'assignment' ? 'Assignment' : '45 min'),
             duration_minutes: Number(les.duration_minutes) || 0,
             videoUrl,
             bunnyLibraryId: les.bunny_library_id || null,
@@ -82,6 +85,10 @@ export function normalizeSupabaseCourse(c) {
             content: inferredType === 'reading' ? (les.reading_notes || '') : '',
             passingScore: quizRow?.passing_score_percentage ? `${quizRow.passing_score_percentage}%` : '70%',
             quizQuestions,
+            assignmentId: assignmentRow?.id || null,
+            assignmentDueDate: assignmentRow?.due_date ? String(assignmentRow.due_date).slice(0, 10) : '',
+            assignmentMaxPoints: Number(assignmentRow?.max_points) || 100,
+            assignmentInstructions: assignmentRow?.instructions || (inferredType === 'assignment' ? (les.reading_notes || '') : ''),
           };
         });
 
@@ -153,6 +160,7 @@ export function useSupabaseCourses() {
             *,
             lessons(
               *,
+              assignment:assignments(*),
               quizzes:lesson_quizzes(
                 *,
                 questions:quiz_questions(*)
@@ -2473,6 +2481,33 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
 
             persistedLessonIds.push(savedLes.id);
 
+            // Sync lesson-linked assignment in public.assignments
+            if (les.type === 'assignment') {
+              const rawDue = les.assignmentDueDate || les.dueDate || les.due_date || '';
+              const formattedDue = rawDue
+                ? rawDue.includes('T')
+                  ? rawDue
+                  : new Date(`${rawDue}T23:59:00`).toISOString()
+                : null;
+              await supabase
+                .from('assignments')
+                .upsert(
+                  {
+                    course_id: cleanId,
+                    lesson_id: savedLes.id,
+                    title: rawLesTitle,
+                    instructions: les.assignmentInstructions || les.instructions || cleanNotes || '',
+                    due_date: formattedDue,
+                    max_points: Number(les.assignmentMaxPoints ?? les.maxPoints ?? les.max_points) || 100,
+                    status: 'published',
+                    updated_at: new Date().toISOString(),
+                  },
+                  { onConflict: 'lesson_id' }
+                );
+            } else {
+              await supabase.from('assignments').delete().eq('lesson_id', savedLes.id);
+            }
+
             // Sync lesson quiz questions if present
             if (Array.isArray(les.quizQuestions)) {
               if (les.quizQuestions.length > 0) {
@@ -2913,6 +2948,7 @@ export function useStudentEnrolledCourses(studentId = null) {
                 *,
                 lessons(
                   *,
+                  assignment:assignments(*),
                   quizzes:lesson_quizzes(
                     *,
                     questions:quiz_questions(*)
@@ -3402,6 +3438,7 @@ export function useStudentAssignmentsAndQuizzes(studentId = null, enrolledCourse
 
     items.push({
       id: asg.id,
+      lessonId: asg.lesson_id || null,
       kind: 'assignment',
       title: asg.title,
       instructions: asg.instructions || '',
@@ -3542,6 +3579,8 @@ export async function deleteAssignmentSupabase(assignmentId) {
 export async function submitAssignmentSupabase({
   assignmentId,
   studentId,
+  courseId = null,
+  lessonId = null,
   submissionText = '',
   attachmentLink = '',
   file = null,
@@ -3582,6 +3621,17 @@ export async function submitAssignmentSupabase({
       .single();
 
     if (error) throw error;
+
+    // If this assignment is linked to a curriculum lesson, automatically mark the lesson complete so the next lesson unlocks!
+    if (lessonId && courseId && UUID_REGEX.test(String(lessonId))) {
+      await toggleLessonProgressSupabase({
+        studentId,
+        courseId,
+        lessonId,
+        completed: true,
+      });
+    }
+
     try {
       window.dispatchEvent(new Event('ilm-assignments-updated'));
     } catch (_) {}

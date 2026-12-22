@@ -17,6 +17,7 @@ import clsx from 'clsx';
 import {
   BookOpen,
   FileCheck,
+  FileText,
   Video,
   Clock,
   Sparkles,
@@ -24,6 +25,10 @@ import {
   Lock,
   AlertTriangle,
   CreditCard,
+  UploadCloud,
+  CheckCircle2,
+  Award,
+  Link as LinkIcon,
 } from 'lucide-react';
 import { DEFAULT_BUNNY_VIDEO_URL } from '../../data/mockData';
 import {
@@ -32,17 +37,61 @@ import {
   fetchSignedBunnyPlaybackUrl,
 } from '../../services/courseStorage';
 import { useAuth } from '../../context/AuthContext';
+import { supabase, isSupabaseConfigured } from '../../services/supabase';
+import {
+  submitAssignmentSupabase,
+  resolveAssignmentFileUrl,
+} from '../../hooks/useSupabaseData';
 import VideoWatermark from './VideoWatermark';
 
 export default function MediaPlayer({
   currentLesson,
+  courseId = null,
   courseCategory = 'foundations',
   isLive = false,
   onGoToUnlockedLesson,
+  onAssignmentSubmitted,
 }) {
   const { user } = useAuth();
   const iframeRef = useRef(null);
   const [iframeLoaded, setIframeLoaded] = useState(false);
+  const [asgSubmission, setAsgSubmission] = useState(null);
+  const [asgText, setAsgText] = useState('');
+  const [asgLink, setAsgLink] = useState('');
+  const [asgFile, setAsgFile] = useState(null);
+  const [asgSubmitting, setAsgSubmitting] = useState(false);
+  const [asgMsg, setAsgMsg] = useState('');
+
+  // Load existing student submission when viewing an assignment lesson
+  useEffect(() => {
+    let active = true;
+    const asgId = currentLesson?.assignmentId;
+    if (currentLesson?.type !== 'assignment' || !asgId || !user?.id || !isSupabaseConfigured) {
+      setAsgSubmission(null);
+      setAsgText('');
+      setAsgLink('');
+      setAsgFile(null);
+      setAsgMsg('');
+      return;
+    }
+    supabase
+      .from('assignment_submissions')
+      .select('*')
+      .eq('assignment_id', asgId)
+      .eq('student_id', user.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!active) return;
+        setAsgSubmission(data || null);
+        setAsgText(data?.submission_text || '');
+        setAsgLink(data?.attachment_url?.startsWith('http') ? data.attachment_url : '');
+        setAsgFile(null);
+        setAsgMsg('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentLesson?.id, currentLesson?.assignmentId, currentLesson?.type, user?.id]);
   const [restriction, setRestriction] = useState(() => getStudentVideoRestriction(null, courseCategory));
   const [signedPlaybackUrl, setSignedPlaybackUrl] = useState('');
   const [tokenLoading, setTokenLoading] = useState(false);
@@ -221,6 +270,185 @@ export default function MediaPlayer({
               </span>
             </div>
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ---- 3. COURSE ASSIGNMENT SUBMISSION CANVAS ----
+  if (lessonType === 'assignment') {
+    const handleInlineSubmit = async (e) => {
+      e.preventDefault();
+      if (!currentLesson?.assignmentId || !user?.id) {
+        setAsgMsg('Please save this course first so the assignment is published.');
+        return;
+      }
+      if (!asgText.trim() && !asgLink.trim() && !asgFile) {
+        setAsgMsg('Please enter a written response, paste a link, or attach a file.');
+        return;
+      }
+      setAsgSubmitting(true);
+      setAsgMsg('');
+      const res = await submitAssignmentSupabase({
+        assignmentId: currentLesson.assignmentId,
+        studentId: user.id,
+        courseId,
+        lessonId: currentLesson.id,
+        submissionText: asgText,
+        attachmentLink: asgLink,
+        file: asgFile,
+      });
+      setAsgSubmitting(false);
+      if (!res.success) {
+        setAsgMsg(res.error || 'Failed to submit assignment.');
+        return;
+      }
+      setAsgSubmission(res.data);
+      setAsgFile(null);
+      setAsgMsg('Assignment submitted! Next lesson is now unlocked.');
+      if (onAssignmentSubmitted && !currentLesson.completed) {
+        onAssignmentSubmitted(currentLesson.id);
+      }
+    };
+
+    const handleViewSubmittedFile = async () => {
+      if (!asgSubmission?.attachment_url) return;
+      const url = await resolveAssignmentFileUrl(asgSubmission.attachment_url);
+      if (url) window.open(url, '_blank', 'noopener,noreferrer');
+    };
+
+    return (
+      <div className="w-full bg-white rounded-xl overflow-hidden text-ink-900 border border-sand-200">
+        {/* Top Banner */}
+        <div className="bg-gradient-to-r from-[#0B3324] via-[#0F422F] to-[#072318] px-5 sm:px-7 py-5 text-white">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <span className="inline-flex items-center gap-1.5 bg-amber-400 text-ink-950 text-[11px] font-bold uppercase tracking-wider px-3 py-1 rounded-full">
+              <FileText size={12} />
+              <span>Course Assignment</span>
+            </span>
+            <div className="flex items-center gap-3 text-xs text-sand-200">
+              {currentLesson?.assignmentDueDate && (
+                <span className="inline-flex items-center gap-1">
+                  <Clock size={12} /> Due {new Date(currentLesson.assignmentDueDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1">
+                <Award size={12} /> {currentLesson?.assignmentMaxPoints || 100} pts
+              </span>
+            </div>
+          </div>
+          <h2 className="font-heading text-lg sm:text-xl font-bold text-white leading-snug">
+            {currentLesson?.title || 'Course Assignment'}
+          </h2>
+          {currentLesson?.assignmentInstructions && (
+            <p className="text-xs sm:text-sm text-sand-200 mt-2 whitespace-pre-wrap leading-relaxed">
+              {currentLesson.assignmentInstructions}
+            </p>
+          )}
+        </div>
+
+        {/* Body: Status & Submission Form */}
+        <div className="p-5 sm:p-7 space-y-4">
+          {asgSubmission && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-950">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 size={15} className="text-emerald-700 shrink-0" />
+                <span>
+                  <strong>Status: {asgSubmission.status === 'graded' ? 'Graded' : asgSubmission.status === 'returned' ? 'Returned for Revision' : 'Submitted'}</strong>
+                  {asgSubmission.grade ? ` — Grade: ${asgSubmission.grade}` : ''}
+                </span>
+              </div>
+              {asgSubmission.attachment_url && (
+                <button
+                  type="button"
+                  onClick={handleViewSubmittedFile}
+                  className="inline-flex items-center gap-1 font-semibold text-emerald-800 hover:underline cursor-pointer"
+                >
+                  <ExternalLink size={12} /> View Submitted File
+                </button>
+              )}
+            </div>
+          )}
+
+          {asgSubmission?.feedback && (
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950">
+              <p className="font-bold mb-0.5">Instructor Feedback</p>
+              <p>{asgSubmission.feedback}</p>
+            </div>
+          )}
+
+          <form onSubmit={handleInlineSubmit} className="space-y-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-ink-800 mb-1">
+                Your Answer / Written Submission
+              </label>
+              <textarea
+                rows={4}
+                value={asgText}
+                onChange={(e) => setAsgText(e.target.value)}
+                placeholder="Write your response or notes for your instructor..."
+                className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-700"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-ink-800 mb-1">
+                  Link (Google Doc / Drive — optional)
+                </label>
+                <div className="relative">
+                  <LinkIcon size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
+                  <input
+                    type="url"
+                    value={asgLink}
+                    onChange={(e) => setAsgLink(e.target.value)}
+                    placeholder="https://..."
+                    className="w-full rounded-xl border border-sand-300 pl-8 pr-3 py-2 text-xs text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-600/20"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-ink-800 mb-1">
+                  Upload File (optional)
+                </label>
+                <label className="flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-dashed border-sand-300 bg-sand-50 hover:bg-sand-100 transition-colors cursor-pointer text-xs text-ink-700">
+                  <UploadCloud size={14} className="text-primary-800 shrink-0" />
+                  <span className="truncate">
+                    {asgFile ? asgFile.name : 'Choose PDF, DOCX, or image'}
+                  </span>
+                  <input
+                    type="file"
+                    className="hidden"
+                    onChange={(e) => setAsgFile(e.target.files?.[0] || null)}
+                  />
+                </label>
+              </div>
+            </div>
+
+            {asgMsg && (
+              <p className="text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-lg">
+                {asgMsg}
+              </p>
+            )}
+
+            <div className="flex items-center justify-end">
+              <button
+                type="submit"
+                disabled={asgSubmitting}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#0B3324] hover:bg-[#072318] disabled:opacity-60 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+              >
+                <UploadCloud size={14} />
+                <span>
+                  {asgSubmitting
+                    ? 'Submitting...'
+                    : asgSubmission
+                    ? 'Update Submission'
+                    : 'Submit Assignment & Unlock Next Lesson'}
+                </span>
+              </button>
+            </div>
+          </form>
         </div>
       </div>
     );
