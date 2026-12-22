@@ -141,7 +141,9 @@ import {
   deleteQuoteSupabase,
   useSupabaseAdmissions,
   updateApplicationStatusSupabase,
+  useSupabaseAssignments,
 } from '../hooks/useSupabaseData';
+import AdminAssignmentsManager from '../components/admin/AdminAssignmentsManager';
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 import {
   adminOverviewStats,
@@ -225,8 +227,9 @@ export default function AdminDashboard() {
   const [adminPassSaving, setAdminPassSaving] = useState(false);
 
   // Tabs state
-  const [activeTab, setActiveTab] = useState('courses'); // 'courses' | 'access' | 'students' | 'applications' | 'schedules'
+  const [activeTab, setActiveTab] = useState('courses'); // 'courses' | 'assignments' | 'access' | 'students' | 'applications' | 'schedules'
   const [accessToast, setAccessToast] = useState(null);
+  const { assignments: sbAssignments } = useSupabaseAssignments();
 
   // Student search & filter
   const [studentSearch, setStudentSearch] = useState('');
@@ -3129,6 +3132,7 @@ export default function AdminDashboard() {
                   {[
                     { id: 'pathways', label: 'Academic Pathways', icon: Compass, count: pathways.length },
                     { id: 'courses', label: 'Course Management', icon: BookOpen, count: courses.length },
+                    { id: 'assignments', label: 'Assignments', icon: FileText, count: sbAssignments.length },
                     { id: 'students', label: 'Students', icon: Users, count: students.length },
                     { id: 'access', label: 'Lecture Access', icon: ShieldCheck, count: activeLectureOverridesCount },
                     { id: 'attendance', label: 'Attendance', icon: ClipboardCheck, count: attendanceSessions.length },
@@ -3456,6 +3460,16 @@ export default function AdminDashboard() {
                 </table>
               </div>
             )}
+          </div>
+        )}
+
+        {/* Tab: Course Assignments */}
+        {activeTab === 'assignments' && (
+          <div className="bg-white rounded-2xl border border-sand-200 p-6 shadow-xs">
+            <AdminAssignmentsManager
+              courses={courses}
+              adminName={user?.name || 'Faculty Administrator'}
+            />
           </div>
         )}
 

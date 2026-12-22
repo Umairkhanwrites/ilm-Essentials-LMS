@@ -3243,3 +3243,384 @@ export function useStudentCourseAttendance(studentId = null, courseId = null) {
 
   return { attendance, isLoading, hasLoaded, refetch: fetchAttendance };
 }
+
+/**
+ * Signed URL Resolver for Private Student Assignment Uploads (assignment_uploads bucket)
+ */
+export async function resolveAssignmentFileUrl(storagePathOrUrl, expiresIn = 3600) {
+  if (!storagePathOrUrl) return null;
+  const str = String(storagePathOrUrl).trim();
+  if (str.startsWith('http://') || str.startsWith('https://') || str.startsWith('data:')) {
+    return str;
+  }
+  if (!isSupabaseConfigured) return str;
+  try {
+    const { data, error } = await supabase.storage
+      .from('assignment_uploads')
+      .createSignedUrl(str, expiresIn);
+    if (!error && data?.signedUrl) {
+      return data.signedUrl;
+    }
+  } catch (err) {
+    console.warn('Assignment file signed URL warning:', err);
+  }
+  return str;
+}
+
+/**
+ * Admin Hook: Retrieve all course assignments with linked course & student submissions
+ */
+export function useSupabaseAssignments(courseId = null) {
+  const [assignments, setAssignments] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [error, setError] = useState(null);
+
+  const fetchAssignments = useCallback(async () => {
+    if (!isSupabaseConfigured) {
+      setIsLoading(false);
+      return;
+    }
+    try {
+      setIsLoading(true);
+      let query = supabase
+        .from('assignments')
+        .select(`
+          *,
+          course:courses(id, title, pathway_id),
+          submissions:assignment_submissions(
+            *,
+            student:students(id, name, email)
+          )
+        `)
+        .order('due_date', { ascending: true, nullsFirst: false })
+        .order('created_at', { ascending: false });
+
+      if (courseId) {
+        query = query.eq('course_id', courseId);
+      }
+
+      const { data, error: fetchErr } = await query;
+      if (fetchErr) throw fetchErr;
+      setAssignments(data || []);
+      setHasLoaded(true);
+      setError(null);
+    } catch (err) {
+      console.error('Error fetching Supabase assignments:', err);
+      setError(err.message);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [courseId]);
+
+  useEffect(() => {
+    fetchAssignments();
+  }, [fetchAssignments]);
+
+  return { assignments, isLoading, hasLoaded, error, refetch: fetchAssignments };
+}
+
+/**
+ * Student Hook: Unified Pending Assignments (public.assignments) + Incomplete Course Quizzes (lesson_quizzes)
+ */
+export function useStudentAssignmentsAndQuizzes(studentId = null, enrolledCourses = null) {
+  const [dbAssignments, setDbAssignments] = useState([]);
+  const [submissionsMap, setSubmissionsMap] = useState({});
+  const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+
+  // If caller didn't pass enrolledCourses, fetch them internally
+  const { courses: fetchedCourses } = useStudentEnrolledCourses(
+    enrolledCourses === null ? studentId : null
+  );
+  const activeCourses = enrolledCourses !== null ? enrolledCourses : fetchedCourses;
+
+  const fetchStudentAssignments = useCallback(async () => {
+    if (!isSupabaseConfigured || !UUID_REGEX.test(String(studentId || ''))) {
+      setIsLoading(false);
+      return;
+    }
+    try {
+      setIsLoading(true);
+      const [asgRes, subRes] = await Promise.all([
+        supabase
+          .from('assignments')
+          .select('*, course:courses(id, title, pathway_id)')
+          .eq('status', 'published')
+          .order('due_date', { ascending: true, nullsFirst: false }),
+        supabase
+          .from('assignment_submissions')
+          .select('*')
+          .eq('student_id', studentId),
+      ]);
+
+      if (asgRes.error) throw asgRes.error;
+      setDbAssignments(asgRes.data || []);
+
+      const sMap = {};
+      (subRes.data || []).forEach((s) => {
+        sMap[s.assignment_id] = s;
+      });
+      setSubmissionsMap(sMap);
+      setHasLoaded(true);
+    } catch (err) {
+      console.error('Error fetching student assignments:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [studentId]);
+
+  useEffect(() => {
+    fetchStudentAssignments();
+  }, [fetchStudentAssignments]);
+
+  useEffect(() => {
+    const handleRefresh = () => fetchStudentAssignments();
+    window.addEventListener('ilm-assignments-updated', handleRefresh);
+    return () => window.removeEventListener('ilm-assignments-updated', handleRefresh);
+  }, [fetchStudentAssignments]);
+
+  // Combine course assignments + course quiz lessons into one unified list
+  const items = [];
+
+  for (const asg of dbAssignments) {
+    const sub = submissionsMap[asg.id] || null;
+    const rawStatus = sub?.status || 'pending';
+    const isPending = !sub || rawStatus === 'returned';
+    const uiStatus =
+      rawStatus === 'graded'
+        ? 'Graded'
+        : rawStatus === 'submitted'
+        ? 'Submitted'
+        : rawStatus === 'returned'
+        ? 'Returned'
+        : 'Pending';
+
+    const dueMs = asg.due_date ? new Date(asg.due_date).getTime() : null;
+    const isOverdue = Boolean(isPending && dueMs && dueMs < Date.now());
+    const isUrgent = Boolean(isPending && dueMs && dueMs - Date.now() <= 48 * 3600 * 1000);
+
+    items.push({
+      id: asg.id,
+      kind: 'assignment',
+      title: asg.title,
+      instructions: asg.instructions || '',
+      courseId: asg.course_id,
+      courseTitle: asg.course?.title || 'Course',
+      dueDate: asg.due_date || null,
+      maxPoints: Number(asg.max_points) || 100,
+      status: uiStatus,
+      isPending,
+      isOverdue,
+      isUrgent,
+      submission: sub,
+    });
+  }
+
+  for (const crs of activeCourses || []) {
+    const lessons = (crs.modules || []).flatMap((m) => m.lessons || []);
+    for (const les of lessons) {
+      const hasQuiz =
+        les.type === 'assessment' ||
+        (Array.isArray(les.quizQuestions) && les.quizQuestions.length > 0);
+      if (!hasQuiz) continue;
+
+      const isCompleted = Boolean(les.completed);
+      items.push({
+        id: `quiz_${les.id}`,
+        lessonId: les.id,
+        kind: 'quiz',
+        title: les.title,
+        instructions: `Course Assessment (${les.quizQuestions?.length || 0} questions • Passing score ${les.passingScore || '70%'})`,
+        courseId: crs.id,
+        courseTitle: crs.title,
+        dueDate: null,
+        maxPoints: 100,
+        status: isCompleted ? 'Completed' : 'Pending',
+        isPending: !isCompleted,
+        isOverdue: false,
+        isUrgent: false,
+        submission: null,
+      });
+    }
+  }
+
+  // Sort: Pending first (earliest due date first), then submitted/completed
+  items.sort((a, b) => {
+    if (a.isPending !== b.isPending) return a.isPending ? -1 : 1;
+    if (a.dueDate && b.dueDate) return new Date(a.dueDate) - new Date(b.dueDate);
+    if (a.dueDate) return -1;
+    if (b.dueDate) return 1;
+    return String(a.title).localeCompare(String(b.title));
+  });
+
+  const pendingItems = items.filter((i) => i.isPending);
+  const nextDeadlineItem = pendingItems.find((i) => i.dueDate) || null;
+
+  return {
+    items,
+    pendingItems,
+    pendingCount: pendingItems.length,
+    nextDeadline: nextDeadlineItem?.dueDate || null,
+    isLoading,
+    hasLoaded,
+    refetch: fetchStudentAssignments,
+  };
+}
+
+/**
+ * Admin Mutation: Create or update a course assignment in public.assignments
+ */
+export async function saveAssignmentSupabase(assignmentData) {
+  if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
+  try {
+    const payload = {
+      course_id: assignmentData.course_id || assignmentData.courseId,
+      title: String(assignmentData.title || '').trim(),
+      instructions: assignmentData.instructions || '',
+      due_date: assignmentData.due_date || assignmentData.dueDate || null,
+      max_points: Number(assignmentData.max_points ?? assignmentData.maxPoints) || 100,
+      status: assignmentData.status || 'published',
+      created_by: assignmentData.created_by || 'Faculty Administrator',
+      updated_at: new Date().toISOString(),
+    };
+
+    if (!payload.course_id || !payload.title) {
+      return { success: false, error: 'Course and assignment title are required.' };
+    }
+
+    let result;
+    if (assignmentData.id && UUID_REGEX.test(String(assignmentData.id))) {
+      result = await supabase
+        .from('assignments')
+        .update(payload)
+        .eq('id', assignmentData.id)
+        .select()
+        .single();
+    } else {
+      result = await supabase
+        .from('assignments')
+        .insert(payload)
+        .select()
+        .single();
+    }
+
+    if (result.error) throw result.error;
+    try {
+      window.dispatchEvent(new Event('ilm-assignments-updated'));
+    } catch (_) {}
+    return { success: true, data: result.data };
+  } catch (err) {
+    console.error('Failed to save assignment:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Admin Mutation: Delete a course assignment
+ */
+export async function deleteAssignmentSupabase(assignmentId) {
+  if (!isSupabaseConfigured || !UUID_REGEX.test(String(assignmentId || ''))) {
+    return { success: false, error: 'Valid assignment UUID required' };
+  }
+  try {
+    const { error } = await supabase.from('assignments').delete().eq('id', assignmentId);
+    if (error) throw error;
+    try {
+      window.dispatchEvent(new Event('ilm-assignments-updated'));
+    } catch (_) {}
+    return { success: true };
+  } catch (err) {
+    console.error('Failed to delete assignment:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Student Mutation: Submit assignment response (notes, external link, and/or file upload)
+ */
+export async function submitAssignmentSupabase({
+  assignmentId,
+  studentId,
+  submissionText = '',
+  attachmentLink = '',
+  file = null,
+}) {
+  if (!isSupabaseConfigured || !UUID_REGEX.test(String(assignmentId || '')) || !UUID_REGEX.test(String(studentId || ''))) {
+    return { success: false, error: 'Valid assignment and student UUIDs required' };
+  }
+  try {
+    let finalAttachmentUrl = (attachmentLink || '').trim() || null;
+    let finalAttachmentName = finalAttachmentUrl ? 'Attached Link' : null;
+
+    if (typeof File !== 'undefined' && file instanceof File) {
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const filePath = `${studentId}/${assignmentId}_${Date.now()}_${safeName}`;
+      const { error: uploadErr } = await supabase.storage
+        .from('assignment_uploads')
+        .upload(filePath, file, { upsert: true });
+      if (uploadErr) throw uploadErr;
+      finalAttachmentUrl = filePath;
+      finalAttachmentName = file.name;
+    }
+
+    const { data, error } = await supabase
+      .from('assignment_submissions')
+      .upsert(
+        {
+          assignment_id: assignmentId,
+          student_id: studentId,
+          submission_text: (submissionText || '').trim(),
+          attachment_url: finalAttachmentUrl,
+          attachment_name: finalAttachmentName,
+          status: 'submitted',
+          submitted_at: new Date().toISOString(),
+        },
+        { onConflict: 'assignment_id,student_id' }
+      )
+      .select()
+      .single();
+
+    if (error) throw error;
+    try {
+      window.dispatchEvent(new Event('ilm-assignments-updated'));
+    } catch (_) {}
+    return { success: true, data };
+  } catch (err) {
+    console.error('Failed to submit assignment:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Admin Mutation: Grade or return a student assignment submission
+ */
+export async function gradeAssignmentSubmissionSupabase({
+  submissionId,
+  grade = '',
+  feedback = '',
+  status = 'graded',
+}) {
+  if (!isSupabaseConfigured || !UUID_REGEX.test(String(submissionId || ''))) {
+    return { success: false, error: 'Valid submission UUID required' };
+  }
+  try {
+    const { data, error } = await supabase
+      .from('assignment_submissions')
+      .update({
+        grade: (grade || '').trim() || null,
+        feedback: (feedback || '').trim() || null,
+        status,
+        graded_at: new Date().toISOString(),
+      })
+      .eq('id', submissionId)
+      .select()
+      .single();
+
+    if (error) throw error;
+    return { success: true, data };
+  } catch (err) {
+    console.error('Failed to grade assignment submission:', err);
+    return { success: false, error: err.message };
+  }
+}

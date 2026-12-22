@@ -9,11 +9,15 @@
 import { motion } from 'framer-motion';
 import { BookOpen, Clock, FileText, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { useStudentEnrolledCourses } from '../../hooks/useSupabaseData';
+import {
+  useStudentEnrolledCourses,
+  useStudentAssignmentsAndQuizzes,
+} from '../../hooks/useSupabaseData';
 
-export default function QuickStats() {
+export default function QuickStats({ onOpenAssignments }) {
   const { user } = useAuth();
   const { courses } = useStudentEnrolledCourses(user?.id);
+  const { pendingCount, nextDeadline } = useStudentAssignmentsAndQuizzes(user?.id, courses);
 
   const totalCompletedLessons = courses.reduce(
     (sum, c) => sum + (Number(c.completedLessons) || 0),
@@ -36,6 +40,13 @@ export default function QuickStats() {
       ? '0h'
       : `${Math.max(1, Math.round(totalCompletedMinutes / 60))}h`;
 
+  const assignmentSubtext =
+    pendingCount === 0
+      ? 'No pending deadlines'
+      : nextDeadline
+      ? `Next due ${new Date(nextDeadline).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`
+      : 'Click to view pending';
+
   const stats = [
     {
       id: 'courses',
@@ -54,9 +65,11 @@ export default function QuickStats() {
     {
       id: 'assignments',
       label: 'Assignments Due',
-      value: 0,
+      value: pendingCount,
       icon: FileText,
-      subtext: 'No pending deadlines',
+      subtext: assignmentSubtext,
+      onClick: onOpenAssignments,
+      highlight: pendingCount > 0,
     },
     {
       id: 'completed',
@@ -71,6 +84,7 @@ export default function QuickStats() {
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
       {stats.map((stat, index) => {
         const IconComponent = stat.icon;
+        const isClickable = typeof stat.onClick === 'function';
 
         return (
           <motion.div
@@ -78,14 +92,38 @@ export default function QuickStats() {
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: index * 0.05, duration: 0.25 }}
-            className="group rounded-2xl bg-white border border-sand-200 p-4 sm:p-4.5 shadow-2xs hover:border-sand-300 hover:shadow-card transition-all duration-200 flex flex-col justify-between"
+            onClick={stat.onClick}
+            role={isClickable ? 'button' : undefined}
+            tabIndex={isClickable ? 0 : undefined}
+            onKeyDown={
+              isClickable
+                ? (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      stat.onClick();
+                    }
+                  }
+                : undefined
+            }
+            className={`group rounded-2xl bg-white border p-4 sm:p-4.5 shadow-2xs transition-all duration-200 flex flex-col justify-between ${
+              stat.highlight
+                ? 'border-amber-300/90 hover:border-amber-400 hover:shadow-card'
+                : 'border-sand-200 hover:border-sand-300 hover:shadow-card'
+            } ${isClickable ? 'cursor-pointer hover:-translate-y-0.5' : ''}`}
           >
             {/* Top row: Label + subtle minimalist icon */}
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-ink-500 line-clamp-1">
                 {stat.label}
               </span>
-              <IconComponent size={16} className="text-ink-400 group-hover:text-primary-800 transition-colors shrink-0" />
+              <IconComponent
+                size={16}
+                className={`transition-colors shrink-0 ${
+                  stat.highlight
+                    ? 'text-amber-600 group-hover:text-amber-700'
+                    : 'text-ink-400 group-hover:text-primary-800'
+                }`}
+              />
             </div>
 
             {/* Metric Value + Subtle Context Subtext */}
@@ -94,7 +132,11 @@ export default function QuickStats() {
                 {stat.value}
               </p>
               {stat.subtext && (
-                <p className="text-[11px] text-ink-400 mt-1 font-normal">
+                <p
+                  className={`text-[11px] mt-1 font-normal ${
+                    stat.highlight ? 'text-amber-700 font-medium' : 'text-ink-400'
+                  }`}
+                >
                   {stat.subtext}
                 </p>
               )}

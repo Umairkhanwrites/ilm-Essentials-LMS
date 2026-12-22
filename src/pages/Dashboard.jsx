@@ -117,6 +117,7 @@ const sectionVariants = {
 
 export default function Dashboard() {
   const [isLoading, setIsLoading] = useState(true);
+  const [assignmentsOpen, setAssignmentsOpen] = useState(false);
 
   /** Brief transition for smooth component mounting */
   useEffect(() => {
@@ -149,7 +150,7 @@ export default function Dashboard() {
 
           {/* Quick stat cards */}
           <motion.div variants={sectionVariants}>
-            <QuickStats />
+            <QuickStats onOpenAssignments={() => setAssignmentsOpen(true)} />
           </motion.div>
 
           {/* Collapsible Live Class / Schedule Alert Strip */}
@@ -161,6 +162,12 @@ export default function Dashboard() {
           <motion.div variants={sectionVariants}>
             <ProgressOverview />
           </motion.div>
+
+          {/* Pending Assignments & Quizzes Slide-over Modal */}
+          <PendingAssignments
+            isOpen={assignmentsOpen}
+            onClose={() => setAssignmentsOpen(false)}
+          />
         </motion.div>
       )}
     </Layout>
