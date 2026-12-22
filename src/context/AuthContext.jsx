@@ -63,6 +63,10 @@ function buildAuthenticatedUser(sbUser, profile, sessionMeta) {
   const mustChange =
     detectedRole === 'student' && Boolean(sbUser?.user_metadata?.must_change_password);
 
+  const allowedTabs = Array.isArray(sbUser?.app_metadata?.allowed_tabs)
+    ? sbUser.app_metadata.allowed_tabs
+    : null;
+
   return {
     id: sbUser.id,
     uid: sbUser.id,
@@ -73,6 +77,7 @@ function buildAuthenticatedUser(sbUser, profile, sessionMeta) {
     email: sbUser.email,
     phone: profile?.phone || '',
     role: detectedRole,
+    allowedTabs,
     program: 'Ilm Foundations',
     semester: 'Semester 1',
     format: profile?.format || 'online',

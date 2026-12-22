@@ -230,8 +230,23 @@ export default function AdminDashboard() {
   const [adminPassError, setAdminPassError] = useState('');
   const [adminPassSaving, setAdminPassSaving] = useState(false);
 
-  // Tabs state
-  const [activeTab, setActiveTab] = useState('courses'); // 'courses' | 'assignments' | 'access' | 'students' | 'applications' | 'schedules'
+  // Tabs state + server-verified tab-level RBAC (Super Admin has allowedTabs = null => full access)
+  const allowedTabsSet = useMemo(() => {
+    return Array.isArray(user?.allowedTabs) && user.allowedTabs.length > 0
+      ? new Set(user.allowedTabs)
+      : null;
+  }, [user?.allowedTabs]);
+  const isTabAllowed = (tabId) => !allowedTabsSet || allowedTabsSet.has(tabId);
+
+  const [activeTab, setActiveTab] = useState(() =>
+    Array.isArray(user?.allowedTabs) && user.allowedTabs.length > 0 ? user.allowedTabs[0] : 'courses'
+  ); // 'courses' | 'assignments' | 'access' | 'students' | 'applications' | 'schedules'
+
+  useEffect(() => {
+    if (allowedTabsSet && !allowedTabsSet.has(activeTab)) {
+      setActiveTab(user.allowedTabs[0]);
+    }
+  }, [allowedTabsSet, activeTab, user?.allowedTabs]);
   const [accessToast, setAccessToast] = useState(null);
   const [quickContentCourseId, setQuickContentCourseId] = useState(null);
   const [quickContentTrigger, setQuickContentTrigger] = useState(0);
@@ -3140,7 +3155,9 @@ export default function AdminDashboard() {
                     { id: 'applications', label: 'Admissions', icon: FileCheck, count: Array.isArray(sbApplications) ? sbApplications.filter(a => a.status === 'SUBMITTED' || a.status === 'UNDER_REVIEW').length : 0 },
                     { id: 'quotes', label: 'Quotes', icon: Quote, count: quotesList.length },
                     { id: 'library', label: 'e-Library', icon: Library, count: libraryList.length },
-                  ].map((tab) => {
+                  ]
+                    .filter((tab) => isTabAllowed(tab.id))
+                    .map((tab) => {
                     const IconComp = tab.icon;
                     const isActive = activeTab === tab.id;
                     return (
@@ -3187,7 +3204,7 @@ export default function AdminDashboard() {
             {/* Right Main Content Panel */}
             <main className="flex-1 min-w-0 w-full space-y-6">
               {/* Tab 1: Course Management */}
-              {activeTab === 'courses' && (
+              {activeTab === 'courses' && isTabAllowed('courses') && (
                 <div className="bg-white rounded-2xl border border-sand-200 p-6 space-y-6 shadow-xs">
                   {/* Header & Actions */}
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-sand-200/80">
@@ -3523,7 +3540,7 @@ export default function AdminDashboard() {
         )}
 
           {/* Tab 2: Academic Pathways */}
-          {activeTab === 'pathways' && (
+          {activeTab === 'pathways' && isTabAllowed('pathways') && (
             <div className="bg-white rounded-2xl border border-sand-200 p-6 space-y-6 shadow-xs">
               {/* Header & Search / Add Toolbar */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
