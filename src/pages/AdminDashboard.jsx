@@ -4088,26 +4088,38 @@ export default function AdminDashboard() {
                       return (
                       <tr key={std.id} className="group hover:bg-sand-50/70 transition-colors">
                         <td className="py-3 px-4">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-semibold text-sm text-ink-900 whitespace-nowrap">{std.name}</span>
-                            {std.rollNumber && (
-                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-sand-100 text-ink-700 border border-sand-200 whitespace-nowrap">
-                                {std.rollNumber}
-                              </span>
-                            )}
-                            {std.gender && (
-                              <span
-                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full whitespace-nowrap ${
-                                  std.gender === 'female'
-                                    ? 'bg-purple-50 text-purple-800 border border-purple-200'
-                                    : 'bg-sky-50 text-sky-800 border border-sky-200'
-                                }`}
-                              >
-                                {std.gender === 'female' ? 'Sister' : 'Brother'}
-                              </span>
-                            )}
+                          <div className="flex items-start gap-2.5">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEnrollModal(std.id)}
+                              className="mt-0.5 p-1.5 rounded-lg bg-emerald-50/70 text-emerald-700 hover:text-emerald-900 hover:bg-emerald-100 border border-emerald-200/70 transition-colors cursor-pointer shrink-0"
+                              title="Enroll student in course / manage groups"
+                            >
+                              <GraduationCap size={14} />
+                            </button>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-semibold text-sm text-ink-900 whitespace-nowrap">{std.name}</span>
+                                {std.rollNumber && (
+                                  <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-sand-100 text-ink-700 border border-sand-200 whitespace-nowrap">
+                                    {std.rollNumber}
+                                  </span>
+                                )}
+                                {std.gender && (
+                                  <span
+                                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full whitespace-nowrap ${
+                                      std.gender === 'female'
+                                        ? 'bg-purple-50 text-purple-800 border border-purple-200'
+                                        : 'bg-sky-50 text-sky-800 border border-sky-200'
+                                    }`}
+                                  >
+                                    {std.gender === 'female' ? 'Sister' : 'Brother'}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-xs text-ink-500 mt-0.5">{std.email}</div>
+                            </div>
                           </div>
-                          <div className="text-xs text-ink-500 mt-0.5">{std.email}</div>
                         </td>
                         <td className="py-3 px-3 max-w-[260px]">
                           {enrolledPathways.length === 0 ? (
@@ -4191,14 +4203,6 @@ export default function AdminDashboard() {
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEnrollModal(std.id)}
-                              className="p-1.5 rounded-lg text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50 transition-colors cursor-pointer"
-                              title="Enroll student in course / manage groups"
-                            >
-                              <GraduationCap size={14} />
-                            </button>
                             <button
                               type="button"
                               onClick={() => handleOpenEditStudent(std)}
