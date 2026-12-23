@@ -6,6 +6,7 @@ import {
   FileSpreadsheet,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   Users,
   Video,
   MapPin,
@@ -14,6 +15,10 @@ import {
   BookOpen,
   Loader2,
   Info,
+  Pencil,
+  Trash2,
+  Check,
+  X,
 } from 'lucide-react';
 import { generateTemporaryPassword, saveStudent } from '../../services/courseStorage';
 import { logAdminActivity } from '../../services/activityHistory';
@@ -215,6 +220,34 @@ function normalizeDeliveryModeValue(val, fallback = 'online') {
   return fallback;
 }
 
+function revalidateRows(rawRows, existingStudentByEmail) {
+  const seenEmails = new Set();
+  return rawRows.map((row) => {
+    const fullName = String(row.fullName || '').trim();
+    const email = String(row.email || '').trim().toLowerCase();
+    const errors = [];
+
+    if (!fullName) errors.push('Missing full_name');
+    if (!email) errors.push('Missing email');
+    else if (!EMAIL_REGEX.test(email)) errors.push('Invalid email format');
+    else if (seenEmails.has(email)) errors.push('Duplicate email in sheet');
+
+    if (email) seenEmails.add(email);
+
+    const existingStudent = email ? existingStudentByEmail.get(email) || null : null;
+
+    return {
+      ...row,
+      fullName,
+      email,
+      existingStudent,
+      alreadyExists: Boolean(existingStudent),
+      errors,
+      isValid: errors.length === 0,
+    };
+  });
+}
+
 export default function BulkUploadStudentsModal({
   isOpen,
   onClose,
@@ -231,6 +264,11 @@ export default function BulkUploadStudentsModal({
   const [parsedRows, setParsedRows] = useState([]);
   const [parseError, setParseError] = useState('');
 
+  // Staging review controls (filter, inline edit)
+  const [reviewFilter, setReviewFilter] = useState('all'); // 'all' | 'new' | 'overlap' | 'invalid'
+  const [editingRowUid, setEditingRowUid] = useState(null);
+  const [editDraft, setEditDraft] = useState(null);
+
   // Optional auto-enrollment settings
   const [autoEnroll, setAutoEnroll] = useState(true);
   const [selectedPathwayId, setSelectedPathwayId] = useState('');
@@ -242,13 +280,16 @@ export default function BulkUploadStudentsModal({
   // Import execution state
   const [isImporting, setIsImporting] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
-  const [importSummary, setImportSummary] = useState(null); // { created, updated, enrolled, failed, credentialsRows, errors }
+  const [importSummary, setImportSummary] = useState(null); // { created, existingMatched, enrolled, failed, credentialsRows, errors }
 
   useEffect(() => {
     if (!isOpen) return;
     setFileName('');
     setParsedRows([]);
     setParseError('');
+    setReviewFilter('all');
+    setEditingRowUid(null);
+    setEditDraft(null);
     setImportSummary(null);
     setProgress({ done: 0, total: 0 });
     setIsImporting(false);
@@ -258,9 +299,19 @@ export default function BulkUploadStudentsModal({
     setDefaultDeliveryMode('online');
   }, [isOpen, pathways]);
 
-  const existingEmailSet = useMemo(() => {
-    return new Set((existingStudents || []).map((s) => String(s.email || '').trim().toLowerCase()).filter(Boolean));
+  const existingStudentByEmail = useMemo(() => {
+    const map = new Map();
+    (existingStudents || []).forEach((s) => {
+      const em = String(s.email || '').trim().toLowerCase();
+      if (em) map.set(em, s);
+    });
+    return map;
   }, [existingStudents]);
+
+  // Re-evaluate overlap matches if existingStudents list updates while page is open
+  useEffect(() => {
+    setParsedRows((prev) => (prev.length > 0 ? revalidateRows(prev, existingStudentByEmail) : prev));
+  }, [existingStudentByEmail]);
 
   const activePathwayObj = useMemo(
     () => pathways.find((p) => p.id === selectedPathwayId || p.slug === selectedPathwayId) || null,
@@ -358,32 +409,22 @@ export default function BulkUploadStudentsModal({
           return;
         }
 
-        const seenEmails = new Set();
-        const rows = matrix.slice(1).map((cells, idx) => {
+        const batchStamp = Date.now();
+        const rawRows = matrix.slice(1).map((cells, idx) => {
           const obj = {};
           headers.forEach((key, colIdx) => {
             obj[key] = cells[colIdx] ?? '';
           });
 
           const rowNumber = idx + 2;
-          const fullName = String(obj.full_name || '').trim();
-          const email = String(obj.email || '').trim().toLowerCase();
-          const errors = [];
-
-          if (!fullName) errors.push('Missing full_name');
-          if (!email) errors.push('Missing email');
-          else if (!EMAIL_REGEX.test(email)) errors.push('Invalid email format');
-          else if (seenEmails.has(email)) errors.push('Duplicate email in sheet');
-
-          if (email) seenEmails.add(email);
-
           const rawDob = String(obj.date_of_birth || '').trim();
           const validDob = /^\d{4}-\d{2}-\d{2}$/.test(rawDob) ? rawDob : '';
 
           return {
+            uid: `row_${batchStamp}_${idx}`,
             rowNumber,
-            fullName,
-            email,
+            fullName: String(obj.full_name || '').trim(),
+            email: String(obj.email || '').trim().toLowerCase(),
             phone: String(obj.phone || '').trim(),
             gender: normalizeGenderValue(obj.gender),
             city: String(obj.city || '').trim(),
@@ -395,14 +436,14 @@ export default function BulkUploadStudentsModal({
             guardianPhone: String(obj.guardian_phone || '').trim(),
             rawDeliveryMode: String(obj.delivery_mode || '').trim(),
             password: String(obj.password || '').trim(),
-            alreadyExists: existingEmailSet.has(email),
-            errors,
-            isValid: errors.length === 0,
           };
         });
 
         setFileName(file.name);
-        setParsedRows(rows);
+        setReviewFilter('all');
+        setEditingRowUid(null);
+        setEditDraft(null);
+        setParsedRows(revalidateRows(rawRows, existingStudentByEmail));
       } catch (err) {
         setParseError(`Failed to parse CSV file: ${err?.message || 'Unknown error'}`);
         setParsedRows([]);
@@ -412,7 +453,72 @@ export default function BulkUploadStudentsModal({
   };
 
   const validRows = useMemo(() => parsedRows.filter((r) => r.isValid), [parsedRows]);
+  const newRows = useMemo(() => validRows.filter((r) => !r.alreadyExists), [validRows]);
+  const overlappingRows = useMemo(() => validRows.filter((r) => r.alreadyExists), [validRows]);
   const invalidRows = useMemo(() => parsedRows.filter((r) => !r.isValid), [parsedRows]);
+
+  const displayedRows = useMemo(() => {
+    if (reviewFilter === 'new') return newRows;
+    if (reviewFilter === 'overlap') return overlappingRows;
+    if (reviewFilter === 'invalid') return invalidRows;
+    return parsedRows;
+  }, [parsedRows, newRows, overlappingRows, invalidRows, reviewFilter]);
+
+  // Rows that will actually be processed when Import is clicked
+  const actionableRows = autoEnroll ? validRows : newRows;
+
+  // Inline edit / delete handlers for staged rows before final import
+  const handleStartEditRow = (row) => {
+    setEditingRowUid(row.uid);
+    setEditDraft({
+      fullName: row.fullName || '',
+      email: row.email || '',
+      phone: row.phone || '',
+      rawDeliveryMode: row.rawDeliveryMode || '',
+    });
+  };
+
+  const handleCancelEditRow = () => {
+    setEditingRowUid(null);
+    setEditDraft(null);
+  };
+
+  const handleSaveEditRow = (uid) => {
+    if (!editDraft) return;
+    setParsedRows((prev) =>
+      revalidateRows(
+        prev.map((r) =>
+          r.uid === uid
+            ? {
+                ...r,
+                fullName: editDraft.fullName,
+                email: editDraft.email,
+                phone: editDraft.phone,
+                rawDeliveryMode: editDraft.rawDeliveryMode,
+              }
+            : r
+        ),
+        existingStudentByEmail
+      )
+    );
+    setEditingRowUid(null);
+    setEditDraft(null);
+  };
+
+  const handleDeleteRow = (uid) => {
+    if (editingRowUid === uid) {
+      setEditingRowUid(null);
+      setEditDraft(null);
+    }
+    setParsedRows((prev) => revalidateRows(prev.filter((r) => r.uid !== uid), existingStudentByEmail));
+  };
+
+  const handleRemoveAllInvalid = () => {
+    setEditingRowUid(null);
+    setEditDraft(null);
+    setParsedRows((prev) => revalidateRows(prev.filter((r) => r.isValid), existingStudentByEmail));
+    if (reviewFilter === 'invalid') setReviewFilter('all');
+  };
 
   const toggleCourse = (courseId) => {
     setSelectedCourseIds((prev) =>
@@ -429,7 +535,7 @@ export default function BulkUploadStudentsModal({
   };
 
   const handleStartImport = async () => {
-    if (validRows.length === 0) return;
+    if (actionableRows.length === 0) return;
     if (autoEnroll && effectiveCourseIds.length === 0) {
       setParseError(
         isCohortPathway
@@ -438,9 +544,11 @@ export default function BulkUploadStudentsModal({
       );
       return;
     }
+    setEditingRowUid(null);
+    setEditDraft(null);
     setParseError('');
     setIsImporting(true);
-    setProgress({ done: 0, total: validRows.length });
+    setProgress({ done: 0, total: actionableRows.length });
 
     const selectedCourseTitles = isCohortPathway
       ? `${activePathwayObj?.name || 'Ilm Foundations'} — Semester ${selectedSemester} (${effectiveCourseIds.length} courses)`
@@ -450,7 +558,7 @@ export default function BulkUploadStudentsModal({
           .join('; ');
 
     let created = 0;
-    let updated = 0;
+    let existingMatched = 0;
     let enrolled = 0;
     let failed = 0;
     const errors = [];
@@ -461,39 +569,55 @@ export default function BulkUploadStudentsModal({
 
     // Process in small batches of 3 to avoid overwhelming self-hosted Edge Functions
     const BATCH_SIZE = 3;
-    for (let i = 0; i < validRows.length; i += BATCH_SIZE) {
-      const slice = validRows.slice(i, i + BATCH_SIZE);
+    for (let i = 0; i < actionableRows.length; i += BATCH_SIZE) {
+      const slice = actionableRows.slice(i, i + BATCH_SIZE);
       await Promise.all(
         slice.map(async (row) => {
           const effectiveMode = normalizeDeliveryModeValue(row.rawDeliveryMode, defaultDeliveryMode);
-          const tempPass =
-            row.password && row.password.length >= 6
-              ? row.password
-              : generateTemporaryPassword();
 
           try {
-            const saved = await saveStudent({
-              name: row.fullName,
-              email: row.email,
-              phone: row.phone,
-              gender: row.gender || null,
-              city: row.city || null,
-              country: row.country || null,
-              timezone: row.timezone || null,
-              date_of_birth: row.dateOfBirth || null,
-              cnic: row.cnic || null,
-              guardian_name: row.guardianName || null,
-              guardian_phone: row.guardianPhone || null,
-              ...(!row.alreadyExists ? { password: tempPass, mustChangePassword: true } : {}),
-            });
+            let studentId = null;
+            let rollNo = '';
+            let credPasswordText = '';
+            let displayName = row.fullName;
+            let displayPhone = row.phone;
 
-            const studentId = saved?.id;
-            if (!studentId) {
-              throw new Error('Account provisioning did not return a valid student ID.');
-            }
+            if (row.alreadyExists && row.existingStudent?.id) {
+              // Overlapping account: DO NOT create a duplicate or overwrite existing profile/password — only enroll
+              studentId = row.existingStudent.id;
+              rollNo = row.existingStudent.rollNumber || row.existingStudent.roll_number || '';
+              displayName = row.existingStudent.name || row.fullName;
+              displayPhone = row.existingStudent.phone || row.phone;
+              credPasswordText = '(Existing account — password unchanged)';
+              existingMatched++;
+            } else {
+              const tempPass =
+                row.password && row.password.length >= 6
+                  ? row.password
+                  : generateTemporaryPassword();
 
-            if (row.alreadyExists) updated++;
-            else {
+              const saved = await saveStudent({
+                name: row.fullName,
+                email: row.email,
+                phone: row.phone,
+                gender: row.gender || null,
+                city: row.city || null,
+                country: row.country || null,
+                timezone: row.timezone || null,
+                date_of_birth: row.dateOfBirth || null,
+                cnic: row.cnic || null,
+                guardian_name: row.guardianName || null,
+                guardian_phone: row.guardianPhone || null,
+                password: tempPass,
+                mustChangePassword: true,
+              });
+
+              studentId = saved?.id;
+              if (!studentId) {
+                throw new Error('Account provisioning did not return a valid student ID.');
+              }
+              rollNo = saved?.rollNumber || saved?.roll_number || '';
+              credPasswordText = saved?.temporaryPassword || tempPass;
               created++;
               createdStudentIds.push(studentId);
             }
@@ -508,7 +632,7 @@ export default function BulkUploadStudentsModal({
                 skipActivityLog: true,
               });
               if (enrRes?.success === false) {
-                throw new Error(enrRes.error || 'Account created, but course enrollment failed.');
+                throw new Error(enrRes.error || 'Course enrollment failed.');
               }
               if (Array.isArray(enrRes?.enrollments)) {
                 enrRes.enrollments.forEach((e) => {
@@ -519,11 +643,11 @@ export default function BulkUploadStudentsModal({
             }
 
             credentialsRows.push([
-              saved?.rollNumber || saved?.roll_number || '',
-              row.fullName,
+              rollNo,
+              displayName,
               row.email,
-              row.phone,
-              row.alreadyExists ? '(Existing password unchanged)' : (saved?.temporaryPassword || tempPass),
+              displayPhone,
+              credPasswordText,
               autoEnroll ? (effectiveMode === 'onsite' ? 'On-site' : 'Online') : 'Unenrolled',
               autoEnroll ? selectedCourseTitles : '',
               portalUrl,
@@ -539,12 +663,14 @@ export default function BulkUploadStudentsModal({
     }
 
     // Record a single grouped, reversible batch entry in Admin Activity History
-    if (created > 0 || updated > 0 || createdEnrollmentIds.length > 0) {
+    if (created > 0 || existingMatched > 0 || createdEnrollmentIds.length > 0) {
       await logAdminActivity({
         category: 'students',
         actionType: 'bulk_import',
         entityType: 'bulk_students',
-        summary: `Bulk CSV import (${fileName || 'sheet'}): ${created} new, ${updated} updated${
+        summary: `Bulk CSV import (${fileName || 'sheet'}): ${created} new${
+          existingMatched > 0 ? `, ${existingMatched} existing enrolled` : ''
+        }${
           autoEnroll && createdEnrollmentIds.length > 0
             ? `, ${createdEnrollmentIds.length} enrollments in ${selectedCourseTitles || 'selected courses'}`
             : ''
@@ -552,7 +678,7 @@ export default function BulkUploadStudentsModal({
         metadata: {
           fileName: fileName || '',
           createdCount: created,
-          updatedCount: updated,
+          existingMatchedCount: existingMatched,
           enrolledStudentsCount: enrolled,
           enrollmentRowsCount: createdEnrollmentIds.length,
           courses: selectedCourseTitles,
@@ -567,7 +693,7 @@ export default function BulkUploadStudentsModal({
 
     setImportSummary({
       created,
-      updated,
+      existingMatched,
       enrolled,
       failed,
       credentialsRows,
@@ -696,8 +822,8 @@ export default function BulkUploadStudentsModal({
                     <div className="text-lg font-bold text-emerald-800">{importSummary.created}</div>
                   </div>
                   <div className="bg-white rounded-xl p-3 border border-emerald-200/70">
-                    <div className="text-[10px] font-bold uppercase text-ink-400">Updated</div>
-                    <div className="text-lg font-bold text-ink-800">{importSummary.updated}</div>
+                    <div className="text-[10px] font-bold uppercase text-ink-400">Existing (Enrolled Only)</div>
+                    <div className="text-lg font-bold text-amber-700">{importSummary.existingMatched || 0}</div>
                   </div>
                   <div className="bg-white rounded-xl p-3 border border-emerald-200/70">
                     <div className="text-[10px] font-bold uppercase text-ink-400">Enrolled</div>
@@ -937,71 +1063,270 @@ export default function BulkUploadStudentsModal({
                 )}
               </div>
 
-              {/* Validation Preview Table */}
+              {/* Interactive Review & Staging Table (Edit / Delete before creating accounts) */}
               {parsedRows.length > 0 && (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-bold text-ink-800">Preview ({parsedRows.length} rows detected)</span>
-                    <div className="flex items-center gap-2 text-[11px]">
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">
-                        {validRows.length} Ready
-                      </span>
-                      {invalidRows.length > 0 && (
-                        <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700 font-bold">
-                          {invalidRows.length} Invalid (will skip)
-                        </span>
-                      )}
+                <div className="space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div>
+                      <h4 className="text-xs font-bold text-ink-900">
+                        Step 4: Review &amp; Edit Students Before Importing ({parsedRows.length} total)
+                      </h4>
+                      <p className="text-[11px] text-ink-500">
+                        Edit any typo or remove rows below before creating accounts. Nothing is saved until you click Import.
+                      </p>
                     </div>
+                    {invalidRows.length > 0 && !isImporting && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveAllInvalid}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-[11px] font-bold transition-colors cursor-pointer shrink-0"
+                      >
+                        <Trash2 size={12} />
+                        Remove {invalidRows.length} Invalid Row{invalidRows.length === 1 ? '' : 's'}
+                      </button>
+                    )}
                   </div>
 
-                  <div className="overflow-x-auto rounded-xl border border-sand-200 max-h-96 overflow-y-auto">
+                  {/* Overlapping Emails Notice Banner */}
+                  {overlappingRows.length > 0 && (
+                    <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-950">
+                      <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold">
+                          {overlappingRows.length} overlapping email{overlappingRows.length === 1 ? '' : 's'} detected:
+                        </span>{' '}
+                        {autoEnroll ? (
+                          <span>
+                            No new account will be created for {overlappingRows.length === 1 ? 'this student' : 'these students'}, and their existing profile &amp; password will stay untouched. They will automatically be enrolled into the selected course(s).
+                          </span>
+                        ) : (
+                          <span>
+                            Because Step 3 (Enroll into Pathway &amp; Course) is unchecked, these existing accounts will be skipped.
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Quick Filter Pills */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {[
+                      { id: 'all', label: `All (${parsedRows.length})`, activeCls: 'bg-ink-900 text-white' },
+                      { id: 'new', label: `New Accounts (${newRows.length})`, activeCls: 'bg-emerald-700 text-white' },
+                      { id: 'overlap', label: `Overlapping (${overlappingRows.length})`, activeCls: 'bg-amber-600 text-white' },
+                      { id: 'invalid', label: `Invalid (${invalidRows.length})`, activeCls: 'bg-red-600 text-white' },
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setReviewFilter(tab.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                          reviewFilter === tab.id
+                            ? tab.activeCls
+                            : 'bg-sand-100 text-ink-600 hover:bg-sand-200/80'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="overflow-x-auto rounded-xl border border-sand-200 max-h-[28rem] overflow-y-auto">
                     <table className="w-full text-left text-[11px]">
-                      <thead className="bg-sand-100 text-ink-700 font-bold uppercase sticky top-0 border-b border-sand-200">
+                      <thead className="bg-sand-100 text-ink-700 font-bold uppercase sticky top-0 z-10 border-b border-sand-200">
                         <tr>
-                          <th className="py-2 px-2.5">Row</th>
-                          <th className="py-2 px-2.5">Full Name</th>
-                          <th className="py-2 px-2.5">Email</th>
-                          <th className="py-2 px-2.5">Phone</th>
-                          <th className="py-2 px-2.5">Group</th>
-                          <th className="py-2 px-2.5 text-right">Status</th>
+                          <th className="py-2.5 px-3">Row</th>
+                          <th className="py-2.5 px-3">Full Name</th>
+                          <th className="py-2.5 px-3">Email</th>
+                          <th className="py-2.5 px-3">Phone</th>
+                          <th className="py-2.5 px-3">Group</th>
+                          <th className="py-2.5 px-3">Status</th>
+                          <th className="py-2.5 px-3 text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-sand-100">
-                        {parsedRows.map((r) => {
-                          const effMode = normalizeDeliveryModeValue(r.rawDeliveryMode, defaultDeliveryMode);
-                          return (
-                            <tr key={r.rowNumber} className={r.isValid ? 'bg-white' : 'bg-red-50/60'}>
-                              <td className="py-1.5 px-2.5 text-ink-400 font-mono">#{r.rowNumber}</td>
-                              <td className="py-1.5 px-2.5 font-semibold text-ink-900">{r.fullName || '—'}</td>
-                              <td className="py-1.5 px-2.5 text-ink-600">{r.email || '—'}</td>
-                              <td className="py-1.5 px-2.5 text-ink-500">{r.phone || '—'}</td>
-                              <td className="py-1.5 px-2.5">
-                                {autoEnroll ? (
-                                  <span
-                                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                      effMode === 'onsite'
-                                        ? 'bg-amber-100 text-amber-900'
-                                        : 'bg-sky-100 text-sky-900'
-                                    }`}
-                                  >
-                                    {effMode === 'onsite' ? 'On-site' : 'Online'}
-                                  </span>
-                                ) : (
-                                  <span className="text-ink-400">—</span>
-                                )}
-                              </td>
-                              <td className="py-1.5 px-2.5 text-right">
-                                {!r.isValid ? (
-                                  <span className="text-red-700 font-semibold">{r.errors.join(', ')}</span>
-                                ) : r.alreadyExists ? (
-                                  <span className="text-amber-700 font-semibold">Exists (Update)</span>
-                                ) : (
-                                  <span className="text-emerald-700 font-semibold">New</span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
+                        {displayedRows.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="py-8 text-center text-ink-400">
+                              No rows in this category.
+                            </td>
+                          </tr>
+                        ) : (
+                          displayedRows.map((r) => {
+                            const isEditing = editingRowUid === r.uid;
+                            const effMode = normalizeDeliveryModeValue(r.rawDeliveryMode, defaultDeliveryMode);
+                            const existingRoll =
+                              r.existingStudent?.rollNumber || r.existingStudent?.roll_number || '';
+
+                            return (
+                              <tr
+                                key={r.uid}
+                                className={
+                                  !r.isValid
+                                    ? 'bg-red-50/60'
+                                    : r.alreadyExists
+                                    ? 'bg-amber-50/40'
+                                    : 'bg-white hover:bg-sand-50/40'
+                                }
+                              >
+                                <td className="py-2 px-3 text-ink-400 font-mono">#{r.rowNumber}</td>
+
+                                {/* Full Name */}
+                                <td className="py-2 px-3">
+                                  {isEditing ? (
+                                    <input
+                                      type="text"
+                                      value={editDraft.fullName}
+                                      onChange={(e) => setEditDraft((d) => ({ ...d, fullName: e.target.value }))}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') handleSaveEditRow(r.uid);
+                                        if (e.key === 'Escape') handleCancelEditRow();
+                                      }}
+                                      className="w-full min-w-[130px] px-2 py-1 rounded-lg border border-primary-400 bg-white text-xs text-ink-900 focus:outline-none"
+                                      autoFocus
+                                    />
+                                  ) : (
+                                    <div>
+                                      <div className="font-semibold text-ink-900">{r.fullName || '—'}</div>
+                                      {r.alreadyExists && existingRoll && (
+                                        <span className="text-[10px] font-mono text-amber-800">
+                                          {existingRoll}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                </td>
+
+                                {/* Email */}
+                                <td className="py-2 px-3">
+                                  {isEditing ? (
+                                    <input
+                                      type="email"
+                                      value={editDraft.email}
+                                      onChange={(e) => setEditDraft((d) => ({ ...d, email: e.target.value }))}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') handleSaveEditRow(r.uid);
+                                        if (e.key === 'Escape') handleCancelEditRow();
+                                      }}
+                                      className="w-full min-w-[170px] px-2 py-1 rounded-lg border border-primary-400 bg-white text-xs text-ink-900 focus:outline-none"
+                                    />
+                                  ) : (
+                                    <span className="text-ink-700">{r.email || '—'}</span>
+                                  )}
+                                </td>
+
+                                {/* Phone */}
+                                <td className="py-2 px-3">
+                                  {isEditing ? (
+                                    <input
+                                      type="text"
+                                      value={editDraft.phone}
+                                      onChange={(e) => setEditDraft((d) => ({ ...d, phone: e.target.value }))}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') handleSaveEditRow(r.uid);
+                                        if (e.key === 'Escape') handleCancelEditRow();
+                                      }}
+                                      className="w-full min-w-[110px] px-2 py-1 rounded-lg border border-primary-400 bg-white text-xs text-ink-900 focus:outline-none"
+                                    />
+                                  ) : (
+                                    <span className="text-ink-500">{r.phone || '—'}</span>
+                                  )}
+                                </td>
+
+                                {/* Group */}
+                                <td className="py-2 px-3">
+                                  {isEditing ? (
+                                    <select
+                                      value={editDraft.rawDeliveryMode}
+                                      onChange={(e) =>
+                                        setEditDraft((d) => ({ ...d, rawDeliveryMode: e.target.value }))
+                                      }
+                                      className="px-2 py-1 rounded-lg border border-primary-400 bg-white text-xs text-ink-900 focus:outline-none"
+                                    >
+                                      <option value="">Default ({defaultDeliveryMode === 'onsite' ? 'On-site' : 'Online'})</option>
+                                      <option value="online">Online</option>
+                                      <option value="onsite">On-site</option>
+                                    </select>
+                                  ) : autoEnroll ? (
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                        effMode === 'onsite'
+                                          ? 'bg-amber-100 text-amber-900'
+                                          : 'bg-sky-100 text-sky-900'
+                                      }`}
+                                    >
+                                      {effMode === 'onsite' ? 'On-site' : 'Online'}
+                                    </span>
+                                  ) : (
+                                    <span className="text-ink-400">—</span>
+                                  )}
+                                </td>
+
+                                {/* Status */}
+                                <td className="py-2 px-3">
+                                  {!r.isValid ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-100 text-red-700 font-semibold text-[10px]">
+                                      {r.errors.join(', ')}
+                                    </span>
+                                  ) : r.alreadyExists ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-semibold text-[10px]">
+                                      {autoEnroll ? 'Existing — Enroll Only' : 'Existing — Will Skip'}
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold text-[10px]">
+                                      New Account
+                                    </span>
+                                  )}
+                                </td>
+
+                                {/* Row Actions: Edit / Delete */}
+                                <td className="py-2 px-3 text-right whitespace-nowrap">
+                                  {isEditing ? (
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSaveEditRow(r.uid)}
+                                        title="Save row changes"
+                                        className="p-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer"
+                                      >
+                                        <Check size={12} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={handleCancelEditRow}
+                                        title="Cancel editing"
+                                        className="p-1.5 rounded-lg bg-sand-200 hover:bg-sand-300 text-ink-700 cursor-pointer"
+                                      >
+                                        <X size={12} />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        disabled={isImporting}
+                                        onClick={() => handleStartEditRow(r)}
+                                        title="Edit student row"
+                                        className="p-1.5 rounded-lg text-ink-500 hover:text-primary-900 hover:bg-sand-100 cursor-pointer disabled:opacity-40"
+                                      >
+                                        <Pencil size={12} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isImporting}
+                                        onClick={() => handleDeleteRow(r.uid)}
+                                        title="Remove row from import"
+                                        className="p-1.5 rounded-lg text-ink-400 hover:text-red-700 hover:bg-red-50 cursor-pointer disabled:opacity-40"
+                                      >
+                                        <Trash2 size={12} />
+                                      </button>
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
                       </tbody>
                     </table>
                   </div>
@@ -1046,17 +1371,41 @@ export default function BulkUploadStudentsModal({
             {importSummary ? 'Back to Students' : 'Cancel'}
           </button>
           {!importSummary && (
-            <button
-              type="button"
-              disabled={isImporting || validRows.length === 0 || (autoEnroll && effectiveCourseIds.length === 0)}
-              onClick={handleStartImport}
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-bold text-white bg-primary-900 hover:bg-primary-800 disabled:opacity-40 rounded-xl shadow-sm transition-all cursor-pointer"
-            >
-              {isImporting ? <Loader2 size={14} className="animate-spin" /> : <UploadCloud size={14} />}
-              {isImporting
-                ? `Importing (${progress.done}/${progress.total})...`
-                : `Import ${validRows.length} Student${validRows.length === 1 ? '' : 's'}${autoEnroll ? ' & Enroll' : ''}`}
-            </button>
+            <div className="flex items-center gap-3 flex-wrap justify-end">
+              {parsedRows.length > 0 && (
+                <span className="text-[11px] text-ink-500">
+                  {newRows.length > 0 && (
+                    <>
+                      <strong className="text-emerald-800">{newRows.length}</strong> new
+                    </>
+                  )}
+                  {newRows.length > 0 && overlappingRows.length > 0 && ' · '}
+                  {overlappingRows.length > 0 && (
+                    <>
+                      <strong className="text-amber-800">{overlappingRows.length}</strong>{' '}
+                      {autoEnroll ? 'existing (enroll only)' : 'existing (skip)'}
+                    </>
+                  )}
+                </span>
+              )}
+              <button
+                type="button"
+                disabled={isImporting || actionableRows.length === 0 || (autoEnroll && effectiveCourseIds.length === 0)}
+                onClick={handleStartImport}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-bold text-white bg-primary-900 hover:bg-primary-800 disabled:opacity-40 rounded-xl shadow-sm transition-all cursor-pointer"
+              >
+                {isImporting ? <Loader2 size={14} className="animate-spin" /> : <UploadCloud size={14} />}
+                {isImporting
+                  ? `Importing (${progress.done}/${progress.total})...`
+                  : autoEnroll
+                  ? newRows.length > 0 && overlappingRows.length > 0
+                    ? `Create ${newRows.length} New & Enroll ${actionableRows.length} Students`
+                    : newRows.length === 0 && overlappingRows.length > 0
+                    ? `Enroll ${overlappingRows.length} Existing Student${overlappingRows.length === 1 ? '' : 's'}`
+                    : `Create & Enroll ${newRows.length} Student${newRows.length === 1 ? '' : 's'}`
+                  : `Create ${newRows.length} New Student${newRows.length === 1 ? '' : 's'}`}
+              </button>
+            </div>
           )}
         </div>
     </div>
