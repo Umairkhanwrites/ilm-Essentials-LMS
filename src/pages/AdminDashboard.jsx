@@ -259,6 +259,7 @@ export default function AdminDashboard() {
   const [studentYearFilter, setStudentYearFilter] = useState(2026);
   const [studentPathwayFilter, setStudentPathwayFilter] = useState('all');
   const [studentCourseFilter, setStudentCourseFilter] = useState('all');
+  const [studentSemesterFilter, setStudentSemesterFilter] = useState('all');
   const [studentGroupFilter, setStudentGroupFilter] = useState('all'); // 'all' | 'online' | 'onsite' | 'unenrolled'
   const [students, setStudents] = useState(() => getAllStudents());
 
@@ -289,7 +290,7 @@ export default function AdminDashboard() {
     setPaginationMap((prev) =>
       prev.students ? { ...prev, students: { ...prev.students, page: 1 } } : prev
     );
-  }, [studentSearch, studentYearFilter, studentPathwayFilter, studentCourseFilter, studentGroupFilter]);
+  }, [studentSearch, studentYearFilter, studentPathwayFilter, studentCourseFilter, studentSemesterFilter, studentGroupFilter]);
 
   // Courses filter & persistent state
   const [courseCategoryFilter, setCourseCategoryFilter] = useState('all');
@@ -352,12 +353,23 @@ export default function AdminDashboard() {
       const structuredEnrollments = activeEnrolls.map((e) => {
         const crs = courseById[e.course_id];
         const pth = pathwayById[e.pathway_id] || (crs ? pathwayById[crs.category] : null);
+        const isCohort =
+          pth?.type === 'cohort' ||
+          pth?.programStructure === 'multi_semester' ||
+          e.pathway_id === 'foundations' ||
+          crs?.category === 'foundations';
+        const semNum =
+          Number(crs?.semester_number) ||
+          parseInt(String(crs?.semester || '1').replace(/\D/g, ''), 10) ||
+          1;
         return {
           id: e.id,
           courseId: e.course_id,
           courseTitle: crs?.title || e.course_id,
           pathwayId: e.pathway_id || crs?.pathway_id || crs?.category || '',
           pathwayName: pth?.name || e.pathway_id || '',
+          pathwayType: isCohort ? 'cohort' : 'modular',
+          semesterNumber: semNum,
           cohortId: e.cohort_id || '',
           deliveryMode: e.delivery_mode === 'onsite' ? 'onsite' : 'online',
           status: e.status || 'active',
@@ -2041,6 +2053,13 @@ export default function AdminDashboard() {
       studentPathwayFilter !== 'all'
         ? pathways.find((p) => p.id === studentPathwayFilter || p.slug === studentPathwayFilter)
         : null;
+    const isCohortFilterActive = Boolean(
+      activePathway &&
+        (activePathway.type === 'cohort' ||
+          activePathway.programStructure === 'multi_semester' ||
+          activePathway.id === 'foundations' ||
+          activePathway.slug === 'foundations')
+    );
 
     return students.filter((s) => {
       const stdEnrolls = Array.isArray(s.enrollments) ? s.enrollments : [];
@@ -2071,7 +2090,18 @@ export default function AdminDashboard() {
         if (!matchesEnrollmentPathway && !matchesCourseInPathway) return false;
       }
 
-      if (enrolledInCourseSet && !enrolledInCourseSet.has(s.id)) {
+      if (isCohortFilterActive) {
+        if (studentSemesterFilter !== 'all') {
+          const targetSem = Number(studentSemesterFilter);
+          const matchesSem = stdEnrolls.some(
+            (e) =>
+              e.pathwayType === 'cohort' &&
+              (e.pathwayId === activePathway.id || e.pathwayId === activePathway.slug) &&
+              Number(e.semesterNumber) === targetSem
+          );
+          if (!matchesSem) return false;
+        }
+      } else if (enrolledInCourseSet && !enrolledInCourseSet.has(s.id)) {
         return false;
       }
 
@@ -2079,9 +2109,16 @@ export default function AdminDashboard() {
         if (studentGroupFilter === 'unenrolled') {
           if (stdEnrolls.length > 0) return false;
         } else {
-          const scopedEnrolls = studentCourseFilter !== 'all'
-            ? stdEnrolls.filter((e) => e.courseId === studentCourseFilter)
-            : stdEnrolls;
+          const scopedEnrolls =
+            !isCohortFilterActive && studentCourseFilter !== 'all'
+              ? stdEnrolls.filter((e) => e.courseId === studentCourseFilter)
+              : isCohortFilterActive
+              ? stdEnrolls.filter(
+                  (e) =>
+                    (e.pathwayId === activePathway.id || e.pathwayId === activePathway.slug) &&
+                    (studentSemesterFilter === 'all' || Number(e.semesterNumber) === Number(studentSemesterFilter))
+                )
+              : stdEnrolls;
           const matchesMode = scopedEnrolls.some((e) => e.deliveryMode === studentGroupFilter);
           if (!matchesMode) return false;
         }
@@ -2104,6 +2141,7 @@ export default function AdminDashboard() {
     studentYearFilter,
     studentPathwayFilter,
     studentCourseFilter,
+    studentSemesterFilter,
     studentGroupFilter,
     courses,
     pathways,
@@ -3922,22 +3960,65 @@ export default function AdminDashboard() {
                   />
                   <MinimalDropdown
                     value={studentPathwayFilter}
-                    onChange={setStudentPathwayFilter}
+                    onChange={(val) => {
+                      setStudentPathwayFilter(val);
+                      setStudentCourseFilter('all');
+                      setStudentSemesterFilter('all');
+                    }}
                     options={sharedPathwayOptions}
                     placeholder="All Programs"
                     className="w-36 shrink-0"
                     menuWidth="w-52"
                     title="Filter by Academic Pathway / Program"
                   />
-                  <MinimalDropdown
-                    value={studentCourseFilter}
-                    onChange={setStudentCourseFilter}
-                    options={studentCourseOptions}
-                    placeholder="All Courses"
-                    className="w-40 shrink-0"
-                    menuWidth="w-64"
-                    title="Filter by Course"
-                  />
+                  {(() => {
+                    const activeP =
+                      studentPathwayFilter !== 'all'
+                        ? pathways.find((p) => p.id === studentPathwayFilter || p.slug === studentPathwayFilter)
+                        : null;
+                    const isCohortP = Boolean(
+                      activeP &&
+                        (activeP.type === 'cohort' ||
+                          activeP.programStructure === 'multi_semester' ||
+                          activeP.id === 'foundations' ||
+                          activeP.slug === 'foundations')
+                    );
+                    if (isCohortP) {
+                      const semCount = Math.max(
+                        Number(activeP.semesters) || 1,
+                        ...studentFilterCourses.map((c) => Number(c.semester_number) || 1)
+                      );
+                      const semOptions = [
+                        { value: 'all', label: 'All Semesters' },
+                        ...Array.from({ length: semCount }, (_, i) => ({
+                          value: String(i + 1),
+                          label: `Semester ${i + 1}`,
+                        })),
+                      ];
+                      return (
+                        <MinimalDropdown
+                          value={studentSemesterFilter}
+                          onChange={setStudentSemesterFilter}
+                          options={semOptions}
+                          placeholder="All Semesters"
+                          className="w-36 shrink-0"
+                          menuWidth="w-44"
+                          title="Filter by Semester"
+                        />
+                      );
+                    }
+                    return (
+                      <MinimalDropdown
+                        value={studentCourseFilter}
+                        onChange={setStudentCourseFilter}
+                        options={studentCourseOptions}
+                        placeholder="All Courses"
+                        className="w-40 shrink-0"
+                        menuWidth="w-64"
+                        title="Filter by Course"
+                      />
+                    );
+                  })()}
                   <MinimalDropdown
                     value={studentGroupFilter}
                     onChange={setStudentGroupFilter}
@@ -3983,10 +4064,32 @@ export default function AdminDashboard() {
                   <tbody className="divide-y divide-sand-100 text-ink-800">
                     {getPagination('students', filteredStudents, 20).paginatedItems.map((std) => {
                       const stdEnrolls = Array.isArray(std.enrollments) ? std.enrollments : [];
-                      const onlineCount = stdEnrolls.filter((e) => e.deliveryMode !== 'onsite').length;
-                      const onsiteCount = stdEnrolls.filter((e) => e.deliveryMode === 'onsite').length;
-                      const visibleEnrolls = stdEnrolls.slice(0, 2);
-                      const remainingCount = Math.max(0, stdEnrolls.length - visibleEnrolls.length);
+                      // Group cohort enrollments by (pathway + semester) so semester programs don't clutter with individual courses
+                      const cohortBundlesMap = new Map();
+                      const modularEnrolls = [];
+                      stdEnrolls.forEach((e) => {
+                        if (e.pathwayType === 'cohort') {
+                          const key = `${e.pathwayId || 'foundations'}__sem_${e.semesterNumber || 1}`;
+                          if (!cohortBundlesMap.has(key)) {
+                            cohortBundlesMap.set(key, {
+                              key,
+                              pathwayName: e.pathwayName || 'Ilm Foundations',
+                              semesterNumber: e.semesterNumber || 1,
+                              deliveryMode: e.deliveryMode,
+                              courseCount: 1,
+                            });
+                          } else {
+                            const existing = cohortBundlesMap.get(key);
+                            existing.courseCount += 1;
+                            if (e.deliveryMode === 'onsite') existing.deliveryMode = 'onsite';
+                          }
+                        } else {
+                          modularEnrolls.push(e);
+                        }
+                      });
+                      const cohortBundles = Array.from(cohortBundlesMap.values());
+                      const visibleModular = modularEnrolls.slice(0, 2);
+                      const remainingModular = Math.max(0, modularEnrolls.length - visibleModular.length);
 
                       return (
                       <tr key={std.id} className="group hover:bg-sand-50/70 transition-colors">
@@ -4029,47 +4132,65 @@ export default function AdminDashboard() {
                             </div>
                           ) : (
                             <div className="space-y-1.5">
-                              {/* Line 1: Pathway summary + Online / On-site group counts */}
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="text-xs font-semibold text-ink-800 truncate max-w-[150px]" title={std.program}>
-                                  {std.program}
-                                </span>
-                                {onlineCount > 0 && (
-                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-sky-50 text-sky-800 border border-sky-200 whitespace-nowrap">
-                                    <Video size={9} />
-                                    {onlineCount} Online
-                                  </span>
-                                )}
-                                {onsiteCount > 0 && (
-                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-900 border border-amber-200 whitespace-nowrap">
-                                    <MapPin size={9} />
-                                    {onsiteCount} On-site
-                                  </span>
-                                )}
-                              </div>
+                              {/* Cohort / Semester-Based Programs (e.g. Ilm Foundations · Semester 1) */}
+                              {cohortBundles.map((bundle) => {
+                                const isOnsite = bundle.deliveryMode === 'onsite';
+                                return (
+                                  <div key={bundle.key} className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-xs font-semibold text-ink-900">
+                                      {bundle.pathwayName}
+                                    </span>
+                                    <span className="px-1.5 py-0.5 rounded bg-sand-100 text-ink-700 border border-sand-200 text-[10px] font-bold">
+                                      Semester {bundle.semesterNumber}
+                                    </span>
+                                    <span
+                                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap ${
+                                        isOnsite
+                                          ? 'bg-amber-50 text-amber-900 border-amber-200'
+                                          : 'bg-sky-50 text-sky-800 border-sky-200'
+                                      }`}
+                                    >
+                                      {isOnsite ? <MapPin size={9} /> : <Video size={9} />}
+                                      {isOnsite ? 'On-site' : 'Online'}
+                                    </span>
+                                  </div>
+                                );
+                              })}
 
-                              {/* Line 2: Compact course preview + clickable +N more */}
-                              <div className="flex items-center gap-1 flex-wrap">
-                                {visibleEnrolls.map((enr) => (
-                                  <span
-                                    key={enr.id || `${enr.courseId}-${enr.cohortId}`}
-                                    title={`${enr.courseTitle} (${enr.deliveryMode === 'onsite' ? 'On-site' : 'Online'})`}
-                                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-sand-100/90 text-ink-600 text-[10px] font-medium max-w-[115px] truncate border border-sand-200/70"
-                                  >
-                                    {enr.courseTitle}
-                                  </span>
-                                ))}
-                                {remainingCount > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenEnrollModal(std.id)}
-                                    title="Click to view & manage all enrolled courses and groups"
-                                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[10px] font-bold border border-emerald-200 transition-colors cursor-pointer whitespace-nowrap"
-                                  >
-                                    +{remainingCount} more
-                                  </button>
-                                )}
-                              </div>
+                              {/* Modular / Individual Course Enrollments */}
+                              {modularEnrolls.length > 0 && (
+                                <div className="flex items-center gap-1 flex-wrap">
+                                  {visibleModular.map((enr) => {
+                                    const isOnsite = enr.deliveryMode === 'onsite';
+                                    return (
+                                      <span
+                                        key={enr.id || `${enr.courseId}-${enr.cohortId}`}
+                                        title={`${enr.pathwayName || 'Modular'} — ${enr.courseTitle} (${isOnsite ? 'On-site' : 'Online'})`}
+                                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border ${
+                                          isOnsite
+                                            ? 'bg-amber-50 text-amber-900 border-amber-200'
+                                            : 'bg-sky-50 text-sky-900 border-sky-200'
+                                        }`}
+                                      >
+                                        <span className="max-w-[125px] truncate">{enr.courseTitle}</span>
+                                        <span className="opacity-50">·</span>
+                                        <span className="text-[9px] font-bold uppercase">
+                                          {isOnsite ? 'On-site' : 'Online'}
+                                        </span>
+                                      </span>
+                                    );
+                                  })}
+                                  {remainingModular > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenEnrollModal(std.id)}
+                                      className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[10px] font-bold border border-emerald-200 transition-colors cursor-pointer whitespace-nowrap"
+                                    >
+                                      +{remainingModular} more
+                                    </button>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           )}
                         </td>

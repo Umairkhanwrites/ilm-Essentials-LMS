@@ -29,6 +29,7 @@ export default function EnrollStudentModal({
   const [studentSearch, setStudentSearch] = useState('');
   const [selectedStudentId, setSelectedStudentId] = useState(initialStudentId || '');
   const [selectedPathwayId, setSelectedPathwayId] = useState('');
+  const [selectedSemester, setSelectedSemester] = useState(1);
   const [selectedCohortId, setSelectedCohortId] = useState('');
   const [selectedCourseIds, setSelectedCourseIds] = useState([]);
   const [deliveryMode, setDeliveryMode] = useState('online'); // 'online' | 'onsite'
@@ -69,6 +70,16 @@ export default function EnrollStudentModal({
     [pathways, selectedPathwayId]
   );
 
+  const isCohortPathway = useMemo(() => {
+    if (!activePathwayObj) return selectedPathwayId === 'foundations';
+    return (
+      activePathwayObj.type === 'cohort' ||
+      activePathwayObj.programStructure === 'multi_semester' ||
+      activePathwayObj.id === 'foundations' ||
+      activePathwayObj.slug === 'foundations'
+    );
+  }, [activePathwayObj, selectedPathwayId]);
+
   const pathwayCourses = useMemo(() => {
     if (!selectedPathwayId) return courses;
     const pid = selectedPathwayId.toLowerCase();
@@ -78,6 +89,29 @@ export default function EnrollStudentModal({
       return cid === pid || (pSlug && cid === pSlug);
     });
   }, [courses, selectedPathwayId, activePathwayObj]);
+
+  const availableSemesters = useMemo(() => {
+    const semSet = new Set();
+    const declaredCount = Number(activePathwayObj?.semesters) || 1;
+    for (let i = 1; i <= declaredCount; i++) semSet.add(i);
+    pathwayCourses.forEach((c) => {
+      const n = Number(c.semester_number) || parseInt(String(c.semester || '1').replace(/\D/g, ''), 10) || 1;
+      semSet.add(n);
+    });
+    return Array.from(semSet).sort((a, b) => a - b);
+  }, [activePathwayObj, pathwayCourses]);
+
+  const cohortSemesterCourses = useMemo(() => {
+    if (!isCohortPathway) return [];
+    return pathwayCourses.filter((c) => {
+      const n = Number(c.semester_number) || parseInt(String(c.semester || '1').replace(/\D/g, ''), 10) || 1;
+      return n === Number(selectedSemester);
+    });
+  }, [isCohortPathway, pathwayCourses, selectedSemester]);
+
+  const effectiveCourseIds = isCohortPathway
+    ? cohortSemesterCourses.map((c) => c.id)
+    : selectedCourseIds;
 
   const pathwayBatches = useMemo(() => {
     if (!selectedPathwayId) return [];
@@ -90,13 +124,14 @@ export default function EnrollStudentModal({
     );
   }, [batches, selectedPathwayId]);
 
-  // Auto-select first active batch when pathway changes
+  // Auto-select first active batch & semester when pathway changes
   useEffect(() => {
     if (pathwayBatches.length > 0) {
       setSelectedCohortId(pathwayBatches[0].id);
     } else {
       setSelectedCohortId('');
     }
+    setSelectedSemester(1);
     setSelectedCourseIds([]);
   }, [selectedPathwayId, pathwayBatches.length]);
 
@@ -129,8 +164,12 @@ export default function EnrollStudentModal({
       setErrorMsg('Please select an academic pathway.');
       return;
     }
-    if (selectedCourseIds.length === 0) {
-      setErrorMsg('Please select at least one course.');
+    if (effectiveCourseIds.length === 0) {
+      setErrorMsg(
+        isCohortPathway
+          ? `No courses exist in Semester ${selectedSemester} of this pathway yet.`
+          : 'Please select at least one course.'
+      );
       return;
     }
 
@@ -139,7 +178,7 @@ export default function EnrollStudentModal({
       const res = await onEnrollSubmit({
         studentId: selectedStudentId,
         pathwayId: activePathwayObj?.id || selectedPathwayId,
-        courseIds: selectedCourseIds,
+        courseIds: effectiveCourseIds,
         cohortId: selectedCohortId || null,
         deliveryMode,
       });
@@ -339,7 +378,48 @@ export default function EnrollStudentModal({
             </div>
           </div>
 
-          {/* 3. Select Course(s) */}
+          {/* 3. Semester Selection (Cohort Program) OR Course Selection (Modular Pathway) */}
+          {isCohortPathway ? (
+            <div className="space-y-3 p-3.5 rounded-xl bg-emerald-50/50 border border-emerald-200/80">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <label className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                  <BookOpen size={13} className="text-emerald-700" />
+                  3. Select Semester * (Full Program Bundle)
+                </label>
+                <select
+                  value={selectedSemester}
+                  onChange={(e) => setSelectedSemester(Number(e.target.value))}
+                  className="px-3 py-1.5 text-xs border border-emerald-300 rounded-lg bg-white font-bold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                >
+                  {availableSemesters.map((sem) => (
+                    <option key={sem} value={sem}>
+                      Semester {sem}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <p className="text-[11px] text-emerald-900/80">
+                <strong>{activePathwayObj?.name || 'Ilm Foundations'}</strong> is a semester-based program. Enrolling this student in <strong>Semester {selectedSemester}</strong> automatically enrolls them in all <strong>{cohortSemesterCourses.length}</strong> course(s) of this semester:
+              </p>
+              {cohortSemesterCourses.length === 0 ? (
+                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                  No courses are configured in Semester {selectedSemester} yet.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {cohortSemesterCourses.map((c) => (
+                    <span
+                      key={c.id}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-[11px] font-semibold text-ink-800"
+                    >
+                      <Check size={11} className="text-emerald-600" />
+                      {c.title}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
           <div className="space-y-2 p-3.5 rounded-xl bg-sand-50/70 border border-sand-200">
             <div className="flex items-center justify-between">
               <label className="text-xs font-bold text-ink-800 flex items-center gap-1.5">
@@ -401,6 +481,7 @@ export default function EnrollStudentModal({
               </div>
             )}
           </div>
+          )}
 
           {/* 4. Student Group / Delivery Mode */}
           <div className="space-y-2">
@@ -458,13 +539,15 @@ export default function EnrollStudentModal({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || !selectedStudentId || selectedCourseIds.length === 0}
+              disabled={isSubmitting || !selectedStudentId || effectiveCourseIds.length === 0}
               className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-xl shadow-sm transition-all cursor-pointer"
             >
               <Check size={14} />
               {isSubmitting
                 ? 'Enrolling...'
-                : `Enroll in ${selectedCourseIds.length || ''} Course${selectedCourseIds.length === 1 ? '' : 's'} (${deliveryMode === 'onsite' ? 'On-site' : 'Online'})`}
+                : isCohortPathway
+                ? `Enroll in Semester ${selectedSemester} (${effectiveCourseIds.length} Courses · ${deliveryMode === 'onsite' ? 'On-site' : 'Online'})`
+                : `Enroll in ${effectiveCourseIds.length || ''} Course${effectiveCourseIds.length === 1 ? '' : 's'} (${deliveryMode === 'onsite' ? 'On-site' : 'Online'})`}
             </button>
           </div>
         </form>

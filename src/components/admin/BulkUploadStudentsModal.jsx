@@ -234,6 +234,7 @@ export default function BulkUploadStudentsModal({
   // Optional auto-enrollment settings
   const [autoEnroll, setAutoEnroll] = useState(true);
   const [selectedPathwayId, setSelectedPathwayId] = useState('');
+  const [selectedSemester, setSelectedSemester] = useState(1);
   const [selectedCohortId, setSelectedCohortId] = useState('');
   const [selectedCourseIds, setSelectedCourseIds] = useState([]);
   const [defaultDeliveryMode, setDefaultDeliveryMode] = useState('online');
@@ -266,6 +267,16 @@ export default function BulkUploadStudentsModal({
     [pathways, selectedPathwayId]
   );
 
+  const isCohortPathway = useMemo(() => {
+    if (!activePathwayObj) return selectedPathwayId === 'foundations';
+    return (
+      activePathwayObj.type === 'cohort' ||
+      activePathwayObj.programStructure === 'multi_semester' ||
+      activePathwayObj.id === 'foundations' ||
+      activePathwayObj.slug === 'foundations'
+    );
+  }, [activePathwayObj, selectedPathwayId]);
+
   const pathwayCourses = useMemo(() => {
     if (!selectedPathwayId) return courses;
     const pid = selectedPathwayId.toLowerCase();
@@ -275,6 +286,29 @@ export default function BulkUploadStudentsModal({
       return cid === pid || (pSlug && cid === pSlug);
     });
   }, [courses, selectedPathwayId, activePathwayObj]);
+
+  const availableSemesters = useMemo(() => {
+    const semSet = new Set();
+    const declaredCount = Number(activePathwayObj?.semesters) || 1;
+    for (let i = 1; i <= declaredCount; i++) semSet.add(i);
+    pathwayCourses.forEach((c) => {
+      const n = Number(c.semester_number) || parseInt(String(c.semester || '1').replace(/\D/g, ''), 10) || 1;
+      semSet.add(n);
+    });
+    return Array.from(semSet).sort((a, b) => a - b);
+  }, [activePathwayObj, pathwayCourses]);
+
+  const cohortSemesterCourses = useMemo(() => {
+    if (!isCohortPathway) return [];
+    return pathwayCourses.filter((c) => {
+      const n = Number(c.semester_number) || parseInt(String(c.semester || '1').replace(/\D/g, ''), 10) || 1;
+      return n === Number(selectedSemester);
+    });
+  }, [isCohortPathway, pathwayCourses, selectedSemester]);
+
+  const effectiveCourseIds = isCohortPathway
+    ? cohortSemesterCourses.map((c) => c.id)
+    : selectedCourseIds;
 
   const pathwayBatches = useMemo(() => {
     if (!selectedPathwayId) return [];
@@ -289,6 +323,7 @@ export default function BulkUploadStudentsModal({
 
   useEffect(() => {
     setSelectedCohortId(pathwayBatches[0]?.id || '');
+    setSelectedSemester(1);
     setSelectedCourseIds([]);
   }, [selectedPathwayId, pathwayBatches.length]);
 
@@ -395,18 +430,24 @@ export default function BulkUploadStudentsModal({
 
   const handleStartImport = async () => {
     if (validRows.length === 0) return;
-    if (autoEnroll && selectedCourseIds.length === 0) {
-      setParseError('Please select at least one course to enroll students into, or uncheck "Also enroll uploaded students".');
+    if (autoEnroll && effectiveCourseIds.length === 0) {
+      setParseError(
+        isCohortPathway
+          ? `No courses exist in Semester ${selectedSemester} of this pathway yet.`
+          : 'Please select at least one course to enroll students into, or uncheck "Also enroll uploaded students".'
+      );
       return;
     }
     setParseError('');
     setIsImporting(true);
     setProgress({ done: 0, total: validRows.length });
 
-    const selectedCourseTitles = courses
-      .filter((c) => selectedCourseIds.includes(c.id))
-      .map((c) => c.title)
-      .join('; ');
+    const selectedCourseTitles = isCohortPathway
+      ? `${activePathwayObj?.name || 'Ilm Foundations'} — Semester ${selectedSemester} (${effectiveCourseIds.length} courses)`
+      : courses
+          .filter((c) => effectiveCourseIds.includes(c.id))
+          .map((c) => c.title)
+          .join('; ');
 
     let created = 0;
     let updated = 0;
@@ -457,11 +498,11 @@ export default function BulkUploadStudentsModal({
               createdStudentIds.push(studentId);
             }
 
-            if (autoEnroll && selectedCourseIds.length > 0 && onEnrollStudent) {
+            if (autoEnroll && effectiveCourseIds.length > 0 && onEnrollStudent) {
               const enrRes = await onEnrollStudent({
                 studentId,
                 pathwayId: activePathwayObj?.id || selectedPathwayId,
-                courseIds: selectedCourseIds,
+                courseIds: effectiveCourseIds,
                 cohortId: selectedCohortId || null,
                 deliveryMode: effectiveMode,
                 skipActivityLog: true,
@@ -784,6 +825,31 @@ export default function BulkUploadStudentsModal({
                       </div>
                     </div>
 
+                    {isCohortPathway ? (
+                      <div className="space-y-2 p-3 rounded-xl bg-emerald-50/60 border border-emerald-200/80">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[11px] font-bold text-emerald-950 flex items-center gap-1">
+                            <BookOpen size={12} className="text-emerald-700" />
+                            Semester * (Full Program Bundle)
+                          </label>
+                          <select
+                            value={selectedSemester}
+                            disabled={isImporting}
+                            onChange={(e) => setSelectedSemester(Number(e.target.value))}
+                            className="px-2.5 py-1 text-xs border border-emerald-300 rounded-lg bg-white font-bold text-emerald-950"
+                          >
+                            {availableSemesters.map((sem) => (
+                              <option key={sem} value={sem}>
+                                Semester {sem}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <p className="text-[11px] text-emerald-900/80">
+                          Automatically enrolls all uploaded students into all <strong>{cohortSemesterCourses.length}</strong> course(s) of <strong>{activePathwayObj?.name || 'Ilm Foundations'} — Semester {selectedSemester}</strong>.
+                        </p>
+                      </div>
+                    ) : (
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between">
                         <label className="text-[11px] font-bold text-ink-700 flex items-center gap-1">
@@ -827,6 +893,7 @@ export default function BulkUploadStudentsModal({
                         })}
                       </div>
                     </div>
+                    )}
 
                     <div>
                       <label className="text-[11px] font-bold text-ink-700 flex items-center gap-1 mb-1.5">
@@ -976,7 +1043,7 @@ export default function BulkUploadStudentsModal({
           {!importSummary && (
             <button
               type="button"
-              disabled={isImporting || validRows.length === 0 || (autoEnroll && selectedCourseIds.length === 0)}
+              disabled={isImporting || validRows.length === 0 || (autoEnroll && effectiveCourseIds.length === 0)}
               onClick={handleStartImport}
               className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-primary-900 hover:bg-primary-800 disabled:opacity-40 rounded-xl shadow-sm transition-all cursor-pointer"
             >

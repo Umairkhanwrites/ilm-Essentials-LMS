@@ -2800,6 +2800,55 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
       await syncCourseEnrollmentsSupabase(cleanId, pathwayId, null, courseData.enrolledStudentIds);
     }
 
+    // Auto-enroll existing cohort semester students when a course is saved under a cohort pathway (e.g. Ilm Foundations)
+    try {
+      const { data: pRow } = await supabase
+        .from('pathways')
+        .select('id, type')
+        .eq('id', pathwayId)
+        .maybeSingle();
+      if (pRow?.type === 'cohort' || pathwayId === 'foundations') {
+        const targetSem = Number(courseRow?.semester) || 1;
+        // Find sibling courses in this same cohort pathway & semester
+        const { data: siblingCourses } = await supabase
+          .from('courses')
+          .select('id')
+          .eq('pathway_id', pathwayId)
+          .eq('semester', targetSem);
+        const siblingIds = (siblingCourses || []).map((c) => c.id).filter(Boolean);
+        if (siblingIds.length > 0) {
+          const { data: existingEnrolls } = await supabase
+            .from('enrollments')
+            .select('student_id, cohort_id, delivery_mode')
+            .eq('pathway_id', pathwayId)
+            .in('course_id', siblingIds)
+            .eq('status', 'active');
+
+          const uniqueByStudent = new Map();
+          (existingEnrolls || []).forEach((e) => {
+            if (!uniqueByStudent.has(e.student_id)) {
+              uniqueByStudent.set(e.student_id, {
+                student_id: e.student_id,
+                course_id: cleanId,
+                pathway_id: pathwayId,
+                cohort_id: e.cohort_id,
+                delivery_mode: e.delivery_mode || 'online',
+                status: 'active',
+              });
+            }
+          });
+          const autoRows = Array.from(uniqueByStudent.values());
+          if (autoRows.length > 0) {
+            await supabase
+              .from('enrollments')
+              .upsert(autoRows, { onConflict: 'student_id,course_id,cohort_id' });
+          }
+        }
+      }
+    } catch (autoEnrErr) {
+      console.warn('Cohort auto-enroll notice:', autoEnrErr?.message);
+    }
+
     if (courseRow?.id) {
       await logAdminActivity({
         category: 'courses',
