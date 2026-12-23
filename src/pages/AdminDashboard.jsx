@@ -4049,13 +4049,11 @@ export default function AdminDashboard() {
 
               {/* Students Table */}
               <div className="overflow-x-auto rounded-xl border border-sand-200">
-                <table className="w-full text-left text-sm min-w-[900px]">
+                <table className="w-full text-left text-sm min-w-[680px]">
                   <thead className="bg-sand-100/70 text-ink-700 text-[11px] font-bold uppercase tracking-wider border-b border-sand-200">
                     <tr>
                       <th className="py-3 px-4 whitespace-nowrap">Student</th>
                       <th className="py-3 px-3 whitespace-nowrap">Enrollments &amp; Group</th>
-                      <th className="py-3 px-3 whitespace-nowrap">Progress</th>
-                      <th className="py-3 px-3 whitespace-nowrap">Attendance</th>
                       <th className="py-3 px-3 whitespace-nowrap">Fee</th>
                       <th className="py-3 px-3 whitespace-nowrap">Access</th>
                       <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
@@ -4195,20 +4193,6 @@ export default function AdminDashboard() {
                           )}
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap">
-                          <div className="flex items-center gap-2">
-                            <div className="w-14 h-1.5 bg-sand-200 rounded-full overflow-hidden">
-                              <div
-                                className="h-full bg-primary-700 rounded-full"
-                                style={{ width: `${std.progress ?? 0}%` }}
-                              />
-                            </div>
-                            <span className="text-xs font-semibold text-ink-700">{std.progress ?? 0}%</span>
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 font-semibold text-xs text-ink-800 whitespace-nowrap">
-                          {std.attendance || '—'}
-                        </td>
-                        <td className="py-3 px-3 whitespace-nowrap">
                           <span
                             className={`text-[11px] px-2.5 py-0.5 rounded-full font-bold ${
                               std.feeStatus === 'Paid'
@@ -4294,7 +4278,7 @@ export default function AdminDashboard() {
                     })}
                     {filteredStudents.length === 0 && (
                       <tr>
-                        <td colSpan={7} className="py-8 text-center text-xs text-ink-500">
+                        <td colSpan={5} className="py-8 text-center text-xs text-ink-500">
                           No student accounts found matching your filters.
                         </td>
                       </tr>
@@ -8377,53 +8361,6 @@ export default function AdminDashboard() {
                     </div>
                   </div>
                 </div>
-
-                {/* Auto-calculated Progress and Attendance Telemetry (Read-only) */}
-                {editingStudent && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                    <div className="p-3 rounded-xl bg-sand-50/90 border border-sand-200">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-ink-700 flex items-center gap-1.5">
-                          <CheckCircle2 size={13} className="text-primary-700" />
-                          Curriculum Progress
-                        </span>
-                        <span className="text-xs font-bold text-ink-900 bg-white px-2 py-0.5 rounded-full border border-sand-200 shadow-2xs">
-                          {studentFormData.progress ?? 0}%
-                        </span>
-                      </div>
-                      <div className="w-full h-1.5 bg-sand-200 rounded-full overflow-hidden mt-1.5 mb-1">
-                        <div
-                          className="h-full bg-primary-700 rounded-full transition-all"
-                          style={{ width: `${studentFormData.progress ?? 0}%` }}
-                        />
-                      </div>
-                      <p className="text-[10px] text-ink-400 mt-1">
-                        Auto-calculated from watched / completed lessons
-                      </p>
-                    </div>
-
-                    <div className="p-3 rounded-xl bg-sand-50/90 border border-sand-200">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-ink-700 flex items-center gap-1.5">
-                          <Clock size={13} className="text-emerald-700" />
-                          Attendance Rate
-                        </span>
-                        <span className="text-xs font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 shadow-2xs">
-                          {studentFormData.attendance || '100%'}
-                        </span>
-                      </div>
-                      <div className="w-full h-1.5 bg-sand-200 rounded-full overflow-hidden mt-1.5 mb-1">
-                        <div
-                          className="h-full bg-emerald-600 rounded-full transition-all"
-                          style={{ width: studentFormData.attendance || '100%' }}
-                        />
-                      </div>
-                      <p className="text-[10px] text-ink-400 mt-1">
-                        Auto-calculated from class attendance records
-                      </p>
-                    </div>
-                  </div>
-                )}
 
                 {/* Account Security & Password */}
                 <div className="pt-2 border-t border-sand-200 space-y-2.5">
