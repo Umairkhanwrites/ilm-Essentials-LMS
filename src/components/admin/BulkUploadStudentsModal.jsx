@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
-  X,
+  ArrowLeft,
   UploadCloud,
   Download,
   FileSpreadsheet,
@@ -598,36 +598,40 @@ export default function BulkUploadStudentsModal({
     );
   };
 
-  if (!isOpen) return null;
+  if (isOpen === false) return null;
 
   return (
-    <div className="fixed inset-0 bg-primary-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[92vh] flex flex-col border border-sand-200 overflow-hidden">
-        {/* Header */}
-        <div className="px-6 py-4 bg-sand-50 border-b border-sand-200 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-primary-100 text-primary-900">
-              <FileSpreadsheet size={18} />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-ink-900">Bulk Upload Students (CSV Sheet)</h3>
-              <p className="text-[11px] text-ink-500">
-                Import dozens of students at once, auto-generate Roll Numbers &amp; passwords, and optionally enroll them.
-              </p>
-            </div>
-          </div>
+    <div className="bg-white rounded-2xl border border-sand-200 shadow-xs overflow-hidden">
+      {/* Page Header */}
+      <div className="px-6 py-5 bg-sand-50/70 border-b border-sand-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
           <button
             type="button"
             disabled={isImporting}
             onClick={onClose}
-            className="p-1.5 rounded-lg text-ink-400 hover:text-ink-700 hover:bg-sand-200/60 cursor-pointer disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-500 hover:text-primary-900 mb-2 cursor-pointer disabled:opacity-40 transition-colors"
           >
-            <X size={18} />
+            <ArrowLeft size={14} />
+            <span>Back to Students</span>
           </button>
+          <div className="flex items-center gap-3">
+            <div className="h-10 w-10 rounded-xl bg-primary-100 text-primary-900 flex items-center justify-center shrink-0">
+              <FileSpreadsheet size={18} />
+            </div>
+            <div>
+              <h2 className="text-xl sm:text-2xl font-heading font-bold text-ink-900 tracking-tight">
+                Bulk Upload Students (CSV Sheet)
+              </h2>
+              <p className="text-xs text-ink-500 mt-0.5">
+                Import dozens of students at once, auto-generate Roll Numbers &amp; passwords, and optionally enroll them.
+              </p>
+            </div>
+          </div>
         </div>
+      </div>
 
-        {/* Body */}
-        <div className="p-6 overflow-y-auto space-y-5 flex-1">
+      {/* Page Body */}
+      <div className="p-6 space-y-6">
           {/* Step 1: Instructions & Download Template */}
           <div className="p-4 rounded-xl bg-primary-50/50 border border-primary-200/70 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -950,7 +954,7 @@ export default function BulkUploadStudentsModal({
                     </div>
                   </div>
 
-                  <div className="overflow-x-auto rounded-xl border border-sand-200 max-h-52 overflow-y-auto">
+                  <div className="overflow-x-auto rounded-xl border border-sand-200 max-h-96 overflow-y-auto">
                     <table className="w-full text-left text-[11px]">
                       <thead className="bg-sand-100 text-ink-700 font-bold uppercase sticky top-0 border-b border-sand-200">
                         <tr>
@@ -1030,22 +1034,23 @@ export default function BulkUploadStudentsModal({
           )}
         </div>
 
-        {/* Footer */}
-        <div className="px-6 py-4 bg-sand-50 border-t border-sand-200 flex items-center justify-end gap-2 shrink-0">
+        {/* Page Footer */}
+        <div className="px-6 py-4 bg-sand-50/70 border-t border-sand-200 flex items-center justify-between gap-3">
           <button
             type="button"
             disabled={isImporting}
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold text-ink-600 hover:text-ink-900 bg-sand-100 hover:bg-sand-200 rounded-xl transition-colors cursor-pointer disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-ink-600 hover:text-ink-900 bg-white hover:bg-sand-100 border border-sand-200 rounded-xl transition-colors cursor-pointer disabled:opacity-40"
           >
-            {importSummary ? 'Close' : 'Cancel'}
+            <ArrowLeft size={13} />
+            {importSummary ? 'Back to Students' : 'Cancel'}
           </button>
           {!importSummary && (
             <button
               type="button"
               disabled={isImporting || validRows.length === 0 || (autoEnroll && effectiveCourseIds.length === 0)}
               onClick={handleStartImport}
-              className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-primary-900 hover:bg-primary-800 disabled:opacity-40 rounded-xl shadow-sm transition-all cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-bold text-white bg-primary-900 hover:bg-primary-800 disabled:opacity-40 rounded-xl shadow-sm transition-all cursor-pointer"
             >
               {isImporting ? <Loader2 size={14} className="animate-spin" /> : <UploadCloud size={14} />}
               {isImporting
@@ -1054,7 +1059,6 @@ export default function BulkUploadStudentsModal({
             </button>
           )}
         </div>
-      </div>
     </div>
   );
 }

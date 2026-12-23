@@ -3890,7 +3890,25 @@ export default function AdminDashboard() {
           )}
 
           {/* Tab 3: Students */}
-          {activeTab === 'students' && (
+          {activeTab === 'students' && isBulkUploadModalOpen && (
+            <BulkUploadStudentsModal
+              isOpen={true}
+              onClose={() => setIsBulkUploadModalOpen(false)}
+              existingStudents={students}
+              pathways={pathways}
+              courses={courses}
+              batches={sbBatches}
+              onEnrollStudent={enrollStudentCoursesSupabase}
+              onComplete={async () => {
+                await Promise.all([
+                  refetchSbStudents ? refetchSbStudents() : Promise.resolve(),
+                  refetchSbCourses ? refetchSbCourses() : Promise.resolve(),
+                ]);
+              }}
+            />
+          )}
+
+          {activeTab === 'students' && !isBulkUploadModalOpen && (
             <div className="bg-white rounded-2xl border border-sand-200 p-6 space-y-4 shadow-xs">
               {/* Row 1: Header & Primary Action Buttons */}
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-sand-200/80">
@@ -8091,23 +8109,6 @@ export default function AdminDashboard() {
           onEnrollSubmit={handleEnrollStudentSubmit}
           onUpdateDeliveryMode={handleUpdateEnrollmentMode}
           onRemoveEnrollment={handleRemoveStudentEnrollment}
-        />
-
-        {/* BULK UPLOAD STUDENTS (CSV) MODAL */}
-        <BulkUploadStudentsModal
-          isOpen={isBulkUploadModalOpen}
-          onClose={() => setIsBulkUploadModalOpen(false)}
-          existingStudents={students}
-          pathways={pathways}
-          courses={courses}
-          batches={sbBatches}
-          onEnrollStudent={enrollStudentCoursesSupabase}
-          onComplete={async () => {
-            await Promise.all([
-              refetchSbStudents ? refetchSbStudents() : Promise.resolve(),
-              refetchSbCourses ? refetchSbCourses() : Promise.resolve(),
-            ]);
-          }}
         />
 
         {/* ADD / EDIT STUDENT MODAL (Identity & Profile Only) */}
