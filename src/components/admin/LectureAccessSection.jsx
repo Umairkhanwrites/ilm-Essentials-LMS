@@ -85,8 +85,8 @@ export default function LectureAccessSection({
     return getAllPathways();
   }, [pathwaysProp, sbPathways, sbPathwaysLoaded]);
 
-  // Academic Year Filter
-  const [selectedAcademicYear, setSelectedAcademicYear] = useState(() => initialAcademicYear || 2026);
+  // Academic Year Filter (nothing pre-selected by default)
+  const [selectedAcademicYear, setSelectedAcademicYear] = useState('');
 
   const academicYearsList = useMemo(() => {
     if (Array.isArray(availableYears) && availableYears.length > 0) return availableYears;
@@ -109,8 +109,8 @@ export default function LectureAccessSection({
     })),
   ], [academicYearsList]);
 
-  // Academic Pathway / Program Filter
-  const [selectedPathwayId, setSelectedPathwayId] = useState('all');
+  // Academic Pathway / Program Filter (nothing pre-selected by default)
+  const [selectedPathwayId, setSelectedPathwayId] = useState('');
 
   // Filter courses by selected academic year and pathway
   const filteredCourses = useMemo(() => {
@@ -143,22 +143,17 @@ export default function LectureAccessSection({
     return list;
   }, [allCourses, selectedAcademicYear, selectedPathwayId, allPathways]);
 
-  // Selected Course & Lesson
-  const [selectedCourseId, setSelectedCourseId] = useState(allCourses[0]?.id || '');
+  // Selected Course & Lesson (manual selection — nothing pre-selected by default)
+  const [selectedCourseId, setSelectedCourseId] = useState('');
   const [selectedLessonId, setSelectedLessonId] = useState('');
   const [studentSearchQuery, setStudentSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'granted' | 'locked' | 'overrides'
   const [isCohortMenuOpen, setIsCohortMenuOpen] = useState(false);
   const cohortMenuRef = useRef(null);
 
-  // Auto-switch course if active selection is not in filteredCourses
+  // Clear course selection only if the chosen course is no longer in filteredCourses
   useEffect(() => {
-    if (filteredCourses.length > 0) {
-      const exists = filteredCourses.some((c) => c.id === selectedCourseId);
-      if (!exists) {
-        setSelectedCourseId(filteredCourses[0].id);
-      }
-    } else {
+    if (selectedCourseId && !filteredCourses.some((c) => c.id === selectedCourseId)) {
       setSelectedCourseId('');
     }
   }, [filteredCourses, selectedCourseId]);
@@ -221,14 +216,9 @@ export default function LectureAccessSection({
     }));
   }, [courseLessons]);
 
-  // Set default lesson when course changes
+  // Clear lesson selection only if the chosen lesson is no longer in courseLessons
   useEffect(() => {
-    if (courseLessons.length > 0) {
-      const exists = courseLessons.some((l) => l.id === selectedLessonId);
-      if (!exists) {
-        setSelectedLessonId(courseLessons[0].id);
-      }
-    } else {
+    if (selectedLessonId && !courseLessons.some((l) => l.id === selectedLessonId)) {
       setSelectedLessonId('');
     }
   }, [courseLessons, selectedLessonId]);
@@ -427,14 +417,14 @@ export default function LectureAccessSection({
         </div>
 
         {/* Unified Selectors & Cohort Action Menu in a Single Row */}
-        <div className="flex items-center gap-2.5 flex-nowrap pt-1">
+        <div className="flex items-center gap-2.5 flex-wrap xl:flex-nowrap pt-1">
           {/* Academic Year Dropdown */}
           <MinimalDropdown
             value={selectedAcademicYear}
             onChange={setSelectedAcademicYear}
             options={academicYearOptions}
-            placeholder="Academic Year"
-            className="w-28 shrink-0"
+            placeholder="Select Year"
+            className="w-32 shrink-0"
             menuWidth="w-36"
             title="Filter by Academic Year"
           />
@@ -444,8 +434,8 @@ export default function LectureAccessSection({
             value={selectedPathwayId}
             onChange={setSelectedPathwayId}
             options={pathwayOptions}
-            placeholder="All Programs"
-            className="w-36 shrink-0"
+            placeholder="Select Program"
+            className="w-40 shrink-0"
             menuWidth="w-52"
             title="Filter by Academic Pathway / Program"
           />
@@ -455,7 +445,7 @@ export default function LectureAccessSection({
             value={selectedCourseId}
             onChange={setSelectedCourseId}
             options={courseOptions}
-            placeholder={selectedAcademicYear !== 'all' ? `No courses for ${selectedAcademicYear}` : 'No courses'}
+            placeholder={courseOptions.length === 0 ? 'No courses' : 'Select Course'}
             disabled={courseOptions.length === 0}
             className="w-44 shrink-0"
             menuWidth="w-64"
@@ -467,9 +457,9 @@ export default function LectureAccessSection({
             value={selectedLessonId}
             onChange={setSelectedLessonId}
             options={lessonOptions}
-            placeholder="No lessons"
-            disabled={lessonOptions.length === 0}
-            className="flex-1 min-w-[220px] max-w-[360px]"
+            placeholder={!selectedCourseId ? 'Select Lesson' : lessonOptions.length === 0 ? 'No lessons' : 'Select Lesson'}
+            disabled={!selectedCourseId || lessonOptions.length === 0}
+            className="flex-1 min-w-[200px] max-w-[340px]"
             menuWidth="w-80"
             title="Select Target Lecture / Video"
           />
@@ -478,8 +468,10 @@ export default function LectureAccessSection({
           <div className={`relative shrink-0 ${isCohortMenuOpen ? 'z-50' : 'z-20'}`} ref={cohortMenuRef}>
             <button
               type="button"
+              disabled={!selectedLessonId}
               onClick={() => setIsCohortMenuOpen((prev) => !prev)}
-              className={`h-9 px-3 py-2 text-xs font-semibold rounded-xl border border-sand-200 bg-sand-50/70 hover:bg-sand-100/70 text-ink-800 flex items-center gap-1.5 transition-all cursor-pointer select-none ${
+              title={!selectedLessonId ? 'Select a course and lesson first' : 'Apply bulk permission to all students'}
+              className={`h-9 px-3 py-2 text-xs font-semibold rounded-xl border border-sand-200 bg-sand-50/70 hover:bg-sand-100/70 text-ink-800 flex items-center gap-1.5 transition-all cursor-pointer select-none disabled:opacity-45 disabled:cursor-not-allowed ${
                 isCohortMenuOpen ? 'ring-2 ring-primary-500/15 border-sand-300 bg-white shadow-2xs' : ''
               }`}
             >
@@ -592,7 +584,13 @@ export default function LectureAccessSection({
             </tr>
           </thead>
           <tbody className="divide-y divide-sand-100">
-            {accessPg.paginatedItems.length > 0 ? (
+            {!selectedCourseId || !selectedLessonId ? (
+              <tr>
+                <td colSpan="4" className="py-12 text-center text-ink-500 text-xs">
+                  Select a <strong>Course</strong> and <strong>Lesson</strong> above to view and manage student lecture permissions.
+                </td>
+              </tr>
+            ) : accessPg.paginatedItems.length > 0 ? (
               accessPg.paginatedItems.map((std) => {
                 const override = overridesMap[std.id];
                 const currentStatus = override?.status || 'default';
