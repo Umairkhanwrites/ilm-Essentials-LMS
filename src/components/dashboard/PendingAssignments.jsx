@@ -286,7 +286,7 @@ export default function PendingAssignments({ isOpen, onClose }) {
                           type="url"
                           value={attachmentLink}
                           onChange={(e) => setAttachmentLink(e.target.value)}
-                          placeholder="https://docs.google.com/..."
+                          placeholder=""
                           className="w-full rounded-xl border border-sand-300 pl-9 pr-3.5 py-2 text-sm text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-600/30 focus:border-primary-700"
                         />
                       </div>

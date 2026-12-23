@@ -1132,7 +1132,7 @@ export default function BillingDrawer({
                               type="text"
                               value={transactionRef}
                               onChange={(e) => setTransactionRef(e.target.value)}
-                              placeholder="TRX-123456"
+                              placeholder=""
                               className="w-full px-2.5 py-1.5 text-xs border border-sand-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
                             />
                           </div>
@@ -1302,7 +1302,7 @@ export default function BillingDrawer({
                               type="text"
                               value={transactionRef}
                               onChange={(e) => setTransactionRef(e.target.value)}
-                              placeholder="TRX-123456"
+                              placeholder=""
                               className="w-full px-2.5 py-1.5 text-xs border border-sand-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
                             />
                           </div>

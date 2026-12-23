@@ -192,7 +192,7 @@ export default function FeeDiscountModal({ feeRecord, isOpen, onClose, onSave })
                   max={discountType === 'percentage' ? 100 : baseFee}
                   value={discountValue}
                   onChange={(e) => setDiscountValue(e.target.value)}
-                  placeholder={discountType === 'fixed' ? '5000' : '20'}
+                  placeholder=""
                   className="w-full pl-12 pr-4 py-2.5 text-xs font-semibold border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                   required
                 />

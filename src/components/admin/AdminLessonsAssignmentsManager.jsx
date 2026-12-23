@@ -1101,7 +1101,7 @@ export default function AdminLessonsAssignmentsManager({
                     type="url"
                     value={formState.videoUrl}
                     onChange={(e) => handleVideoUrlChange(e.target.value)}
-                    placeholder="https://iframe.mediadelivery.net/embed/..."
+                    placeholder=""
                     className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm"
                   />
                 </div>
@@ -1871,7 +1871,7 @@ export default function AdminLessonsAssignmentsManager({
                               [sub.id]: { ...draft, grade: e.target.value },
                             }))
                           }
-                          placeholder={`Grade (e.g. 90/${reviewingAssignment.max_points})`}
+                          placeholder={`Grade / ${reviewingAssignment.max_points}`}
                           className="rounded-lg border border-sand-300 bg-white px-2.5 py-1.5 text-xs"
                         />
                         <input

@@ -336,7 +336,7 @@ export default function AttendanceTab({ courseId, courseTitle, student }) {
                   required
                   value={reviewReason}
                   onChange={(e) => setReviewReason(e.target.value)}
-                  placeholder="Explain why you were marked absent or late (e.g. joined via alternate device)..."
+                  placeholder="Explain why you were marked absent or late..."
                   className="w-full rounded-lg border border-sand-300 p-2.5 text-xs text-ink-900 placeholder:text-ink-400 focus:outline-none focus:border-primary-700 transition-colors resize-none"
                 />
 

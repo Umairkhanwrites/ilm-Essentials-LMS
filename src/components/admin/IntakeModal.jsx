@@ -868,7 +868,7 @@ export default function IntakeModal({
                     min={0}
                     value={tuitionFee}
                     onChange={(e) => setTuitionFee(e.target.value)}
-                    placeholder="30000"
+                    placeholder=""
                     className="w-full px-3 py-2 rounded-xl border border-sand-300 text-xs bg-white text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                   />
                 </div>

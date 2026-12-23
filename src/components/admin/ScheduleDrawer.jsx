@@ -706,7 +706,7 @@ export default function ScheduleDrawer({
                       required
                       value={formData.meetLink}
                       onChange={(e) => setFormData({ ...formData, meetLink: e.target.value })}
-                      placeholder="https://meet.google.com/cbh-ywhg-upu"
+                      placeholder=""
                       className="flex-1 px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     />
                     <button

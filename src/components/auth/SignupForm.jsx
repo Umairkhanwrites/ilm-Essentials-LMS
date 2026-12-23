@@ -184,7 +184,7 @@ export function SignupForm() {
             type="text"
             value={formData.name}
             onChange={(e) => handleChange('name', e.target.value)}
-            placeholder="e.g. Zaid Haris"
+            placeholder=""
             className={`w-full pl-9 pr-3 py-2.5 rounded-xl border bg-white text-ink-900 placeholder:text-ink-400 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/30 ${
               errors.name ? 'border-red-400' : 'border-sand-200 hover:border-sand-300'
             }`}
@@ -205,7 +205,7 @@ export function SignupForm() {
               type="email"
               value={formData.email}
               onChange={(e) => handleChange('email', e.target.value)}
-              placeholder="candidate@example.com"
+              placeholder=""
               className={`w-full pl-9 pr-3 py-2.5 rounded-xl border bg-white text-ink-900 placeholder:text-ink-400 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/30 ${
                 errors.email ? 'border-red-400' : 'border-sand-200 hover:border-sand-300'
               }`}
@@ -224,7 +224,7 @@ export function SignupForm() {
               type="tel"
               value={formData.phone}
               onChange={(e) => handleChange('phone', e.target.value)}
-              placeholder="+92 300 1234567"
+              placeholder=""
               className={`w-full pl-9 pr-3 py-2.5 rounded-xl border bg-white text-ink-900 placeholder:text-ink-400 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/30 ${
                 errors.phone ? 'border-red-400' : 'border-sand-200 hover:border-sand-300'
               }`}

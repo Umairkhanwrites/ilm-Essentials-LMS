@@ -1823,7 +1823,7 @@ export default function CreateCourse() {
                             type="url"
                             value={formData.meetingLink}
                             onChange={(e) => updateFormField('meetingLink', e.target.value)}
-                            placeholder="https://meet.google.com/abc-defg-hij or Zoom meeting link"
+                            placeholder=""
                             className="w-full pl-9 pr-24 py-2.5 border border-sand-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                           />
                           {formData.meetingLink && (
@@ -1986,7 +1986,7 @@ export default function CreateCourse() {
                             type="text"
                             value={formData.fee}
                             onChange={(e) => updateFormField('fee', e.target.value.replace(/[^0-9,]/g, ''))}
-                            placeholder="12,000"
+                            placeholder=""
                             className="w-full pl-14 pr-4 py-3 border border-sand-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                           />
                         </div>
@@ -2007,7 +2007,7 @@ export default function CreateCourse() {
                           type="number"
                           value={formData.capacity}
                           onChange={(e) => updateFormField('capacity', e.target.value)}
-                          placeholder="100"
+                          placeholder=""
                           className="w-full pl-11 pr-4 py-3 border border-sand-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                         />
                       </div>
@@ -2308,7 +2308,7 @@ export default function CreateCourse() {
                                                 type="url"
                                                 value={lesson.meetingLink || ''}
                                                 onChange={(e) => handleLessonFieldChange(modIdx, lesIdx, 'meetingLink', e.target.value)}
-                                                placeholder={formData.meetingLink || 'https://meet.google.com/...'}
+                                                placeholder={formData.meetingLink || ''}
                                                 className="w-full px-2.5 py-1.5 border border-emerald-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
                                               />
                                             </div>
@@ -2344,7 +2344,7 @@ export default function CreateCourse() {
                                               onChange={(e) =>
                                                 handleLessonFieldChange(modIdx, lesIdx, 'videoUrl', e.target.value)
                                               }
-                                              placeholder="Paste Bunny.net iframe code or https://player.mediadelivery.net/play/800132/..."
+                                              placeholder=""
                                               className="w-full px-3 py-2 border border-sand-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                                             />
                                             <div className="flex items-center justify-between text-[11px] text-ink-500 mt-1">
@@ -3155,7 +3155,7 @@ export default function CreateCourse() {
                               downloadUrl: e.target.value,
                             })
                           }
-                          placeholder="https://drive.google.com/... or https://..."
+                          placeholder=""
                           className="w-full pl-9 pr-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                         />
                       </div>
@@ -3326,7 +3326,7 @@ export default function CreateCourse() {
                                 semesterFee: Number(e.target.value) || 0,
                               })
                             }
-                            placeholder="30000"
+                            placeholder=""
                             className="w-28 pl-10 pr-2.5 py-1 text-right text-xs font-bold border border-sand-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20 font-mono"
                           />
                         </div>

@@ -500,7 +500,7 @@ export default function AdminAssignmentsManager({ courses = [], adminName = 'Fac
                               [sub.id]: { ...draft, grade: e.target.value },
                             }))
                           }
-                          placeholder={`Grade (e.g. 90/${reviewingAssignment.max_points})`}
+                          placeholder={`Grade / ${reviewingAssignment.max_points}`}
                           className="rounded-lg border border-sand-300 bg-white px-2.5 py-1.5 text-xs"
                         />
                         <input

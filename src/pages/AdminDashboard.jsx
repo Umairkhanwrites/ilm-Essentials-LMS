@@ -8526,7 +8526,7 @@ export default function AdminDashboard() {
                       required
                       value={instructorFormData.email}
                       onChange={(e) => setInstructorFormData({ ...instructorFormData, email: e.target.value })}
-                      placeholder="scholar@ilmessentials.pk"
+                      placeholder=""
                       className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     />
                   </div>
@@ -8602,7 +8602,7 @@ export default function AdminDashboard() {
                       type="url"
                       value={instructorFormData.avatar}
                       onChange={(e) => setInstructorFormData({ ...instructorFormData, avatar: e.target.value })}
-                      placeholder="https://images.unsplash.com/..."
+                      placeholder=""
                       className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     />
                   </div>
@@ -8757,7 +8757,7 @@ export default function AdminDashboard() {
                               semesterFee: Number(e.target.value) || 0,
                             })
                           }
-                          placeholder="30000"
+                          placeholder=""
                           className="w-28 pl-10 pr-2.5 py-1 text-right text-xs font-bold border border-sand-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20 font-mono"
                         />
                       </div>
@@ -8950,7 +8950,7 @@ export default function AdminDashboard() {
                     type="text"
                     value={libraryFormData.downloadUrl}
                     onChange={(e) => setLibraryFormData({ ...libraryFormData, downloadUrl: e.target.value })}
-                    placeholder="catalog/book.pdf or https://archive.org/..."
+                    placeholder=""
                     className="w-full px-3 py-2 border border-sand-300 rounded-xl bg-white text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                   />
                 </div>
@@ -8961,7 +8961,7 @@ export default function AdminDashboard() {
                     type="url"
                     value={libraryFormData.externalUrl}
                     onChange={(e) => setLibraryFormData({ ...libraryFormData, externalUrl: e.target.value })}
-                    placeholder="https://sunnah.com/... or web reader link"
+                    placeholder=""
                     className="w-full px-3 py-2 border border-sand-300 rounded-xl bg-white text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                   />
                 </div>
@@ -9934,7 +9934,7 @@ export default function AdminDashboard() {
                           required
                           value={singleAmount}
                           onChange={(e) => setSingleAmount(Number(e.target.value))}
-                          placeholder="15000"
+                          placeholder=""
                           className="w-full px-3 py-2 rounded-xl border border-sand-200 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/20 font-mono font-bold"
                         />
                       </div>
