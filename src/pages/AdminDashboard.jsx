@@ -1906,44 +1906,72 @@ export default function AdminDashboard() {
   const [isPathwayModalOpen, setIsPathwayModalOpen] = useState(false);
   const [editingPathway, setEditingPathway] = useState(null);
 
-  // Academic Year Segregation State & Helper
-  const [activePathwayYear, setActivePathwayYear] = useState(() => new Date().getFullYear());
+  // Academic Year Segregation State & Helper (capped at currentYear + 1; no free-form prompt)
+  const currentCalendarYear = new Date().getFullYear();
+  const nextAllowedYear = currentCalendarYear + 1;
+  const [activePathwayYear, setActivePathwayYear] = useState(() => currentCalendarYear);
 
-  const [customYears, setCustomYears] = useState(() => {
+  const [plannedNextYear, setPlannedNextYear] = useState(() => {
     try {
-      const stored = localStorage.getItem('ilm_academic_years');
-      return stored ? JSON.parse(stored) : [2026, 2027];
+      const stored = localStorage.getItem('ilm_planned_next_year');
+      const parsed = stored ? parseInt(stored, 10) : null;
+      return parsed === nextAllowedYear ? parsed : null;
     } catch {
-      return [2026, 2027];
+      return null;
     }
   });
 
   const pathwayCalendarYears = useMemo(() => {
-    const yearsSet = new Set(customYears);
-    const currentYear = new Date().getFullYear();
-    yearsSet.add(2026);
-    yearsSet.add(2027);
-    if (currentYear > 2027) yearsSet.add(currentYear);
+    const yearsSet = new Set([currentCalendarYear]);
+    if (plannedNextYear === nextAllowedYear) {
+      yearsSet.add(nextAllowedYear);
+    }
+    (pathways || []).forEach((p) => {
+      const y = Number(p.academicYear || p.academic_year);
+      if (y && y >= 2020 && y <= nextAllowedYear) yearsSet.add(y);
+    });
     (courses || []).forEach((c) => {
-      const y = c.academic_year || c.year || (c.startDate ? new Date(c.startDate).getFullYear() : null);
-      if (y && y >= 2020 && y <= 2035) yearsSet.add(Number(y));
+      const y = Number(c.academic_year || c.year || (c.startDate ? new Date(c.startDate).getFullYear() : 0));
+      if (y && y >= 2020 && y <= nextAllowedYear) yearsSet.add(y);
     });
     return Array.from(yearsSet).sort((a, b) => a - b);
-  }, [customYears, courses]);
+  }, [currentCalendarYear, nextAllowedYear, plannedNextYear, pathways, courses]);
 
-  const handleAddNewAcademicYear = () => {
-    const nextYear = Math.max(...pathwayCalendarYears, 2027) + 1;
-    const yearStr = prompt('Enter new Academic Year:', String(nextYear));
-    if (yearStr) {
-      const parsed = parseInt(yearStr, 10);
-      if (!isNaN(parsed) && parsed >= 2020 && parsed <= 2040) {
-        const updated = Array.from(new Set([...pathwayCalendarYears, parsed])).sort((a, b) => a - b);
-        setCustomYears(updated);
-        try {
-          localStorage.setItem('ilm_academic_years', JSON.stringify(updated));
-        } catch {}
-        setActivePathwayYear(parsed);
-      }
+  const canAddNextYear = !pathwayCalendarYears.includes(nextAllowedYear);
+
+  const isRemovableFutureYear = (yr) => {
+    if (yr !== nextAllowedYear) return false;
+    const hasPathways = (pathways || []).some(
+      (p) => Number(p.academicYear || p.academic_year || 2026) === yr
+    );
+    const hasCourses = (courses || []).some((c) => matchesCourseYear(c, yr));
+    return !hasPathways && !hasCourses;
+  };
+
+  const handleAddNextAcademicYear = (targetTab = 'pathways') => {
+    if (!canAddNextYear) return;
+    setPlannedNextYear(nextAllowedYear);
+    try {
+      localStorage.setItem('ilm_planned_next_year', String(nextAllowedYear));
+    } catch {}
+    if (targetTab === 'courses') {
+      setCourseYearFilter(nextAllowedYear);
+      setCourseCategoryFilter('all');
+    } else {
+      setActivePathwayYear(nextAllowedYear);
+    }
+  };
+
+  const handleRemoveEmptyFutureYear = (yr) => {
+    if (!isRemovableFutureYear(yr)) return;
+    setPlannedNextYear(null);
+    try {
+      localStorage.removeItem('ilm_planned_next_year');
+    } catch {}
+    if (activePathwayYear === yr) setActivePathwayYear(currentCalendarYear);
+    if (String(courseYearFilter) === String(yr)) {
+      setCourseYearFilter(currentCalendarYear);
+      setCourseCategoryFilter('all');
     }
   };
 
@@ -3316,30 +3344,52 @@ export default function AdminDashboard() {
                       </button>
                       {pathwayCalendarYears.map((yr) => {
                         const isSelected = String(courseYearFilter) === String(yr);
+                        const removable = isRemovableFutureYear(yr);
                         return (
-                          <button
+                          <div
                             key={yr}
-                            type="button"
-                            onClick={() => setCourseYearFilter(yr)}
-                            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+                            className={`inline-flex items-center rounded-xl text-xs font-bold transition-all ${
                               isSelected
                                 ? 'bg-primary-950 text-white shadow-xs'
                                 : 'bg-sand-100/90 text-ink-700 hover:bg-sand-200/80 hover:text-ink-900'
                             }`}
                           >
-                            <span>{yr}</span>
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCourseYearFilter(yr);
+                                setCourseCategoryFilter('all');
+                              }}
+                              className={`py-1.5 cursor-pointer ${removable ? 'pl-3.5 pr-1.5' : 'px-3.5'}`}
+                            >
+                              {yr}
+                            </button>
+                            {removable && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveEmptyFutureYear(yr)}
+                                title={`Remove empty ${yr} year`}
+                                className={`pr-2 pl-0.5 py-1.5 cursor-pointer opacity-70 hover:opacity-100 ${
+                                  isSelected ? 'text-white' : 'text-ink-500 hover:text-red-700'
+                                }`}
+                              >
+                                <X size={11} />
+                              </button>
+                            )}
+                          </div>
                         );
                       })}
-                      <button
-                        type="button"
-                        onClick={handleAddNewAcademicYear}
-                        className="px-2.5 py-1.5 rounded-xl text-xs font-bold border border-dashed border-sand-300 hover:border-primary-600 text-ink-600 hover:text-primary-950 hover:bg-sand-50 transition-all flex items-center gap-1 cursor-pointer"
-                        title="Add new academic year"
-                      >
-                        <Plus size={12} />
-                        <span>Add Year</span>
-                      </button>
+                      {canAddNextYear && (
+                        <button
+                          type="button"
+                          onClick={() => handleAddNextAcademicYear('courses')}
+                          className="px-2.5 py-1.5 rounded-xl text-xs font-bold border border-dashed border-sand-300 hover:border-primary-600 text-ink-600 hover:text-primary-950 hover:bg-sand-50 transition-all flex items-center gap-1 cursor-pointer"
+                          title={`Plan next academic year (${nextAllowedYear})`}
+                        >
+                          <Plus size={12} />
+                          <span>Add {nextAllowedYear}</span>
+                        </button>
+                      )}
                     </div>
                     <div className="text-xs text-ink-500 font-medium">
                       Curriculum for{' '}
@@ -3635,30 +3685,49 @@ export default function AdminDashboard() {
                   </span>
                   {pathwayCalendarYears.map((yr) => {
                     const isSelected = activePathwayYear === yr;
+                    const removable = isRemovableFutureYear(yr);
                     return (
-                      <button
+                      <div
                         key={yr}
-                        type="button"
-                        onClick={() => setActivePathwayYear(yr)}
-                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+                        className={`inline-flex items-center rounded-xl text-xs font-bold transition-all ${
                           isSelected
                             ? 'bg-primary-950 text-white shadow-xs'
                             : 'bg-sand-100/90 text-ink-700 hover:bg-sand-200/80 hover:text-ink-900'
                         }`}
                       >
-                        <span>{yr}</span>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => setActivePathwayYear(yr)}
+                          className={`py-1.5 cursor-pointer ${removable ? 'pl-3.5 pr-1.5' : 'px-3.5'}`}
+                        >
+                          {yr}
+                        </button>
+                        {removable && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveEmptyFutureYear(yr)}
+                            title={`Remove empty ${yr} year`}
+                            className={`pr-2 pl-0.5 py-1.5 cursor-pointer opacity-70 hover:opacity-100 ${
+                              isSelected ? 'text-white' : 'text-ink-500 hover:text-red-700'
+                            }`}
+                          >
+                            <X size={11} />
+                          </button>
+                        )}
+                      </div>
                     );
                   })}
-                  <button
-                    type="button"
-                    onClick={handleAddNewAcademicYear}
-                    className="px-2.5 py-1.5 rounded-xl text-xs font-bold border border-dashed border-sand-300 hover:border-primary-600 text-ink-600 hover:text-primary-950 hover:bg-sand-50 transition-all flex items-center gap-1 cursor-pointer"
-                    title="Add new academic year"
-                  >
-                    <Plus size={12} />
-                    <span>Add Year</span>
-                  </button>
+                  {canAddNextYear && (
+                    <button
+                      type="button"
+                      onClick={() => handleAddNextAcademicYear('pathways')}
+                      className="px-2.5 py-1.5 rounded-xl text-xs font-bold border border-dashed border-sand-300 hover:border-primary-600 text-ink-600 hover:text-primary-950 hover:bg-sand-50 transition-all flex items-center gap-1 cursor-pointer"
+                      title={`Plan next academic year (${nextAllowedYear})`}
+                    >
+                      <Plus size={12} />
+                      <span>Add {nextAllowedYear}</span>
+                    </button>
+                  )}
                 </div>
                 <div className="text-xs text-ink-500 font-medium">
                   Curriculum & Pathways for <strong className="text-ink-900">{activePathwayYear}</strong>
