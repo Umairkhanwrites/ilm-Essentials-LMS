@@ -16,6 +16,7 @@ import PaginationBar, { usePagination } from './PaginationBar';
 import {
   fetchAdminActivityLogs,
   revertAdminActivitySupabase,
+  checkRevertSafetySupabase,
 } from '../../services/activityHistory';
 
 const CATEGORY_OPTIONS = [
@@ -66,11 +67,12 @@ export default function AdminHistoryTab({ onAfterRevert }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [toast, setToast] = useState(null);
 
-  // Revert confirmation modal state
+  // Revert confirmation modal state + live pre-revert safety check
   const [confirmLog, setConfirmLog] = useState(null);
   const [bulkRevertMode, setBulkRevertMode] = useState('enrollments_only');
   const [reverting, setReverting] = useState(false);
   const [revertError, setRevertError] = useState('');
+  const [safetyCheck, setSafetyCheck] = useState(null); // { loading, status, reasons, newerLogs }
 
   const loadLogs = useCallback(async () => {
     setLoading(true);
@@ -100,10 +102,13 @@ export default function AdminHistoryTab({ onAfterRevert }) {
 
   const pg = usePagination(filteredLogs, 20, `${categoryFilter}|${searchQuery}`);
 
-  const openRevertModal = (log) => {
+  const openRevertModal = async (log) => {
     setConfirmLog(log);
     setBulkRevertMode('enrollments_only');
     setRevertError('');
+    setSafetyCheck({ loading: true, status: null, reasons: [], newerLogs: [] });
+    const result = await checkRevertSafetySupabase(log);
+    setSafetyCheck({ loading: false, ...result });
   };
 
   const handleConfirmRevert = async () => {
@@ -415,6 +420,51 @@ export default function AdminHistoryTab({ onAfterRevert }) {
                 </div>
               )}
 
+              {/* Live Pre-Revert Safety & Conflict Check */}
+              {safetyCheck?.loading ? (
+                <div className="p-3 rounded-xl bg-sand-50 border border-sand-200 text-ink-600 flex items-center gap-2">
+                  <Loader2 size={14} className="animate-spin text-primary-700 shrink-0" />
+                  <span>Checking database dependencies &amp; newer conflicts...</span>
+                </div>
+              ) : safetyCheck?.status === 'blocked' ? (
+                <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-900 space-y-1.5">
+                  <div className="font-bold flex items-center gap-1.5 text-red-800">
+                    <AlertTriangle size={14} className="shrink-0" />
+                    <span>Cannot Revert — Dependency Missing or Conflict</span>
+                  </div>
+                  <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-red-800">
+                    {(safetyCheck.reasons || []).map((r, i) => (
+                      <li key={i}>{r}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : safetyCheck?.status === 'warning' ? (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 space-y-2">
+                  <div className="font-bold flex items-center gap-1.5 text-amber-900">
+                    <AlertTriangle size={14} className="shrink-0 text-amber-700" />
+                    <span>Newer Changes Detected</span>
+                  </div>
+                  <p className="text-[11px] text-amber-900">{safetyCheck.reasons?.[0]}</p>
+                  {Array.isArray(safetyCheck.newerLogs) && safetyCheck.newerLogs.length > 0 && (
+                    <ul className="text-[11px] bg-white/80 rounded-lg p-2 border border-amber-200/80 space-y-1 max-h-28 overflow-y-auto">
+                      {safetyCheck.newerLogs.map((nl) => (
+                        <li key={nl.id} className="flex items-start justify-between gap-2">
+                          <span className="font-medium text-ink-800">{nl.summary}</span>
+                          <span className="text-[10px] text-ink-400 whitespace-nowrap">
+                            {formatTimestamp(nl.created_at)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ) : safetyCheck?.status === 'safe' ? (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-start gap-2">
+                  <CheckCircle2 size={14} className="shrink-0 mt-0.5 text-emerald-700" />
+                  <span>{safetyCheck.reasons?.[0]}</span>
+                </div>
+              ) : null}
+
               {revertError && (
                 <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 flex items-center gap-2">
                   <AlertTriangle size={14} className="shrink-0" />
@@ -433,12 +483,16 @@ export default function AdminHistoryTab({ onAfterRevert }) {
                 </button>
                 <button
                   type="button"
-                  disabled={reverting}
+                  disabled={reverting || safetyCheck?.loading || safetyCheck?.status === 'blocked'}
                   onClick={handleConfirmRevert}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white font-bold shadow-xs cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-700 hover:bg-red-800 disabled:opacity-40 text-white font-bold shadow-xs cursor-pointer"
                 >
                   {reverting ? <Loader2 size={13} className="animate-spin" /> : <RotateCcw size={13} />}
-                  {reverting ? 'Reverting...' : 'Yes, Revert Action'}
+                  {reverting
+                    ? 'Reverting...'
+                    : safetyCheck?.status === 'warning'
+                    ? 'Revert Anyway'
+                    : 'Yes, Revert Action'}
                 </button>
               </div>
             </div>

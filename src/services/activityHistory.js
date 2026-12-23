@@ -737,3 +737,197 @@ export async function revertAdminActivitySupabase(logRow, options = {}) {
     isRevertingNow = false;
   }
 }
+
+/**
+ * Pre-Revert Safety & Conflict Check (Dry-Run)
+ * Verifies required parent/target records exist and checks if newer conflicting
+ * actions occurred on the same entity after this log entry.
+ * Returns: { status: 'safe' | 'warning' | 'blocked', reasons: string[], newerLogs: Array }
+ */
+export async function checkRevertSafetySupabase(logRow) {
+  if (!isSupabaseConfigured || !logRow) {
+    return { status: 'blocked', reasons: ['Invalid history entry.'], newerLogs: [] };
+  }
+  if (!logRow.is_reversible) {
+    return { status: 'blocked', reasons: ['This action is marked as non-reversible.'], newerLogs: [] };
+  }
+  if (logRow.reverted_at) {
+    return { status: 'blocked', reasons: ['This action has already been reverted.'], newerLogs: [] };
+  }
+
+  const blockedReasons = [];
+  const warningReasons = [];
+  let newerLogs = [];
+
+  const { entity_type: entityType, action_type: actionType, entity_id: entityId } = logRow;
+  const before = logRow.before_snapshot;
+  const after = logRow.after_snapshot;
+
+  const rowExists = async (table, col, val) => {
+    if (!val) return false;
+    const { data, error } = await supabase.from(table).select(col).eq(col, val).maybeSingle();
+    return !error && Boolean(data);
+  };
+
+  try {
+    // 1. Check for required parent / target records
+    if (entityType === 'lesson') {
+      if (actionType === 'delete' || actionType === 'update') {
+        const modId = before?.lesson?.module_id;
+        const crsId = before?.module?.course_id || before?.course_id;
+        if (crsId && !(await rowExists('courses', 'id', crsId))) {
+          blockedReasons.push(
+            'Cannot restore this lesson because its parent course no longer exists. Restore the deleted course from History first.'
+          );
+        } else if (modId && !(await rowExists('modules', 'id', modId)) && !before?.module) {
+          blockedReasons.push(
+            'Cannot restore this lesson because its parent module no longer exists. Restore the parent course first.'
+          );
+        }
+      } else if (actionType === 'create') {
+        const targetId = entityId || after?.lesson?.id || after?.id;
+        if (targetId && !(await rowExists('lessons', 'id', targetId))) {
+          blockedReasons.push('This lesson has already been deleted, so there is nothing left to undo.');
+        }
+      }
+    } else if (entityType === 'assignment') {
+      if (actionType === 'delete') {
+        if (before?.course_id && !(await rowExists('courses', 'id', before.course_id))) {
+          blockedReasons.push(
+            'Cannot restore this assignment because its parent course was deleted. Restore the course from History first.'
+          );
+        }
+      } else if (actionType === 'create' || actionType === 'update') {
+        const targetId = entityId || after?.id || before?.id;
+        if (targetId && !(await rowExists('assignments', 'id', targetId))) {
+          blockedReasons.push('This assignment no longer exists.');
+        }
+      }
+    } else if (entityType === 'handout') {
+      if (actionType === 'delete') {
+        if (before?.course_id && !(await rowExists('courses', 'id', before.course_id))) {
+          blockedReasons.push(
+            'Cannot restore this handout because its parent course was deleted. Restore the course from History first.'
+          );
+        } else if (before?.lesson_id && !(await rowExists('lessons', 'id', before.lesson_id))) {
+          blockedReasons.push(
+            'Cannot restore this handout because its parent lesson was deleted. Restore the lesson from History first.'
+          );
+        }
+      } else if (actionType === 'create') {
+        const targetId = entityId || after?.id;
+        if (targetId && !(await rowExists('lesson_resources', 'id', targetId))) {
+          blockedReasons.push('This handout has already been deleted.');
+        }
+      }
+    } else if (entityType === 'enrollment') {
+      if (actionType === 'unenroll' && before) {
+        const hasStudent = await rowExists('students', 'id', before.student_id);
+        const hasCourse = await rowExists('courses', 'id', before.course_id);
+        if (!hasStudent) {
+          blockedReasons.push(
+            'Cannot restore this enrollment because the student account no longer exists. Restore the student first.'
+          );
+        }
+        if (!hasCourse) {
+          blockedReasons.push(
+            'Cannot restore this enrollment because the course no longer exists. Restore the course first.'
+          );
+        }
+      } else if (actionType === 'update' && before?.id) {
+        if (!(await rowExists('enrollments', 'id', before.id))) {
+          blockedReasons.push('This enrollment record no longer exists (the student may have been unenrolled).');
+        }
+      }
+    } else if (entityType === 'student') {
+      if (actionType === 'video_restriction' && before?.id) {
+        if (!(await rowExists('students', 'id', before.id))) {
+          blockedReasons.push('This student account no longer exists. Restore the deleted student first if needed.');
+        }
+      } else if (actionType === 'delete' && before?.student?.email) {
+        if (await rowExists('students', 'email', before.student.email)) {
+          blockedReasons.push(
+            `An active student account with email "${before.student.email}" already exists.`
+          );
+        }
+      }
+    } else if (entityType === 'course') {
+      if (actionType === 'create' || actionType === 'update') {
+        const targetId = entityId || after?.id || before?.course?.id || before?.id;
+        if (targetId && !(await rowExists('courses', 'id', targetId))) {
+          blockedReasons.push('This course no longer exists (it was deleted later).');
+        }
+      } else if (actionType === 'delete') {
+        const targetId = before?.course?.id || entityId;
+        if (targetId && (await rowExists('courses', 'id', targetId))) {
+          blockedReasons.push('This course already exists (it may have already been restored).');
+        }
+      }
+    } else if (entityType === 'pathway') {
+      if (actionType === 'create' || actionType === 'update') {
+        const targetId = entityId || after?.id || before?.id;
+        if (targetId && !(await rowExists('pathways', 'id', targetId))) {
+          blockedReasons.push('This academic pathway no longer exists.');
+        }
+      }
+    } else if (entityType === 'bulk_students' && actionType === 'bulk_import') {
+      const enrIds = Array.isArray(after?.created_enrollment_ids) ? after.created_enrollment_ids : [];
+      const stdIds = Array.isArray(after?.created_student_ids) ? after.created_student_ids : [];
+      let remainingEnr = 0;
+      let remainingStd = 0;
+      if (enrIds.length > 0) {
+        const { count } = await supabase
+          .from('enrollments')
+          .select('id', { count: 'exact', head: true })
+          .in('id', enrIds);
+        remainingEnr = count || 0;
+      }
+      if (stdIds.length > 0) {
+        const { count } = await supabase
+          .from('students')
+          .select('id', { count: 'exact', head: true })
+          .in('id', stdIds);
+        remainingStd = count || 0;
+      }
+      if (remainingEnr === 0 && remainingStd === 0) {
+        blockedReasons.push('All students and enrollments from this bulk upload have already been removed.');
+      }
+    }
+
+    // 2. Check for newer non-reverted actions on the same entity (conflict warning)
+    if (blockedReasons.length === 0 && entityType && entityId && logRow.created_at) {
+      const { data: later } = await supabase
+        .from('admin_activity_logs')
+        .select('id, summary, action_type, actor_name, created_at')
+        .eq('entity_type', entityType)
+        .eq('entity_id', String(entityId))
+        .neq('id', logRow.id)
+        .neq('action_type', 'revert')
+        .is('reverted_at', null)
+        .gt('created_at', logRow.created_at)
+        .order('created_at', { ascending: false })
+        .limit(5);
+
+      if (Array.isArray(later) && later.length > 0) {
+        newerLogs = later;
+        warningReasons.push(
+          `${later.length} newer action${later.length === 1 ? ' was' : 's were'} performed on this item after this event. Reverting may overwrite those later changes.`
+        );
+      }
+    }
+  } catch (err) {
+    console.warn('Pre-revert safety check note:', err?.message || err);
+  }
+
+  if (blockedReasons.length > 0) {
+    return { status: 'blocked', reasons: blockedReasons, newerLogs };
+  }
+  if (warningReasons.length > 0) {
+    return { status: 'warning', reasons: warningReasons, newerLogs };
+  }
+  return {
+    status: 'safe',
+    reasons: ['All required records are intact and no newer conflicting actions were detected.'],
+    newerLogs: [],
+  };
+}
