@@ -255,6 +255,7 @@ export default function BulkUploadStudentsModal({
   pathways = [],
   courses = [],
   batches = [],
+  academicYears = [],
   onEnrollStudent,
   onComplete,
 }) {
@@ -271,6 +272,7 @@ export default function BulkUploadStudentsModal({
 
   // Optional auto-enrollment settings (all unselected by default)
   const [autoEnroll, setAutoEnroll] = useState(true);
+  const [selectedYear, setSelectedYear] = useState('');
   const [selectedPathwayId, setSelectedPathwayId] = useState('');
   const [selectedSemester, setSelectedSemester] = useState('');
   const [selectedCohortId, setSelectedCohortId] = useState('');
@@ -293,6 +295,7 @@ export default function BulkUploadStudentsModal({
     setImportSummary(null);
     setProgress({ done: 0, total: 0 });
     setIsImporting(false);
+    setSelectedYear('');
     setSelectedPathwayId('');
     setSelectedCohortId('');
     setSelectedSemester('');
@@ -330,15 +333,50 @@ export default function BulkUploadStudentsModal({
     );
   }, [activePathwayObj, selectedPathwayId]);
 
+  const availableYears = useMemo(() => {
+    const yrs = new Set();
+    (academicYears || []).forEach((y) => {
+      const n = Number(y);
+      if (!isNaN(n) && n > 2000) yrs.add(n);
+    });
+    (courses || []).forEach((c) => {
+      const y = Number(c.academic_year || c.year);
+      if (!isNaN(y) && y > 2000) yrs.add(y);
+    });
+    (batches || []).forEach((b) => {
+      const y = Number(b.academic_year || b.year);
+      if (!isNaN(y) && y > 2000) yrs.add(y);
+    });
+    if (yrs.size === 0) yrs.add(2026);
+    return Array.from(yrs).sort((a, b) => a - b);
+  }, [academicYears, courses, batches]);
+
+  const matchesSelectedYear = (item) => {
+    if (!selectedYear) return true;
+    const target = Number(selectedYear);
+    const y = item?.academic_year || item?.year;
+    if (y) return Number(y) === target;
+    if (item?.startDate || item?.start_date) {
+      const dy = new Date(item.startDate || item.start_date).getFullYear();
+      if (!isNaN(dy)) return dy === target;
+    }
+    if (item?.name) {
+      const match = String(item.name).match(/\b(20\d{2})\b/);
+      if (match) return Number(match[1]) === target;
+    }
+    return target === 2026;
+  };
+
   const pathwayCourses = useMemo(() => {
     if (!selectedPathwayId) return [];
     const pid = selectedPathwayId.toLowerCase();
     const pSlug = (activePathwayObj?.slug || '').toLowerCase();
     return courses.filter((c) => {
       const cid = (c.pathway_id || c.category || '').toLowerCase();
-      return cid === pid || (pSlug && cid === pSlug);
+      const matchesPath = cid === pid || (pSlug && cid === pSlug);
+      return matchesPath && matchesSelectedYear(c);
     });
-  }, [courses, selectedPathwayId, activePathwayObj]);
+  }, [courses, selectedPathwayId, activePathwayObj, selectedYear]);
 
   const availableSemesters = useMemo(() => {
     if (!selectedPathwayId) return [];
@@ -373,15 +411,16 @@ export default function BulkUploadStudentsModal({
       (b) =>
         (b.pathway_id || '').toLowerCase() === pid &&
         b.status !== 'archived' &&
-        b.status !== 'completed'
+        b.status !== 'completed' &&
+        matchesSelectedYear(b)
     );
-  }, [batches, selectedPathwayId]);
+  }, [batches, selectedPathwayId, selectedYear]);
 
   useEffect(() => {
     setSelectedCohortId('');
     setSelectedSemester('');
     setSelectedCourseIds([]);
-  }, [selectedPathwayId]);
+  }, [selectedPathwayId, selectedYear]);
 
   const handleDownloadTemplate = () => {
     downloadCsvFile('ilm_students_upload_template.csv', TEMPLATE_HEADERS, TEMPLATE_SAMPLE_ROWS);
@@ -934,7 +973,25 @@ export default function BulkUploadStudentsModal({
 
                 {autoEnroll && (
                   <div className="space-y-3 pt-1">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="text-[11px] font-bold text-ink-700 block mb-1">Academic Year</label>
+                        <select
+                          value={selectedYear}
+                          disabled={isImporting}
+                          onChange={(e) => setSelectedYear(e.target.value)}
+                          className={`w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white ${
+                            selectedYear ? 'font-semibold text-ink-900' : 'text-ink-500'
+                          }`}
+                        >
+                          <option value="">Select Year...</option>
+                          {availableYears.map((yr) => (
+                            <option key={yr} value={String(yr)}>
+                              {yr}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                       <div>
                         <label className="text-[11px] font-bold text-ink-700 block mb-1">Academic Pathway *</label>
                         <select
@@ -967,7 +1024,7 @@ export default function BulkUploadStudentsModal({
                             {!selectedPathwayId
                               ? 'Select Intake / Batch...'
                               : pathwayBatches.length === 0
-                              ? 'No active batches for this pathway'
+                              ? 'No active batches for this selection'
                               : 'Select Intake / Batch...'}
                           </option>
                           {pathwayBatches.map((b) => (

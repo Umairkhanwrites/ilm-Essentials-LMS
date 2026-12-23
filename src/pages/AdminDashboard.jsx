@@ -3898,6 +3898,7 @@ export default function AdminDashboard() {
               pathways={pathways}
               courses={courses}
               batches={sbBatches}
+              academicYears={pathwayCalendarYears}
               onEnrollStudent={enrollStudentCoursesSupabase}
               onComplete={async () => {
                 await Promise.all([
