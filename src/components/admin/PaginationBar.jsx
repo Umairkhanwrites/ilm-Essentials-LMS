@@ -70,7 +70,7 @@ export default function PaginationBar({
   totalPages = 1,
   onPageChange,
   onPageSizeChange,
-  pageSizeOptions = [10, 20, 50, 100],
+  pageSizeOptions = [20, 50, 100],
   itemLabel = 'items',
   className = '',
 }) {

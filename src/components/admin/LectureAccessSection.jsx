@@ -235,7 +235,8 @@ export default function LectureAccessSection({
   }, []);
 
   const activeLesson = useMemo(() => {
-    return courseLessons.find((l) => l.id === selectedLessonId) || courseLessons[0] || null;
+    if (!selectedLessonId) return null;
+    return courseLessons.find((l) => l.id === selectedLessonId) || null;
   }, [courseLessons, selectedLessonId]);
 
   // Map of studentId -> live PostgreSQL override record for the selected lesson
@@ -269,8 +270,11 @@ export default function LectureAccessSection({
     return map;
   }, [sbOverridesMap, selectedLessonId, activeLesson]);
 
-  // Filter students based on search and status
+  const hasSelection = Boolean(selectedCourseId && selectedLessonId);
+
+  // Filter students based on search and status (only when a Course & Lesson are selected)
   const filteredStudents = useMemo(() => {
+    if (!hasSelection) return [];
     return allStudents.filter((std) => {
       const q = studentSearchQuery.toLowerCase().trim();
       const matchesSearch =
@@ -289,7 +293,7 @@ export default function LectureAccessSection({
 
       return true;
     });
-  }, [allStudents, studentSearchQuery, overridesMap, statusFilter]);
+  }, [hasSelection, allStudents, studentSearchQuery, overridesMap, statusFilter]);
 
   const accessPg = usePagination(
     filteredStudents,
@@ -550,7 +554,7 @@ export default function LectureAccessSection({
 
           <div className="flex items-center gap-1 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">
             {[
-              { id: 'all', label: `All (${allStudents.length})` },
+              { id: 'all', label: hasSelection ? `All (${allStudents.length})` : 'All' },
               { id: 'granted', label: 'Granted' },
               { id: 'locked', label: 'Locked' },
               { id: 'overrides', label: 'Custom' },
@@ -765,17 +769,19 @@ export default function LectureAccessSection({
           </tbody>
         </table>
       </div>
-      <div className="px-5 pb-4">
-        <PaginationBar
-          page={accessPg.page}
-          pageSize={accessPg.pageSize}
-          totalItems={accessPg.totalItems}
-          totalPages={accessPg.totalPages}
-          onPageChange={accessPg.setPage}
-          onPageSizeChange={accessPg.setPageSize}
-          itemLabel="students"
-        />
-      </div>
+      {hasSelection && accessPg.totalItems > 0 && (
+        <div className="px-5 pb-4">
+          <PaginationBar
+            page={accessPg.page}
+            pageSize={accessPg.pageSize}
+            totalItems={accessPg.totalItems}
+            totalPages={accessPg.totalPages}
+            onPageChange={accessPg.setPage}
+            onPageSizeChange={accessPg.setPageSize}
+            itemLabel="students"
+          />
+        </div>
+      )}
     </div>
   );
 }
