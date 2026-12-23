@@ -86,6 +86,7 @@ import {
   UploadCloud,
   ClipboardCheck,
   History,
+  UserCog,
 } from 'lucide-react';
 
 import Layout from '../components/layout/Layout';
@@ -102,6 +103,7 @@ import EnrollStudentModal from '../components/admin/EnrollStudentModal';
 import BulkUploadStudentsModal from '../components/admin/BulkUploadStudentsModal';
 import PaginationBar from '../components/admin/PaginationBar';
 import AdminHistoryTab from '../components/admin/AdminHistoryTab';
+import AdminTeamTab from '../components/admin/AdminTeamTab';
 import {
   useSupabaseCourses,
   deleteCourseSupabase,
@@ -3196,6 +3198,7 @@ export default function AdminDashboard() {
                     { id: 'quotes', label: 'Quotes', icon: Quote, count: quotesList.length },
                     { id: 'library', label: 'e-Library', icon: Library, count: libraryList.length },
                     { id: 'history', label: 'History', icon: History },
+                    ...(!allowedTabsSet ? [{ id: 'team', label: 'Admin Team', icon: UserCog }] : []),
                   ]
                     .filter((tab) => isTabAllowed(tab.id))
                     .map((tab) => {
@@ -8094,6 +8097,18 @@ export default function AdminDashboard() {
                   refetchQuotes?.(),
                   refetchSbAccessOverrides?.(),
                 ]);
+              }}
+            />
+          )}
+
+          {/* Tab: Admin Team & Access Control (Super Admin Only) */}
+          {activeTab === 'team' && !allowedTabsSet && (
+            <AdminTeamTab
+              currentUser={user}
+              onChangeOwnPassword={changePassword}
+              onShowToast={(toast) => {
+                setAccessToast(toast);
+                setTimeout(() => setAccessToast(null), 3500);
               }}
             />
           )}
