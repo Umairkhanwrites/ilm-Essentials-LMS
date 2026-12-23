@@ -3174,32 +3174,69 @@ export default function AdminDashboard() {
                   </p>
                 </div>
                 <nav className="space-y-1">
-                  {[
-                    { id: 'pathways', label: 'Academic Pathways', icon: Compass, count: pathways.length },
-                    { id: 'courses', label: 'Course Management', icon: BookOpen, count: courses.length },
-                    {
-                      id: 'assignments',
-                      label: 'Lessons',
-                      icon: FileText,
-                      count:
-                        courses.reduce(
-                          (acc, c) =>
-                            acc + (c.modules || []).reduce((mAcc, m) => mAcc + (m.lessons || []).length, 0),
-                          0
-                        ) + (sbAssignments || []).filter((a) => !a.lesson_id).length,
-                    },
-                    { id: 'students', label: 'Students', icon: Users, count: students.length },
-                    { id: 'access', label: 'Lecture Access', icon: ShieldCheck, count: activeLectureOverridesCount },
-                    { id: 'attendance', label: 'Attendance', icon: ClipboardCheck, count: attendanceSessions.length },
-                    { id: 'fees', label: 'Accounts', icon: CreditCard, count: accountsSummary.pendingCount },
-                    { id: 'schedules', label: 'Schedule', icon: Calendar, count: activeWeeklySlots.length },
-                    { id: 'instructors', label: 'Faculty', icon: GraduationCap, count: instructors.length },
-                    { id: 'applications', label: 'Admissions', icon: FileCheck, count: Array.isArray(sbApplications) ? sbApplications.filter(a => a.status === 'SUBMITTED' || a.status === 'UNDER_REVIEW').length : 0 },
-                    { id: 'quotes', label: 'Quotes', icon: Quote, count: quotesList.length },
-                    { id: 'library', label: 'e-Library', icon: Library, count: libraryList.length },
-                    { id: 'history', label: 'History', icon: History },
-                    ...(!allowedTabsSet ? [{ id: 'team', label: 'Admin Team', icon: UserCog }] : []),
-                  ]
+                  {(() => {
+                    // Attention-required badge counts ONLY (hidden when 0)
+                    const recordedLessonIds = new Set(
+                      (attendanceSessions || []).map((s) => s.lessonId || s.lesson_id).filter(Boolean)
+                    );
+                    const recordedTopics = new Set(
+                      (attendanceSessions || [])
+                        .map((s) => `${s.courseId || ''}::${String(s.topic || '').trim().toLowerCase()}`)
+                        .filter((k) => !k.endsWith('::'))
+                    );
+                    const pendingAttendanceCount = (courses || []).reduce((acc, c) => {
+                      const hasStudents = Array.isArray(c.enrolledStudentIds) && c.enrolledStudentIds.length > 0;
+                      if (!hasStudents) return acc;
+                      const courseLessons = (c.modules || []).flatMap((m) => m.lessons || []);
+                      const unmarked = courseLessons.filter((les) => {
+                        if (!les) return false;
+                        if (recordedLessonIds.has(les.id)) return false;
+                        const topicKey = `${c.id}::${String(les.title || '').trim().toLowerCase()}`;
+                        if (recordedTopics.has(topicKey)) return false;
+                        return true;
+                      }).length;
+                      return acc + unmarked;
+                    }, 0);
+
+                    const pendingAdmissionsCount = Array.isArray(sbApplications)
+                      ? sbApplications.filter((a) => a.status === 'SUBMITTED' || a.status === 'UNDER_REVIEW').length
+                      : 0;
+
+                    return [
+                      { id: 'pathways', label: 'Academic Pathways', icon: Compass },
+                      { id: 'courses', label: 'Course Management', icon: BookOpen },
+                      { id: 'assignments', label: 'Lessons', icon: FileText },
+                      { id: 'students', label: 'Students', icon: Users },
+                      { id: 'access', label: 'Lecture Access', icon: ShieldCheck },
+                      {
+                        id: 'attendance',
+                        label: 'Attendance',
+                        icon: ClipboardCheck,
+                        attentionCount: pendingAttendanceCount,
+                        attentionTitle: `${pendingAttendanceCount} lesson(s) pending attendance`,
+                      },
+                      {
+                        id: 'fees',
+                        label: 'Accounts',
+                        icon: CreditCard,
+                        attentionCount: accountsSummary.pendingCount || 0,
+                        attentionTitle: `${accountsSummary.pendingCount || 0} pending fee record(s)`,
+                      },
+                      { id: 'schedules', label: 'Schedule', icon: Calendar },
+                      { id: 'instructors', label: 'Faculty', icon: GraduationCap },
+                      {
+                        id: 'applications',
+                        label: 'Admissions',
+                        icon: FileCheck,
+                        attentionCount: pendingAdmissionsCount,
+                        attentionTitle: `${pendingAdmissionsCount} admission application(s) awaiting review`,
+                      },
+                      { id: 'quotes', label: 'Quotes', icon: Quote },
+                      { id: 'library', label: 'e-Library', icon: Library },
+                      { id: 'history', label: 'History', icon: History },
+                      ...(!allowedTabsSet ? [{ id: 'team', label: 'Admin Team', icon: UserCog }] : []),
+                    ];
+                  })()
                     .filter((tab) => isTabAllowed(tab.id))
                     .map((tab) => {
                     const IconComp = tab.icon;
@@ -3227,15 +3264,16 @@ export default function AdminDashboard() {
                           />
                           <span className="truncate">{tab.label}</span>
                         </div>
-                        {tab.count !== undefined && (
+                        {tab.attentionCount > 0 && (
                           <span
+                            title={tab.attentionTitle}
                             className={`shrink-0 ml-2 text-[11px] px-2 py-0.5 rounded-full font-bold ${
                               isActive
                                 ? 'bg-gold-500 text-primary-950'
-                                : 'bg-sand-100 text-ink-600'
+                                : 'bg-amber-100 text-amber-900 border border-amber-200/80'
                             }`}
                           >
-                            {tab.count}
+                            {tab.attentionCount}
                           </span>
                         )}
                       </button>
