@@ -3512,35 +3512,8 @@ export default function AdminDashboard() {
                               {c.status}
                             </button>
                           </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap min-w-[200px]">
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
                             <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setQuickContentCourseId(c.id);
-                                  setQuickContentTrigger((n) => n + 1);
-                                  setActiveTab('assignments');
-                                }}
-                                className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-primary-50 hover:bg-primary-100 text-primary-900 font-semibold border border-primary-200/70 transition-colors cursor-pointer"
-                                title="Quickly add a lesson, quiz, or assignment to this course"
-                              >
-                                <Plus size={12} />
-                                <span>Content</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setStudentPathwayFilter('all');
-                                  setStudentCourseFilter(c.id);
-                                  setStudentGroupFilter('all');
-                                  setActiveTab('students');
-                                }}
-                                className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-sand-100 hover:bg-sand-200 text-ink-700 font-semibold border border-sand-200 transition-colors cursor-pointer"
-                                title="View enrolled students for this course on the Students page"
-                              >
-                                <Users size={12} />
-                                <span>{c.enrolledCount || 0} Students</span>
-                              </button>
                               <Link
                                 to={`/admin/courses/edit/${c.id}`}
                                 className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-sand-100 hover:bg-gold-100 text-gold-950 font-semibold border border-sand-200 transition-colors"
