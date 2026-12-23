@@ -3135,20 +3135,6 @@ export default function AdminDashboard() {
               {/* Admin Actions & Profile */}
               <div className="flex items-center gap-2.5">
                 <button
-                  type="button"
-                  onClick={() => {
-                    setAdminNewPass('');
-                    setAdminConfirmPass('');
-                    setAdminPassError('');
-                    setIsAdminPassModalOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-white/80 hover:text-white text-xs font-medium border border-white/10 transition-colors cursor-pointer"
-                  title="Update your administrator password"
-                >
-                  <Key size={14} />
-                  <span>Password</span>
-                </button>
-                <button
                   onClick={handleAdminLogout}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-white/80 hover:text-white text-xs font-medium border border-white/10 transition-colors cursor-pointer"
                   title="Log out of administrator session"
