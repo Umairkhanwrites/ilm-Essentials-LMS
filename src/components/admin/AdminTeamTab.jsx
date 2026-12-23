@@ -35,6 +35,7 @@ const ADMIN_TABS_CATALOG = [
   { id: 'applications', label: 'Admissions', group: 'Operations' },
   { id: 'quotes', label: 'Quotes', group: 'Content' },
   { id: 'library', label: 'e-Library', group: 'Content' },
+  { id: 'communications', label: 'Communications', group: 'System' },
   { id: 'history', label: 'History & Revert', group: 'System' },
 ];
 

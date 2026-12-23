@@ -23,6 +23,7 @@ const VALID_TAB_IDS = new Set([
   "applications",
   "quotes",
   "library",
+  "communications",
   "history",
 ]);
 

@@ -104,6 +104,7 @@ import BulkUploadStudentsModal from '../components/admin/BulkUploadStudentsModal
 import PaginationBar from '../components/admin/PaginationBar';
 import AdminHistoryTab from '../components/admin/AdminHistoryTab';
 import AdminTeamTab from '../components/admin/AdminTeamTab';
+import AdminCommunicationsTab from '../components/admin/AdminCommunicationsTab';
 import {
   useSupabaseCourses,
   deleteCourseSupabase,
@@ -3219,6 +3220,7 @@ export default function AdminDashboard() {
                       },
                       { id: 'quotes', label: 'Quotes', icon: Quote },
                       { id: 'library', label: 'e-Library', icon: Library },
+                      { id: 'communications', label: 'Communications', icon: Mail },
                       { id: 'history', label: 'History', icon: History },
                       ...(!allowedTabsSet ? [{ id: 'team', label: 'Admin Team', icon: UserCog }] : []),
                     ];
@@ -8075,6 +8077,17 @@ export default function AdminDashboard() {
                 })()}
               </div>
             </div>
+          )}
+
+          {/* Tab: Communications & Templates (Emails + Student Notifications) */}
+          {activeTab === 'communications' && isTabAllowed('communications') && (
+            <AdminCommunicationsTab
+              adminName={user?.name || 'Administrator'}
+              onShowToast={(toast) => {
+                setAccessToast(toast);
+                setTimeout(() => setAccessToast(null), 3500);
+              }}
+            />
           )}
 
           {/* Tab: Activity History & Revert (Super Admin) */}
