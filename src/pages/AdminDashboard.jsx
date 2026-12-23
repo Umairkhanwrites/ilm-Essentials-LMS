@@ -3393,16 +3393,16 @@ export default function AdminDashboard() {
                     </div>
                   ) : (
                     <div className="overflow-x-auto rounded-xl border border-sand-200">
-                <table className="w-full text-left text-sm min-w-[960px]">
+                <table className="w-full text-left text-sm min-w-[760px]">
                   <thead className="bg-sand-100/70 text-ink-700 text-xs font-semibold uppercase tracking-wider border-b border-sand-200">
                     <tr>
-                      <th className="py-3 px-4 min-w-[220px]">Program &amp; Title</th>
-                      <th className="py-3 px-3 min-w-[140px] whitespace-nowrap">Instructor</th>
+                      <th className="py-3 px-4 min-w-[170px]">Program &amp; Title</th>
+                      <th className="py-3 px-3 whitespace-nowrap">Instructor</th>
                       <th className="py-3 px-3 whitespace-nowrap">Format</th>
                       <th className="py-3 px-3 whitespace-nowrap">Enrollment</th>
                       <th className="py-3 px-3 whitespace-nowrap">Tuition Fee</th>
-                      <th className="py-3 px-3 whitespace-nowrap min-w-[90px]">Status</th>
-                      <th className="py-3 px-4 text-right whitespace-nowrap min-w-[200px]">Actions</th>
+                      <th className="py-3 px-3 whitespace-nowrap">Status</th>
+                      <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-sand-100 text-ink-800">
@@ -3426,10 +3426,10 @@ export default function AdminDashboard() {
 
                       return (
                         <tr key={c.id} className="hover:bg-sand-50/70 transition-colors">
-                          <td className="py-3.5 px-4 min-w-[220px]">
+                          <td className="py-3.5 px-4 min-w-[170px]">
                             <div className="font-bold text-ink-900 text-sm">{c.title}</div>
                           </td>
-                          <td className="py-3.5 px-3 min-w-[140px] whitespace-nowrap">
+                          <td className="py-3.5 px-3 whitespace-nowrap">
                             <div className="font-medium text-xs text-ink-800">{c.instructor}</div>
                           </td>
                           <td className="py-3.5 px-3 whitespace-nowrap">
@@ -3482,7 +3482,7 @@ export default function AdminDashboard() {
                               })()}
                             </div>
                           </td>
-                          <td className="py-3.5 px-3 whitespace-nowrap min-w-[90px]">
+                          <td className="py-3.5 px-3 whitespace-nowrap">
                             <button
                               type="button"
                               onClick={() => handleToggleStatus(c.id, c.status)}
