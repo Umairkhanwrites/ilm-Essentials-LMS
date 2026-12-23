@@ -29,6 +29,7 @@ const CATEGORY_OPTIONS = [
   { id: 'faculty', label: 'Faculty' },
   { id: 'library', label: 'e-Library' },
   { id: 'quotes', label: 'Quotes' },
+  { id: 'system', label: 'System & Team' },
 ];
 
 const ACTION_BADGE_STYLES = {
@@ -142,12 +143,19 @@ export default function AdminHistoryTab({ onAfterRevert }) {
             <History size={18} />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-xl sm:text-2xl font-heading font-bold text-ink-900 tracking-tight">
                 Activity History &amp; Revert
               </h2>
               <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sand-100 text-ink-700 border border-sand-200">
                 {logs.length} Events
+              </span>
+              <span
+                title="History records older than 90 days are automatically purged weekly on the server"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200/80"
+              >
+                <Clock size={11} />
+                Auto-cleaned after 90 days
               </span>
             </div>
             <p className="text-xs text-ink-500 mt-0.5">
