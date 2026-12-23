@@ -269,13 +269,13 @@ export default function BulkUploadStudentsModal({
   const [editingRowUid, setEditingRowUid] = useState(null);
   const [editDraft, setEditDraft] = useState(null);
 
-  // Optional auto-enrollment settings
+  // Optional auto-enrollment settings (all unselected by default)
   const [autoEnroll, setAutoEnroll] = useState(true);
   const [selectedPathwayId, setSelectedPathwayId] = useState('');
-  const [selectedSemester, setSelectedSemester] = useState(1);
+  const [selectedSemester, setSelectedSemester] = useState('');
   const [selectedCohortId, setSelectedCohortId] = useState('');
   const [selectedCourseIds, setSelectedCourseIds] = useState([]);
-  const [defaultDeliveryMode, setDefaultDeliveryMode] = useState('online');
+  const [defaultDeliveryMode, setDefaultDeliveryMode] = useState('');
 
   // Import execution state
   const [isImporting, setIsImporting] = useState(false);
@@ -293,11 +293,12 @@ export default function BulkUploadStudentsModal({
     setImportSummary(null);
     setProgress({ done: 0, total: 0 });
     setIsImporting(false);
-    const defaultPath = pathways[0]?.id || pathways[0]?.slug || '';
-    setSelectedPathwayId(defaultPath);
+    setSelectedPathwayId('');
+    setSelectedCohortId('');
+    setSelectedSemester('');
     setSelectedCourseIds([]);
-    setDefaultDeliveryMode('online');
-  }, [isOpen, pathways]);
+    setDefaultDeliveryMode('');
+  }, [isOpen]);
 
   const existingStudentByEmail = useMemo(() => {
     const map = new Map();
@@ -319,6 +320,7 @@ export default function BulkUploadStudentsModal({
   );
 
   const isCohortPathway = useMemo(() => {
+    if (!selectedPathwayId) return false;
     if (!activePathwayObj) return selectedPathwayId === 'foundations';
     return (
       activePathwayObj.type === 'cohort' ||
@@ -329,7 +331,7 @@ export default function BulkUploadStudentsModal({
   }, [activePathwayObj, selectedPathwayId]);
 
   const pathwayCourses = useMemo(() => {
-    if (!selectedPathwayId) return courses;
+    if (!selectedPathwayId) return [];
     const pid = selectedPathwayId.toLowerCase();
     const pSlug = (activePathwayObj?.slug || '').toLowerCase();
     return courses.filter((c) => {
@@ -339,6 +341,7 @@ export default function BulkUploadStudentsModal({
   }, [courses, selectedPathwayId, activePathwayObj]);
 
   const availableSemesters = useMemo(() => {
+    if (!selectedPathwayId) return [];
     const semSet = new Set();
     const declaredCount = Number(activePathwayObj?.semesters) || 1;
     for (let i = 1; i <= declaredCount; i++) semSet.add(i);
@@ -347,17 +350,19 @@ export default function BulkUploadStudentsModal({
       semSet.add(n);
     });
     return Array.from(semSet).sort((a, b) => a - b);
-  }, [activePathwayObj, pathwayCourses]);
+  }, [selectedPathwayId, activePathwayObj, pathwayCourses]);
 
   const cohortSemesterCourses = useMemo(() => {
-    if (!isCohortPathway) return [];
+    if (!isCohortPathway || !selectedSemester) return [];
     return pathwayCourses.filter((c) => {
       const n = Number(c.semester_number) || parseInt(String(c.semester || '1').replace(/\D/g, ''), 10) || 1;
       return n === Number(selectedSemester);
     });
   }, [isCohortPathway, pathwayCourses, selectedSemester]);
 
-  const effectiveCourseIds = isCohortPathway
+  const effectiveCourseIds = !selectedPathwayId
+    ? []
+    : isCohortPathway
     ? cohortSemesterCourses.map((c) => c.id)
     : selectedCourseIds;
 
@@ -373,10 +378,10 @@ export default function BulkUploadStudentsModal({
   }, [batches, selectedPathwayId]);
 
   useEffect(() => {
-    setSelectedCohortId(pathwayBatches[0]?.id || '');
-    setSelectedSemester(1);
+    setSelectedCohortId('');
+    setSelectedSemester('');
     setSelectedCourseIds([]);
-  }, [selectedPathwayId, pathwayBatches.length]);
+  }, [selectedPathwayId]);
 
   const handleDownloadTemplate = () => {
     downloadCsvFile('ilm_students_upload_template.csv', TEMPLATE_HEADERS, TEMPLATE_SAMPLE_ROWS);
@@ -536,13 +541,25 @@ export default function BulkUploadStudentsModal({
 
   const handleStartImport = async () => {
     if (actionableRows.length === 0) return;
-    if (autoEnroll && effectiveCourseIds.length === 0) {
-      setParseError(
-        isCohortPathway
-          ? `No courses exist in Semester ${selectedSemester} of this pathway yet.`
-          : 'Please select at least one course to enroll students into, or uncheck "Also enroll uploaded students".'
-      );
-      return;
+    if (autoEnroll) {
+      if (!selectedPathwayId) {
+        setParseError('Please select an Academic Pathway, or uncheck "Also enroll uploaded students".');
+        return;
+      }
+      if (effectiveCourseIds.length === 0) {
+        setParseError(
+          isCohortPathway
+            ? !selectedSemester
+              ? 'Please select a Semester to enroll students into.'
+              : `No courses exist in Semester ${selectedSemester} of this pathway yet.`
+            : 'Please select at least one course to enroll students into, or uncheck "Also enroll uploaded students".'
+        );
+        return;
+      }
+      if (!defaultDeliveryMode && actionableRows.some((r) => !r.rawDeliveryMode)) {
+        setParseError('Please select a Default Student Group (Online or On-site) for rows without a delivery_mode.');
+        return;
+      }
     }
     setEditingRowUid(null);
     setEditDraft(null);
@@ -924,9 +941,11 @@ export default function BulkUploadStudentsModal({
                           value={selectedPathwayId}
                           disabled={isImporting}
                           onChange={(e) => setSelectedPathwayId(e.target.value)}
-                          className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white font-semibold text-ink-900"
+                          className={`w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white ${
+                            selectedPathwayId ? 'font-semibold text-ink-900' : 'text-ink-500'
+                          }`}
                         >
-                          {pathways.length === 0 && <option value="foundations">Ilm Foundations</option>}
+                          <option value="">Select Academic Pathway...</option>
                           {pathways.map((p) => (
                             <option key={p.id} value={p.id}>
                               {p.name}
@@ -938,24 +957,33 @@ export default function BulkUploadStudentsModal({
                         <label className="text-[11px] font-bold text-ink-700 block mb-1">Intake / Batch</label>
                         <select
                           value={selectedCohortId}
-                          disabled={isImporting || pathwayBatches.length === 0}
+                          disabled={isImporting || !selectedPathwayId || pathwayBatches.length === 0}
                           onChange={(e) => setSelectedCohortId(e.target.value)}
-                          className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white text-ink-800 disabled:bg-sand-100"
+                          className={`w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white disabled:bg-sand-100 ${
+                            selectedCohortId ? 'text-ink-900 font-medium' : 'text-ink-500'
+                          }`}
                         >
-                          {pathwayBatches.length === 0 ? (
-                            <option value="">Default Active Batch</option>
-                          ) : (
-                            pathwayBatches.map((b) => (
-                              <option key={b.id} value={b.id}>
-                                {b.name}
-                              </option>
-                            ))
-                          )}
+                          <option value="">
+                            {!selectedPathwayId
+                              ? 'Select Intake / Batch...'
+                              : pathwayBatches.length === 0
+                              ? 'No active batches for this pathway'
+                              : 'Select Intake / Batch...'}
+                          </option>
+                          {pathwayBatches.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name}
+                            </option>
+                          ))}
                         </select>
                       </div>
                     </div>
 
-                    {isCohortPathway ? (
+                    {!selectedPathwayId ? (
+                      <div className="p-3 rounded-xl bg-white/80 border border-dashed border-sand-300 text-[11px] text-ink-500">
+                        Select an <strong>Academic Pathway</strong> above to choose a Semester or Course(s).
+                      </div>
+                    ) : isCohortPathway ? (
                       <div className="space-y-2 p-3 rounded-xl bg-emerald-50/60 border border-emerald-200/80">
                         <div className="flex items-center justify-between gap-2">
                           <label className="text-[11px] font-bold text-emerald-950 flex items-center gap-1">
@@ -965,9 +993,12 @@ export default function BulkUploadStudentsModal({
                           <select
                             value={selectedSemester}
                             disabled={isImporting}
-                            onChange={(e) => setSelectedSemester(Number(e.target.value))}
-                            className="px-2.5 py-1 text-xs border border-emerald-300 rounded-lg bg-white font-bold text-emerald-950"
+                            onChange={(e) => setSelectedSemester(e.target.value ? Number(e.target.value) : '')}
+                            className={`px-2.5 py-1 text-xs border border-emerald-300 rounded-lg bg-white ${
+                              selectedSemester ? 'font-bold text-emerald-950' : 'text-ink-500'
+                            }`}
                           >
+                            <option value="">Select Semester...</option>
                             {availableSemesters.map((sem) => (
                               <option key={sem} value={sem}>
                                 Semester {sem}
@@ -976,7 +1007,13 @@ export default function BulkUploadStudentsModal({
                           </select>
                         </div>
                         <p className="text-[11px] text-emerald-900/80">
-                          Automatically enrolls all uploaded students into all <strong>{cohortSemesterCourses.length}</strong> course(s) of <strong>{activePathwayObj?.name || 'Ilm Foundations'} — Semester {selectedSemester}</strong>.
+                          {selectedSemester ? (
+                            <>
+                              Automatically enrolls all uploaded students into all <strong>{cohortSemesterCourses.length}</strong> course(s) of <strong>{activePathwayObj?.name || 'Ilm Foundations'} — Semester {selectedSemester}</strong>.
+                            </>
+                          ) : (
+                            <>Choose a <strong>Semester</strong> to automatically include all courses in that semester.</>
+                          )}
                         </p>
                       </div>
                     ) : (
@@ -1243,20 +1280,26 @@ export default function BulkUploadStudentsModal({
                                       }
                                       className="px-2 py-1 rounded-lg border border-primary-400 bg-white text-xs text-ink-900 focus:outline-none"
                                     >
-                                      <option value="">Default ({defaultDeliveryMode === 'onsite' ? 'On-site' : 'Online'})</option>
+                                      <option value="">
+                                        Default ({defaultDeliveryMode ? (defaultDeliveryMode === 'onsite' ? 'On-site' : 'Online') : 'Not selected'})
+                                      </option>
                                       <option value="online">Online</option>
                                       <option value="onsite">On-site</option>
                                     </select>
                                   ) : autoEnroll ? (
-                                    <span
-                                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                        effMode === 'onsite'
-                                          ? 'bg-amber-100 text-amber-900'
-                                          : 'bg-sky-100 text-sky-900'
-                                      }`}
-                                    >
-                                      {effMode === 'onsite' ? 'On-site' : 'Online'}
-                                    </span>
+                                    effMode ? (
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                          effMode === 'onsite'
+                                            ? 'bg-amber-100 text-amber-900'
+                                            : 'bg-sky-100 text-sky-900'
+                                        }`}
+                                      >
+                                        {effMode === 'onsite' ? 'On-site' : 'Online'}
+                                      </span>
+                                    ) : (
+                                      <span className="text-[10px] text-ink-400 italic">Select group</span>
+                                    )
                                   ) : (
                                     <span className="text-ink-400">—</span>
                                   )}
@@ -1390,7 +1433,14 @@ export default function BulkUploadStudentsModal({
               )}
               <button
                 type="button"
-                disabled={isImporting || actionableRows.length === 0 || (autoEnroll && effectiveCourseIds.length === 0)}
+                disabled={
+                  isImporting ||
+                  actionableRows.length === 0 ||
+                  (autoEnroll &&
+                    (!selectedPathwayId ||
+                      effectiveCourseIds.length === 0 ||
+                      (!defaultDeliveryMode && actionableRows.some((r) => !r.rawDeliveryMode))))
+                }
                 onClick={handleStartImport}
                 className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-bold text-white bg-primary-900 hover:bg-primary-800 disabled:opacity-40 rounded-xl shadow-sm transition-all cursor-pointer"
               >
