@@ -4053,7 +4053,7 @@ export default function AdminDashboard() {
                   <thead className="bg-sand-100/70 text-ink-700 text-[11px] font-bold uppercase tracking-wider border-b border-sand-200">
                     <tr>
                       <th className="py-3 px-4 whitespace-nowrap">Student</th>
-                      <th className="py-3 px-3 whitespace-nowrap">Enrollments &amp; Group</th>
+                      <th className="py-3 px-3 whitespace-nowrap">Enrollments</th>
                       <th className="py-3 px-3 whitespace-nowrap">Fee</th>
                       <th className="py-3 px-3 whitespace-nowrap">Access</th>
                       <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
@@ -4062,32 +4062,9 @@ export default function AdminDashboard() {
                   <tbody className="divide-y divide-sand-100 text-ink-800">
                     {getPagination('students', filteredStudents, 20).paginatedItems.map((std) => {
                       const stdEnrolls = Array.isArray(std.enrollments) ? std.enrollments : [];
-                      // Group cohort enrollments by (pathway + semester) so semester programs don't clutter with individual courses
-                      const cohortBundlesMap = new Map();
-                      const modularEnrolls = [];
-                      stdEnrolls.forEach((e) => {
-                        if (e.pathwayType === 'cohort') {
-                          const key = `${e.pathwayId || 'foundations'}__sem_${e.semesterNumber || 1}`;
-                          if (!cohortBundlesMap.has(key)) {
-                            cohortBundlesMap.set(key, {
-                              key,
-                              pathwayName: e.pathwayName || 'Ilm Foundations',
-                              semesterNumber: e.semesterNumber || 1,
-                              deliveryMode: e.deliveryMode,
-                              courseCount: 1,
-                            });
-                          } else {
-                            const existing = cohortBundlesMap.get(key);
-                            existing.courseCount += 1;
-                            if (e.deliveryMode === 'onsite') existing.deliveryMode = 'onsite';
-                          }
-                        } else {
-                          modularEnrolls.push(e);
-                        }
-                      });
-                      const cohortBundles = Array.from(cohortBundlesMap.values());
-                      const visibleModular = modularEnrolls.slice(0, 2);
-                      const remainingModular = Math.max(0, modularEnrolls.length - visibleModular.length);
+                      const enrolledPathways = Array.from(
+                        new Set(stdEnrolls.map((e) => e.pathwayName || e.pathwayId).filter(Boolean))
+                      );
 
                       return (
                       <tr key={std.id} className="group hover:bg-sand-50/70 transition-colors">
@@ -4112,10 +4089,9 @@ export default function AdminDashboard() {
                             )}
                           </div>
                           <div className="text-xs text-ink-500 mt-0.5">{std.email}</div>
-                          {std.phone && <div className="text-[11px] text-ink-400">{std.phone}</div>}
                         </td>
-                        <td className="py-3 px-3 max-w-[300px]">
-                          {stdEnrolls.length === 0 ? (
+                        <td className="py-3 px-3 max-w-[260px]">
+                          {enrolledPathways.length === 0 ? (
                             <div className="flex items-center gap-2">
                               <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sand-100 text-ink-500 border border-sand-200">
                                 Not enrolled
@@ -4129,66 +4105,15 @@ export default function AdminDashboard() {
                               </button>
                             </div>
                           ) : (
-                            <div className="space-y-1.5">
-                              {/* Cohort / Semester-Based Programs (e.g. Ilm Foundations · Semester 1) */}
-                              {cohortBundles.map((bundle) => {
-                                const isOnsite = bundle.deliveryMode === 'onsite';
-                                return (
-                                  <div key={bundle.key} className="flex items-center gap-1.5 flex-wrap">
-                                    <span className="text-xs font-semibold text-ink-900">
-                                      {bundle.pathwayName}
-                                    </span>
-                                    <span className="px-1.5 py-0.5 rounded bg-sand-100 text-ink-700 border border-sand-200 text-[10px] font-bold">
-                                      Semester {bundle.semesterNumber}
-                                    </span>
-                                    <span
-                                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap ${
-                                        isOnsite
-                                          ? 'bg-amber-50 text-amber-900 border-amber-200'
-                                          : 'bg-sky-50 text-sky-800 border-sky-200'
-                                      }`}
-                                    >
-                                      {isOnsite ? <MapPin size={9} /> : <Video size={9} />}
-                                      {isOnsite ? 'On-site' : 'Online'}
-                                    </span>
-                                  </div>
-                                );
-                              })}
-
-                              {/* Modular / Individual Course Enrollments */}
-                              {modularEnrolls.length > 0 && (
-                                <div className="flex items-center gap-1 flex-wrap">
-                                  {visibleModular.map((enr) => {
-                                    const isOnsite = enr.deliveryMode === 'onsite';
-                                    return (
-                                      <span
-                                        key={enr.id || `${enr.courseId}-${enr.cohortId}`}
-                                        title={`${enr.pathwayName || 'Modular'} — ${enr.courseTitle} (${isOnsite ? 'On-site' : 'Online'})`}
-                                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border ${
-                                          isOnsite
-                                            ? 'bg-amber-50 text-amber-900 border-amber-200'
-                                            : 'bg-sky-50 text-sky-900 border-sky-200'
-                                        }`}
-                                      >
-                                        <span className="max-w-[125px] truncate">{enr.courseTitle}</span>
-                                        <span className="opacity-50">·</span>
-                                        <span className="text-[9px] font-bold uppercase">
-                                          {isOnsite ? 'On-site' : 'Online'}
-                                        </span>
-                                      </span>
-                                    );
-                                  })}
-                                  {remainingModular > 0 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenEnrollModal(std.id)}
-                                      className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[10px] font-bold border border-emerald-200 transition-colors cursor-pointer whitespace-nowrap"
-                                    >
-                                      +{remainingModular} more
-                                    </button>
-                                  )}
-                                </div>
-                              )}
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {enrolledPathways.map((pName) => (
+                                <span
+                                  key={pName}
+                                  className="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-sand-100/90 text-ink-800 border border-sand-200 text-xs font-semibold whitespace-nowrap"
+                                >
+                                  {pName}
+                                </span>
+                              ))}
                             </div>
                           )}
                         </td>
