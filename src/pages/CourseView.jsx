@@ -32,6 +32,8 @@ import {
   Lock,
   Clock,
   CalendarCheck,
+  Download,
+  Paperclip,
 } from 'lucide-react';
 
 import Layout from '../components/layout/Layout';
@@ -62,6 +64,7 @@ import {
   useSupabaseCourseDetail,
   toggleLessonProgressSupabase,
   useStudentCourseAttendance,
+  resolveLibraryPdfUrl,
 } from '../hooks/useSupabaseData';
 import { useAuth } from '../context/AuthContext';
 import { SHOW_STUDENT_ACCOUNTS } from '../config/featureFlags';
@@ -413,6 +416,46 @@ export default function CourseView() {
   const { attendance: courseAttendance } = useStudentCourseAttendance(user?.id, course?.id);
 
   // Tabs setup
+  // Separate general course-wide resources (lesson_id IS NULL) from lesson-specific handouts
+  const courseWideResources = useMemo(() => {
+    return (course?.resources || []).filter((r) => !r.lessonId && !r.lesson_id);
+  }, [course?.resources]);
+
+  const currentLessonResources = useMemo(() => {
+    if (!currentLesson?.id) return [];
+    const seen = new Set();
+    const list = [];
+    const addItem = (r) => {
+      if (!r) return;
+      const key = r.id || r.storagePath || r.storage_path || r.title;
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push({
+        id: r.id || key,
+        title: r.title || 'Lesson Handout',
+        type: (r.type || r.file_type || r.fileType || 'pdf').toUpperCase(),
+        size: r.size || (r.file_size_bytes
+          ? r.file_size_bytes >= 1024 * 1024
+            ? `${(r.file_size_bytes / (1024 * 1024)).toFixed(1)} MB`
+            : `${Math.max(1, Math.round(r.file_size_bytes / 1024))} KB`
+          : 'File'),
+        storagePath: r.storagePath || r.storage_path || r.url || '',
+      });
+    };
+    (course?.resources || [])
+      .filter((r) => (r.lessonId || r.lesson_id) === currentLesson.id)
+      .forEach(addItem);
+    (currentLesson?.resources || []).forEach(addItem);
+    return list;
+  }, [course?.resources, currentLesson]);
+
+  const handleOpenLessonResource = async (res) => {
+    const path = res?.storagePath;
+    if (!path) return;
+    const url = await resolveLibraryPdfUrl(path);
+    if (url) window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
   const tabItems = useMemo(
     () => [
       {
@@ -427,10 +470,10 @@ export default function CourseView() {
       {
         label: 'Resources',
         icon: <FileText className="w-4 h-4" />,
-        count: course.resources?.length || 0,
+        count: courseWideResources.length,
       },
     ],
-    [course, courseAttendance]
+    [courseWideResources.length, courseAttendance]
   );
 
   if (isLoading) {
@@ -690,6 +733,61 @@ export default function CourseView() {
                 </div>
               </div>
 
+              {/* Lesson-Specific Downloadable Handouts & Reading Material (only for active lesson) */}
+              {currentLessonResources.length > 0 && (
+                <div className="bg-white rounded-xl border border-sand-200 p-4 shadow-xs space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <div className="p-1.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200/70">
+                        <Paperclip size={14} />
+                      </div>
+                      <div>
+                        <h3 className="text-xs sm:text-sm font-bold text-ink-900">
+                          Lesson Handouts &amp; Reading Material
+                        </h3>
+                        <p className="text-[11px] text-ink-500">
+                          Attached specifically to this lesson
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sand-100 text-ink-700 border border-sand-200">
+                      {currentLessonResources.length} {currentLessonResources.length === 1 ? 'File' : 'Files'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {currentLessonResources.map((res) => (
+                      <div
+                        key={res.id}
+                        className="flex items-center justify-between gap-3 p-3 rounded-xl bg-sand-50/80 border border-sand-200 hover:border-primary-300 transition-colors"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <div className="w-8 h-8 rounded-lg bg-white border border-sand-200 flex items-center justify-center text-primary-800 shrink-0">
+                            <FileText size={15} />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-semibold text-ink-900 truncate" title={res.title}>
+                              {res.title}
+                            </div>
+                            <div className="text-[10px] text-ink-500 uppercase">
+                              {res.type} &bull; {res.size}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenLessonResource(res)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0B3324] hover:bg-[#072419] text-white text-[11px] font-bold transition-colors cursor-pointer shrink-0"
+                        >
+                          <Download size={12} />
+                          <span>Open</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Tabbed Content Sections: Overview, Resources, Community */}
               <div className="bg-white rounded-2xl border border-sand-200 shadow-soft p-4 sm:p-6">
                 <Tabs tabs={tabItems} defaultIndex={0}>
@@ -764,9 +862,9 @@ export default function CourseView() {
                     student={user}
                   />
 
-                  {/* Tab 3: Resources */}
+                  {/* Tab 3: Resources (Course-Wide General Resources Only) */}
                   <div className="pt-2">
-                    <ResourceTab resources={course.resources} />
+                    <ResourceTab resources={courseWideResources} />
                   </div>
                 </Tabs>
               </div>

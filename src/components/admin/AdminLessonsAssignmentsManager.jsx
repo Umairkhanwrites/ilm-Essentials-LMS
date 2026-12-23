@@ -1419,7 +1419,7 @@ export default function AdminLessonsAssignmentsManager({
                     4. Downloadable Handouts &amp; Reading Materials (Optional)
                   </label>
                   <p className="text-[11px] text-ink-500 mt-0.5">
-                    Uploaded PDFs, slides, or notes will automatically appear in the student&apos;s Course Resources tab.
+                    Attached directly to this lesson — visible to students only while viewing this specific lesson (separate from general Course Resources).
                   </p>
                 </div>
                 <span className="text-[11px] text-ink-500">Max 15 MB per file</span>
