@@ -3361,7 +3361,19 @@ export default function AdminDashboard() {
                       >
                         All Pathways ({courses.filter((c) => courseYearFilter === 'all' || matchesCourseYear(c, courseYearFilter)).length})
                       </button>
-                      {pathways.map((p) => {
+                      {pathways
+                        .filter((p) => {
+                          if (courseYearFilter === 'all') return true;
+                          const pYear = Number(p.academicYear || p.academic_year || 2026);
+                          if (pYear === Number(courseYearFilter)) return true;
+                          // Also include if any course in this year explicitly belongs to this pathway
+                          return courses.some(
+                            (c) =>
+                              (c.category === p.slug || c.category === p.id || c.pathway_id === p.slug || c.pathway_id === p.id) &&
+                              matchesCourseYear(c, courseYearFilter)
+                          );
+                        })
+                        .map((p) => {
                         const count = courses.filter(
                           (c) =>
                             (c.category === p.slug || c.category === p.id || c.pathway_id === p.slug || c.pathway_id === p.id) &&
