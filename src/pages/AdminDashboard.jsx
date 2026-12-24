@@ -8261,7 +8261,7 @@ export default function AdminDashboard() {
                   <span className="font-mono font-bold text-primary-900 bg-white px-2.5 py-0.5 rounded-md border border-sand-200">
                     {editingStudent
                       ? (studentFormData.rollNumber || 'Assigned on sync')
-                      : 'Auto-generated (e.g. ILM-2026-0042)'}
+                      : 'Auto-generated'}
                   </span>
                 </div>
 
@@ -8441,8 +8441,8 @@ export default function AdminDashboard() {
                       onChange={(e) => setStudentFormData({ ...studentFormData, password: e.target.value })}
                       placeholder={
                         editingStudent
-                          ? 'Leave blank to keep current password, or enter new password to reset'
-                          : 'e.g. maaz123 (or leave empty for email123)'
+                          ? 'Leave blank to keep current password'
+                          : 'Leave blank to auto-generate password'
                       }
                       className="w-full pl-3.5 pr-10 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20 font-semibold text-ink-900"
                     />
