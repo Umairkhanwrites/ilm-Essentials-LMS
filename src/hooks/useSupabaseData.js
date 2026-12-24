@@ -1130,10 +1130,10 @@ export async function saveAttendanceSessionSupabase({
     if (sessionData?.id) {
       await logAdminActivity({
         category: 'attendance',
-        actionType: sessionId && UUID_REGEX.test(sessionId) ? 'update' : 'create',
+        actionType: id && UUID_REGEX.test(id) ? 'update' : 'create',
         entityType: 'attendance_session',
         entityId: sessionData.id,
-        summary: `${sessionId && UUID_REGEX.test(sessionId) ? 'Updated' : 'Recorded'} attendance session "${sessionData.topic || sessionData.session_date}"`,
+        summary: `${id && UUID_REGEX.test(id) ? 'Updated' : 'Recorded'} attendance session "${sessionData.topic || sessionData.session_date}"`,
         afterSnapshot: sessionData,
       });
     }
@@ -2728,47 +2728,47 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
               await supabase.from('assignments').delete().eq('lesson_id', savedLes.id);
             }
 
-            // Sync lesson quiz questions if present
-            if (Array.isArray(les.quizQuestions)) {
-              if (les.quizQuestions.length > 0) {
-                const passingPct = parseInt(String(les.passingScore || '70').replace(/\D/g, ''), 10) || 70;
-                const { data: existingQuiz } = await supabase
-                  .from('lesson_quizzes')
-                  .select('id')
-                  .eq('lesson_id', savedLes.id)
-                  .maybeSingle();
+            // Sync lesson quiz questions ONLY when lesson type is an assessment/quiz
+            const isQuizLesson = les.type === 'assessment' || les.type === 'quiz';
+            if (isQuizLesson && Array.isArray(les.quizQuestions) && les.quizQuestions.length > 0) {
+              const passingPct = parseInt(String(les.passingScore || '70').replace(/\D/g, ''), 10) || 70;
+              const { data: existingQuiz } = await supabase
+                .from('lesson_quizzes')
+                .select('id')
+                .eq('lesson_id', savedLes.id)
+                .maybeSingle();
 
-                let quizId = existingQuiz?.id;
-                if (quizId) {
-                  await supabase.from('lesson_quizzes').update({ passing_score_percentage: passingPct }).eq('id', quizId);
-                } else {
-                  const { data: createdQuiz } = await supabase
-                    .from('lesson_quizzes')
-                    .insert({ lesson_id: savedLes.id, passing_score_percentage: passingPct })
-                    .select('id')
-                    .maybeSingle();
-                  quizId = createdQuiz?.id;
-                }
-
-                if (quizId) {
-                  await supabase.from('quiz_questions').delete().eq('quiz_id', quizId);
-                  const qRows = les.quizQuestions
-                    .filter((q) => q && (q.question || q.question_text))
-                    .map((q, qIdx) => ({
-                      quiz_id: quizId,
-                      question_text: (q.question || q.question_text || '').trim(),
-                      options: Array.isArray(q.options) ? q.options : [],
-                      correct_option_index: Number(q.correctIndex ?? q.correct_option_index ?? 0),
-                      explanation: q.explanation || null,
-                      display_order: qIdx + 1,
-                    }));
-                  if (qRows.length > 0) {
-                    await supabase.from('quiz_questions').insert(qRows);
-                  }
-                }
+              let quizId = existingQuiz?.id;
+              if (quizId) {
+                await supabase.from('lesson_quizzes').update({ passing_score_percentage: passingPct }).eq('id', quizId);
               } else {
-                await supabase.from('lesson_quizzes').delete().eq('lesson_id', savedLes.id);
+                const { data: createdQuiz } = await supabase
+                  .from('lesson_quizzes')
+                  .insert({ lesson_id: savedLes.id, passing_score_percentage: passingPct })
+                  .select('id')
+                  .maybeSingle();
+                quizId = createdQuiz?.id;
               }
+
+              if (quizId) {
+                await supabase.from('quiz_questions').delete().eq('quiz_id', quizId);
+                const qRows = les.quizQuestions
+                  .filter((q) => q && (q.question || q.question_text))
+                  .map((q, qIdx) => ({
+                    quiz_id: quizId,
+                    question_text: (q.question || q.question_text || '').trim(),
+                    options: Array.isArray(q.options) ? q.options : [],
+                    correct_option_index: Number(q.correctIndex ?? q.correct_option_index ?? 0),
+                    explanation: q.explanation || null,
+                    display_order: qIdx + 1,
+                  }));
+                if (qRows.length > 0) {
+                  await supabase.from('quiz_questions').insert(qRows);
+                }
+              }
+            } else {
+              // Remove any stale/orphaned quiz if lesson is a video/reading/assignment
+              await supabase.from('lesson_quizzes').delete().eq('lesson_id', savedLes.id);
             }
           }
 
@@ -2795,7 +2795,102 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
       }
     }
 
-    // 3. Sync student enrollments if enrolledStudentIds were supplied
+    // 3. Auto-sync weekly schedule_slots from course days & timings so Admin Schedule & Student Academic Schedule update automatically
+    if (Array.isArray(courseData.selectedDays)) {
+      try {
+        const DAY_FULL_MAP = {
+          mon: 'Monday',
+          monday: 'Monday',
+          tue: 'Tuesday',
+          tues: 'Tuesday',
+          tuesday: 'Tuesday',
+          wed: 'Wednesday',
+          wednesday: 'Wednesday',
+          thu: 'Thursday',
+          thur: 'Thursday',
+          thurs: 'Thursday',
+          thursday: 'Thursday',
+          fri: 'Friday',
+          friday: 'Friday',
+          sat: 'Saturday',
+          saturday: 'Saturday',
+          sun: 'Sunday',
+          sunday: 'Sunday',
+        };
+        const toSqlTime = (raw) => {
+          const s = String(raw || '').trim();
+          if (!s) return null;
+          // Already 24h HH:MM or HH:MM:SS
+          const m24 = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+          if (m24) {
+            return `${String(Number(m24[1])).padStart(2, '0')}:${m24[2]}:${m24[3] || '00'}`;
+          }
+          // 12h format e.g. "06:00 PM"
+          const m12 = s.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+          if (m12) {
+            let h = Number(m12[1]);
+            const mins = m12[2];
+            const ampm = m12[3].toUpperCase();
+            if (ampm === 'PM' && h < 12) h += 12;
+            if (ampm === 'AM' && h === 12) h = 0;
+            return `${String(h).padStart(2, '0')}:${mins}:00`;
+          }
+          return null;
+        };
+
+        const sqlStart = toSqlTime(courseData.startTime);
+        const sqlEnd = toSqlTime(courseData.endTime);
+        const normalizedDays = Array.from(
+          new Set(
+            courseData.selectedDays
+              .map((d) => DAY_FULL_MAP[String(d || '').trim().toLowerCase()])
+              .filter(Boolean)
+          )
+        );
+
+        if (normalizedDays.length > 0 && sqlStart && sqlEnd) {
+          let slotCohortId = courseData.cohort_id || courseData.cohortId || null;
+          if (!slotCohortId) {
+            const { data: activeBatch } = await supabase
+              .from('batches')
+              .select('id')
+              .eq('pathway_id', pathwayId)
+              .eq('status', 'active')
+              .limit(1)
+              .maybeSingle();
+            slotCohortId = activeBatch?.id || null;
+          }
+
+          const slotModality =
+            format === 'onsite' ? 'onsite' : format === 'hybrid' ? 'hybrid' : 'online_meet';
+
+          // Replace existing slots for this course cleanly
+          await supabase.from('schedule_slots').delete().eq('course_id', cleanId);
+
+          const slotRows = normalizedDays.map((dayName) => ({
+            course_id: cleanId,
+            instructor_id: instructorId,
+            cohort_id: slotCohortId,
+            day_of_week: dayName,
+            start_time: sqlStart,
+            end_time: sqlEnd,
+            modality: slotModality,
+            campus_room: (courseData.campusRoom || courseData.campusLocation || '').trim() || null,
+            meet_link: (courseData.meetingLink || '').trim() || null,
+            status: 'active',
+          }));
+
+          const { error: slotErr } = await supabase.from('schedule_slots').insert(slotRows);
+          if (slotErr) {
+            console.warn('Auto-sync schedule_slots notice:', slotErr.message);
+          }
+        }
+      } catch (schedErr) {
+        console.warn('Auto-sync schedule_slots error:', schedErr?.message || schedErr);
+      }
+    }
+
+    // 4. Sync student enrollments if enrolledStudentIds were supplied
     if (Array.isArray(courseData.enrolledStudentIds)) {
       await syncCourseEnrollmentsSupabase(cleanId, pathwayId, null, courseData.enrolledStudentIds);
     }

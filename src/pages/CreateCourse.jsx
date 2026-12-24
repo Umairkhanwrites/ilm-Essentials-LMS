@@ -11,7 +11,7 @@
  *  - Seamless Course Updates & Persistence
  */
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -58,6 +58,7 @@ import {
   Eye,
   EyeOff,
   Compass,
+  Loader2,
 } from 'lucide-react';
 
 import Layout from '../components/layout/Layout';
@@ -339,7 +340,12 @@ export default function CreateCourse() {
     return d.toISOString().split('T')[0];
   }, []);
 
-  // Form State
+  // Stable course ID for new drafts + publish lock to prevent duplicate course creation
+  const draftCourseIdRef = useRef(id || `crs_${Date.now()}`);
+  const publishingRef = useRef(false);
+  const [isPublishing, setIsPublishing] = useState(false);
+
+  // Form State (Clean slate for new courses — no dummy modules, objectives, handouts, or pre-filled rates)
   const [formData, setFormData] = useState({
     title: '',
     subtitle: '',
@@ -358,85 +364,24 @@ export default function CreateCourse() {
     customInstructorBio: '',
     startDate: todayStr,
     endDate: defaultEndStr,
-    duration: '8 Weeks',
-    selectedDays: ['Tue', 'Thu'],
-    startTime: '06:00 PM',
-    endTime: '08:30 PM',
-    scheduleNotes: 'Tuesdays & Thursdays, 6:00 PM – 8:30 PM PKT',
-    meetingLink: 'https://meet.google.com/ilm-foundations-live',
+    duration: '',
+    selectedDays: [],
+    startTime: '',
+    endTime: '',
+    scheduleNotes: '',
+    meetingLink: '',
     meetingPlatform: 'Google Meet',
     meetingPasscode: '',
-    meetingInstructions: 'Meeting link activates 10 minutes prior to scheduled session.',
-    campusLocation: 'Ilm Essentials Lahore Campus, DHA Phase 6, Lahore',
-    campusRoom: 'Executive Lecture Hall 3 (2nd Floor)',
-    venue: 'Online via Google Meet',
-    fee: 'Ilm Foundations',
+    meetingInstructions: '',
+    campusLocation: '',
+    campusRoom: '',
+    venue: '',
+    fee: '',
     capacity: 150,
     status: 'Active',
-    learningObjectives: [
-      'Master core classical Islamic principles and authentic methodologies',
-      'Understand contextual application to modern ethical dilemmas',
-      'Engage directly with traditional primary texts and classical commentaries',
-    ],
-    resources: [
-      { id: 'res_1', title: 'Course Syllabus & Reading Roadmap (PDF)', type: 'pdf', size: '2.4 MB' },
-      { id: 'res_2', title: 'Classical Terminology Glossary (Handout)', type: 'slides', size: '1.2 MB' },
-    ],
-    modules: [
-      {
-        id: `mod_${Date.now()}_1`,
-        title: 'Module 1: Foundations & Classical Framework',
-        lessons: [
-          {
-            id: `les_${Date.now()}_1`,
-            title: 'Course Introduction & Spiritual Intentions',
-            type: 'video',
-            duration: '45 min',
-            videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-            lectureNotes: 'Introduction to foundational terminology, scholarly lineage, and academic prerequisites.',
-            content: '',
-            meetingLink: 'https://meet.google.com/ilm-foundations-live',
-            sessionSchedule: 'Tuesday, 6:00 PM PKT',
-            quizQuestions: [],
-          },
-          {
-            id: `les_${Date.now()}_2`,
-            title: 'Historical Transmission of Sacred Knowledge',
-            type: 'reading',
-            duration: '30 min',
-            videoUrl: '',
-            lectureNotes: '',
-            content: 'Detailed reading examining the unbroken chains (Isnad) and transmission methodologies across the classical centuries.',
-            meetingLink: '',
-            sessionSchedule: '',
-            quizQuestions: [],
-          },
-          {
-            id: `les_${Date.now()}_3`,
-            title: 'Knowledge Check: Core Terminology',
-            type: 'assessment',
-            duration: '20 min',
-            videoUrl: '',
-            lectureNotes: '',
-            content: '',
-            passingScore: '70%',
-            quizQuestions: [
-              {
-                id: 'q_1',
-                question: 'What is the primary role of Usul in Islamic legal thought?',
-                options: [
-                  'To derive normative rulings methodically from primary sources',
-                  'To document historical battles exclusively',
-                  'To translate poetic Arabic literature',
-                  'None of the above',
-                ],
-                correctIndex: 0,
-              },
-            ],
-          },
-        ],
-      },
-    ],
+    learningObjectives: [],
+    resources: [],
+    modules: [],
   });
 
   const [formErrors, setFormErrors] = useState({});
@@ -710,8 +655,8 @@ export default function CreateCourse() {
       id: `les_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       title: isAssignment ? 'Module Assignment' : 'New Lesson',
       type: initialType,
-      duration: isAssignment ? 'Assignment' : '45 min',
-      videoUrl: isAssignment ? '' : DEFAULT_BUNNY_VIDEO_URL,
+      duration: isAssignment ? 'Assignment' : '',
+      videoUrl: '',
       lectureNotes: '',
       content: '',
       passingScore: '70%',
@@ -885,6 +830,57 @@ export default function CreateCourse() {
     setActiveLessonEditor(null);
   };
 
+  const autoDetectVideoDuration = useCallback((url, moduleIndex, lessonIndex) => {
+    const cleanUrl = String(url || '').trim();
+    if (!cleanUrl) return;
+
+    const applyDetectedMinutes = (seconds) => {
+      if (!seconds || isNaN(seconds) || seconds <= 0) return;
+      const mins = Math.max(1, Math.round(seconds / 60));
+      setFormData((prev) => ({
+        ...prev,
+        modules: prev.modules.map((mod, mIdx) =>
+          mIdx === moduleIndex
+            ? {
+                ...mod,
+                lessons: mod.lessons.map((les, lIdx) =>
+                  lIdx === lessonIndex ? { ...les, duration: `${mins} min` } : les
+                ),
+              }
+            : mod
+        ),
+      }));
+    };
+
+    // 1. Direct video file (.mp4 / .webm / .mov / .ogg / .m4v) via browser metadata
+    if (/\.(mp4|webm|mov|ogg|m4v)(\?.*)?$/i.test(cleanUrl)) {
+      try {
+        const vid = document.createElement('video');
+        vid.preload = 'metadata';
+        vid.crossOrigin = 'anonymous';
+        vid.onloadedmetadata = () => {
+          applyDetectedMinutes(vid.duration);
+          vid.src = '';
+        };
+        vid.onerror = () => {
+          vid.src = '';
+        };
+        vid.src = cleanUrl;
+      } catch (_) {}
+      return;
+    }
+
+    // 2. Vimeo public oEmbed (returns duration in seconds)
+    if (/vimeo\.com/i.test(cleanUrl)) {
+      fetch(`https://vimeo.com/api/oembed.json?url=${encodeURIComponent(cleanUrl)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.duration) applyDetectedMinutes(data.duration);
+        })
+        .catch(() => {});
+    }
+  }, []);
+
   const handleLessonFieldChange = (moduleIndex, lessonIndex, field, value) => {
     setIsDirty(true);
     let finalValue = value;
@@ -903,7 +899,12 @@ export default function CreateCourse() {
             ...mod,
             lessons: mod.lessons.map((les, lIdx) => {
               if (lIdx === lessonIndex) {
-                return { ...les, [field]: finalValue };
+                const updated = { ...les, [field]: finalValue };
+                // Clear stale quiz questions if lesson type is switched away from assessment/quiz
+                if (field === 'type' && finalValue !== 'assessment') {
+                  updated.quizQuestions = [];
+                }
+                return updated;
               }
               return les;
             }),
@@ -912,6 +913,10 @@ export default function CreateCourse() {
         return mod;
       }),
     }));
+
+    if (field === 'videoUrl' && finalValue) {
+      autoDetectVideoDuration(finalValue, moduleIndex, lessonIndex);
+    }
   };
 
   // Quiz Question Helpers
@@ -1117,74 +1122,86 @@ export default function CreateCourse() {
     }));
   };
 
-  // Final Submit / Save Course
+  // Final Submit / Save Course (locked against double-clicks & duplicate creation)
   const handleFinalSubmit = async (statusOverride) => {
-    const selectedPathway = pathways.find((p) => (p.slug || p.id) === formData.category);
-    const isMultiSem = selectedPathway?.programStructure === 'multi_semester' || selectedPathway?.type === 'cohort' || Number(selectedPathway?.semesters) > 1;
-    const isFoundations = formData.category === 'foundations';
-    const selectedBatch = selectedPathway?.batches?.find((b) => b.id === formData.batchId || b.name === formData.batch) || null;
-    const semesterFeeVal = selectedBatch?.tuition_fee ?? selectedBatch?.tuitionFee ?? selectedPathway?.semesterFee ?? selectedPathway?.defaultTuitionFee ?? 30000;
-    const isOnline = formData.classCategory === 'online';
-    const isOnsite = formData.classCategory === 'onsite';
-    const isHybrid = formData.classCategory === 'hybrid';
+    if (publishingRef.current) return;
+    publishingRef.current = true;
+    setIsPublishing(true);
 
-    const courseToSave = {
-      id: id || `crs_${Date.now()}`,
-      title: formData.title,
-      subtitle: formData.subtitle || `${isFoundations ? 'Ilm Foundations' : 'Ilm Intensives'} Certificate`,
-      category: formData.category,
-      semester: formData.semester || '',
-      format: isOnline ? 'live-online' : (isOnsite ? 'on-site' : 'hybrid'),
-      classCategory: formData.classCategory,
-      level: formData.level,
-      description: formData.description,
-      color: formData.color,
-      instructor: activeInstructor,
-      academic_year: Number(formData.academic_year) || 2026,
-      year: Number(formData.academic_year) || 2026,
-      // Institutional rule: Multi-semester courses inherit the pathway's semester fee
-      fee: isFoundations
-        ? 'Ilm Foundations'
-        : (isMultiSem
-            ? (selectedPathway?.name || `PKR ${Number(semesterFeeVal).toLocaleString()}`)
-            : (formData.fee?.startsWith('PKR') ? formData.fee : `PKR ${formData.fee}`)),
-      semester_fee: isMultiSem ? Number(semesterFeeVal) : null,
-      capacity: Number(formData.capacity) || (isFoundations ? 150 : 100),
-      status: statusOverride || formData.status,
-      startDate: formData.startDate,
-      endDate: formData.endDate,
-      duration: formData.duration,
-      schedule: formData.scheduleNotes,
-      meetingLink: (isOnline || isHybrid) ? formData.meetingLink : '',
-      meetingPlatform: formData.meetingPlatform,
-      meetingPasscode: formData.meetingPasscode,
-      meetingInstructions: formData.meetingInstructions,
-      campusLocation: (isOnsite || isHybrid) ? formData.campusLocation : '',
-      campusRoom: formData.campusRoom,
-      venue: isOnline
-        ? `Live Online (${formData.meetingPlatform})`
-        : isHybrid
-        ? `${formData.campusLocation} & Live Online`
-        : formData.campusLocation,
-      modules: formData.modules,
-      resources: formData.resources,
-      learningObjectives: formData.learningObjectives.filter((o) => o.trim().length > 0),
-    };
-
-    // 1. Sync to Supabase PostgreSQL (courses, modules, lessons)
     try {
+      const selectedPathway = pathways.find((p) => (p.slug || p.id) === formData.category);
+      const isMultiSem = selectedPathway?.programStructure === 'multi_semester' || selectedPathway?.type === 'cohort' || Number(selectedPathway?.semesters) > 1;
+      const isFoundations = formData.category === 'foundations';
+      const selectedBatch = selectedPathway?.batches?.find((b) => b.id === formData.batchId || b.name === formData.batch) || null;
+      const semesterFeeVal = selectedBatch?.tuition_fee ?? selectedBatch?.tuitionFee ?? selectedPathway?.semesterFee ?? selectedPathway?.defaultTuitionFee ?? 0;
+      const isOnline = formData.classCategory === 'online';
+      const isOnsite = formData.classCategory === 'onsite';
+      const isHybrid = formData.classCategory === 'hybrid';
+      const cleanFeeStr = String(formData.fee || '').trim();
+
+      const courseToSave = {
+        id: id || draftCourseIdRef.current,
+        title: formData.title,
+        subtitle: formData.subtitle || `${isFoundations ? 'Ilm Foundations' : (selectedPathway?.name || 'Certificate')}`,
+        category: formData.category,
+        semester: formData.semester || '',
+        format: isOnline ? 'live-online' : (isOnsite ? 'on-site' : 'hybrid'),
+        classCategory: formData.classCategory,
+        level: formData.level,
+        description: formData.description,
+        color: formData.color,
+        instructor: activeInstructor,
+        academic_year: Number(formData.academic_year) || 2026,
+        year: Number(formData.academic_year) || 2026,
+        // Multi-semester courses inherit pathway semester fee; standalone courses use admin-entered fee only
+        fee: isFoundations
+          ? 'Ilm Foundations'
+          : isMultiSem
+          ? (selectedPathway?.name || (semesterFeeVal ? `PKR ${Number(semesterFeeVal).toLocaleString()}` : ''))
+          : cleanFeeStr
+          ? (cleanFeeStr.startsWith('PKR') ? cleanFeeStr : `PKR ${cleanFeeStr}`)
+          : '',
+        semester_fee: isMultiSem && semesterFeeVal ? Number(semesterFeeVal) : null,
+        capacity: Number(formData.capacity) || (isFoundations ? 150 : 100),
+        status: statusOverride || formData.status,
+        startDate: formData.startDate,
+        endDate: formData.endDate,
+        duration: formData.duration,
+        schedule: formData.scheduleNotes,
+        selectedDays: formData.selectedDays || [],
+        startTime: formData.startTime || '',
+        endTime: formData.endTime || '',
+        meetingLink: (isOnline || isHybrid) ? formData.meetingLink : '',
+        meetingPlatform: formData.meetingPlatform,
+        meetingPasscode: formData.meetingPasscode,
+        meetingInstructions: formData.meetingInstructions,
+        campusLocation: (isOnsite || isHybrid) ? formData.campusLocation : '',
+        campusRoom: formData.campusRoom,
+        venue: isOnline
+          ? `Live Online (${formData.meetingPlatform})`
+          : isHybrid
+          ? `${formData.campusLocation || 'Campus'} & Live Online`
+          : formData.campusLocation,
+        modules: formData.modules,
+        resources: formData.resources,
+        learningObjectives: formData.learningObjectives.filter((o) => o.trim().length > 0),
+      };
+
+      // 1. Sync to Supabase PostgreSQL (courses, modules, lessons, schedule_slots)
       const res = await saveCourseSupabase(courseToSave, formData.modules);
       if (!res.success) {
         console.warn('Supabase course save notice:', res.error);
       }
+
+      // 2. Persist local cache & navigate
+      saveCourse(courseToSave);
+      setIsDirty(false);
+      navigate('/admin');
     } catch (sbErr) {
       console.error('Error saving course to Supabase:', sbErr);
+      publishingRef.current = false;
+      setIsPublishing(false);
     }
-
-    // 2. Persist local cache & navigate
-    saveCourse(courseToSave);
-    setIsDirty(false);
-    navigate('/admin');
   };
 
   // Handle attempt to exit page
@@ -2245,11 +2262,12 @@ export default function CreateCourse() {
 
                                       <input
                                         type="text"
-                                        value={lesson.duration}
+                                        value={lesson.duration || ''}
                                         onChange={(e) =>
                                           handleLessonFieldChange(modIdx, lesIdx, 'duration', e.target.value)
                                         }
-                                        placeholder="Duration"
+                                        placeholder="Auto"
+                                        title="Auto-calculated from video when available (optional manual override)"
                                         className="w-20 px-2.5 py-1.5 rounded-lg border border-sand-200 bg-sand-50 text-xs font-semibold text-center focus:outline-none"
                                       />
 
@@ -2284,46 +2302,44 @@ export default function CreateCourse() {
                                   {/* Detailed Content Configuration Drawer */}
                                   {isEditorOpen && (
                                     <div className="border-t border-sand-200 p-4 bg-sand-50/60 space-y-4">
-                                      {/* LIVE CLASS MEETING LINK (for Online & Hybrid courses) */}
+                                      {/* LIVE CLASS MEETING LINK (Inherited automatically from Course Step 2 Schedule) */}
                                       {(formData.classCategory === 'online' || formData.classCategory === 'hybrid') && (
                                         <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2">
-                                          <div className="flex items-center justify-between">
+                                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
                                             <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
                                               <Video size={13} className="text-emerald-700" />
-                                              <span>Live Class Session Meeting Link (Google Meet / Zoom)</span>
+                                              <span>Live Class Schedule &amp; Meeting Link</span>
                                             </div>
-                                            {formData.meetingLink && (
-                                              <button
-                                                type="button"
-                                                onClick={() => handleLessonFieldChange(modIdx, lesIdx, 'meetingLink', formData.meetingLink)}
-                                                className="text-[10px] font-bold text-emerald-700 hover:text-emerald-900 hover:underline cursor-pointer"
-                                              >
-                                                Use Course Default Link
-                                              </button>
+                                            {formData.scheduleNotes && (
+                                              <span className="text-[11px] font-semibold text-emerald-800 bg-white px-2 py-0.5 rounded-md border border-emerald-200">
+                                                Synced: {formData.scheduleNotes}
+                                              </span>
                                             )}
                                           </div>
-                                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                            <div>
-                                              <input
-                                                type="url"
-                                                value={lesson.meetingLink || ''}
-                                                onChange={(e) => handleLessonFieldChange(modIdx, lesIdx, 'meetingLink', e.target.value)}
-                                                placeholder={formData.meetingLink || ''}
-                                                className="w-full px-2.5 py-1.5 border border-emerald-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                                              />
-                                            </div>
-                                            <div>
-                                              <input
-                                                type="text"
-                                                value={lesson.sessionSchedule || ''}
-                                                onChange={(e) => handleLessonFieldChange(modIdx, lesIdx, 'sessionSchedule', e.target.value)}
-                                                className="w-full px-2.5 py-1.5 border border-emerald-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                                              />
-                                            </div>
+                                          <div className="text-[11px] text-emerald-800">
+                                            {formData.meetingLink ? (
+                                              <span>
+                                                Automatically uses your course meeting link from Step 2 (
+                                                <span className="font-mono text-[10px]">{formData.meetingLink}</span>).
+                                              </span>
+                                            ) : (
+                                              <span>
+                                                Set your course meeting link &amp; timings in <strong>Step 2 (Faculty &amp; Schedule)</strong> to apply automatically to all live classes.
+                                              </span>
+                                            )}
                                           </div>
-                                          <span className="text-[10px] text-emerald-700 block">
-                                            Students will see a "Join Live Class" button in this lesson and get notified with this direct URL.
-                                          </span>
+                                          <div>
+                                            <label className="block text-[10px] font-semibold text-emerald-900/80 mb-1">
+                                              Optional: Custom Meeting Link Override (only if this specific lesson uses a different link)
+                                            </label>
+                                            <input
+                                              type="url"
+                                              value={lesson.meetingLink || ''}
+                                              onChange={(e) => handleLessonFieldChange(modIdx, lesIdx, 'meetingLink', e.target.value)}
+                                              placeholder="Leave blank to use course meeting link"
+                                              className="w-full px-2.5 py-1.5 border border-emerald-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                                            />
+                                          </div>
                                         </div>
                                       )}
 
@@ -2944,18 +2960,26 @@ export default function CreateCourse() {
                   <div className="flex items-center gap-3">
                     <button
                       type="button"
+                      disabled={isPublishing}
                       onClick={() => handleFinalSubmit('Draft')}
-                      className="px-5 py-3 rounded-xl border border-sand-300 text-ink-700 hover:bg-sand-100 text-xs font-bold transition-colors cursor-pointer"
+                      className="px-5 py-3 rounded-xl border border-sand-300 text-ink-700 hover:bg-sand-100 disabled:opacity-50 disabled:cursor-not-allowed text-xs font-bold transition-colors cursor-pointer"
                     >
-                      Save as Draft
+                      {isPublishing ? 'Saving...' : 'Save as Draft'}
                     </button>
                     <button
                       type="button"
+                      disabled={isPublishing}
                       onClick={() => handleFinalSubmit('Active')}
-                      className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-gold-500 hover:bg-gold-400 text-primary-950 text-xs font-bold transition-all shadow-md cursor-pointer"
+                      className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-gold-500 hover:bg-gold-400 disabled:opacity-60 disabled:cursor-not-allowed text-primary-950 text-xs font-bold transition-all shadow-md cursor-pointer"
                     >
-                      <Sparkles size={15} />
-                      {isEditMode ? 'Update & Save Course' : 'Publish & Launch Course'}
+                      {isPublishing ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
+                      {isPublishing
+                        ? isEditMode
+                          ? 'Updating Course...'
+                          : 'Publishing Course...'
+                        : isEditMode
+                        ? 'Update & Save Course'
+                        : 'Publish & Launch Course'}
                     </button>
                   </div>
                 )}

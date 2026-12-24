@@ -1102,6 +1102,8 @@ export default function AdminDashboard() {
 
   const [isInstructorModalOpen, setIsInstructorModalOpen] = useState(false);
   const [editingInstructor, setEditingInstructor] = useState(null);
+  const [isUploadingFacultyPhoto, setIsUploadingFacultyPhoto] = useState(false);
+  const [facultyPhotoError, setFacultyPhotoError] = useState('');
   const [instructorFormData, setInstructorFormData] = useState({
     name: '',
     email: '',
@@ -1156,6 +1158,43 @@ export default function AdminDashboard() {
       avatar: inst.avatar || '',
     });
     setIsInstructorModalOpen(true);
+  };
+
+  const handleUploadFacultyPhoto = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setFacultyPhotoError('');
+
+    if (!file.type.startsWith('image/')) {
+      setFacultyPhotoError('Please select a JPG, PNG, or WebP image file.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setFacultyPhotoError('Image must be 5 MB or smaller.');
+      return;
+    }
+
+    setIsUploadingFacultyPhoto(true);
+    try {
+      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const path = `faculty_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
+      const { error: upErr } = await supabase.storage
+        .from('faculty_avatars')
+        .upload(path, file, { cacheControl: '3600', upsert: true });
+
+      if (upErr) throw upErr;
+
+      const { data: urlData } = supabase.storage.from('faculty_avatars').getPublicUrl(path);
+      if (urlData?.publicUrl) {
+        setInstructorFormData((prev) => ({ ...prev, avatar: urlData.publicUrl }));
+      }
+    } catch (err) {
+      console.error('Faculty photo upload failed:', err);
+      setFacultyPhotoError(err?.message || 'Failed to upload photo.');
+    } finally {
+      setIsUploadingFacultyPhoto(false);
+    }
   };
 
   const handleSaveInstructorForm = async (e) => {
@@ -8788,6 +8827,53 @@ export default function AdminDashboard() {
               </div>
 
               <form onSubmit={handleSaveInstructorForm} className="p-6 space-y-3.5">
+                {/* Faculty Profile Photo Upload */}
+                <div className="flex items-center gap-4 p-3 rounded-xl bg-sand-50/80 border border-sand-200">
+                  <div className="h-14 w-14 rounded-full overflow-hidden border-2 border-white shadow-xs bg-primary-100 text-primary-900 flex items-center justify-center shrink-0">
+                    {instructorFormData.avatar ? (
+                      <img
+                        src={instructorFormData.avatar}
+                        alt={instructorFormData.name || 'Faculty'}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <User size={22} className="text-primary-700" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-bold text-ink-900">Faculty Profile Picture</div>
+                    <div className="text-[11px] text-ink-500 mt-0.5">
+                      Upload a clear headshot (JPG, PNG, or WebP · max 5 MB).
+                    </div>
+                    <div className="flex items-center gap-2 mt-2">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-primary-900 text-primary-900 hover:text-white border border-sand-300 text-[11px] font-bold transition-colors cursor-pointer">
+                        <UploadCloud size={12} />
+                        <span>{isUploadingFacultyPhoto ? 'Uploading...' : instructorFormData.avatar ? 'Change Photo' : 'Upload Photo'}</span>
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          disabled={isUploadingFacultyPhoto}
+                          onChange={handleUploadFacultyPhoto}
+                          className="hidden"
+                        />
+                      </label>
+                      {instructorFormData.avatar && (
+                        <button
+                          type="button"
+                          disabled={isUploadingFacultyPhoto}
+                          onClick={() => setInstructorFormData((prev) => ({ ...prev, avatar: '' }))}
+                          className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    {facultyPhotoError && (
+                      <div className="text-[11px] text-red-600 font-medium mt-1">{facultyPhotoError}</div>
+                    )}
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="text-xs font-bold text-ink-700 block mb-1">

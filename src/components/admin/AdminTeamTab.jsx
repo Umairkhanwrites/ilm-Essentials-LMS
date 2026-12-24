@@ -119,19 +119,61 @@ export default function AdminTeamTab({ currentUser, onChangeOwnPassword, onShowT
   const [ownPassError, setOwnPassError] = useState('');
 
   const invokeManageAdmins = useCallback(async (body) => {
-    const { data, error } = await supabase.functions.invoke('manage-admin-users', { body });
-    if (error) {
-      let msg = error.message || 'Request failed';
-      try {
-        const ctx = await error.context?.json?.();
-        if (ctx?.error) msg = ctx.error;
-      } catch (_) {}
-      throw new Error(msg);
+    const getFreshToken = async (forceRefresh = false) => {
+      if (forceRefresh) {
+        const { data: refreshed } = await supabase.auth.refreshSession();
+        return refreshed?.session?.access_token || null;
+      }
+      const { data: current } = await supabase.auth.getSession();
+      const sess = current?.session;
+      const nowSec = Math.floor(Date.now() / 1000);
+      // Proactively refresh if missing or expiring within 60 seconds
+      if (!sess?.access_token || (sess.expires_at && sess.expires_at - nowSec < 60)) {
+        const { data: refreshed } = await supabase.auth.refreshSession();
+        return refreshed?.session?.access_token || sess?.access_token || null;
+      }
+      return sess.access_token;
+    };
+
+    const runCall = async (accessToken) => {
+      const headers = accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
+      const { data, error } = await supabase.functions.invoke('manage-admin-users', {
+        body,
+        headers,
+      });
+      if (error) {
+        let msg = error.message || 'Request failed';
+        let status = error.context?.status || null;
+        try {
+          const ctx = await error.context?.json?.();
+          if (ctx?.error) msg = ctx.error;
+        } catch (_) {}
+        const err = new Error(msg);
+        err.status = status;
+        throw err;
+      }
+      if (data?.error) {
+        throw new Error(data.error);
+      }
+      return data;
+    };
+
+    try {
+      const token = await getFreshToken(false);
+      return await runCall(token);
+    } catch (firstErr) {
+      const isAuthErr =
+        firstErr?.status === 401 ||
+        /unauthorized|jwt|token|session/i.test(String(firstErr?.message || ''));
+      if (isAuthErr) {
+        const refreshedToken = await getFreshToken(true);
+        if (refreshedToken) {
+          return await runCall(refreshedToken);
+        }
+        throw new Error('Your admin session expired. Please log out and sign in again.');
+      }
+      throw firstErr;
     }
-    if (data?.error) {
-      throw new Error(data.error);
-    }
-    return data;
   }, []);
 
   const fetchAdmins = useCallback(async () => {
