@@ -56,6 +56,13 @@ export async function saveMessageTemplate(template, adminName = 'Administrator')
     subject: String(template.subject || '').trim(),
     body: String(template.body || ''),
     cta_label: String(template.cta_label || '').trim(),
+    ...(template.channel === 'email'
+      ? {
+          header_title: String(template.header_title ?? 'ilm essentials').trim(),
+          header_subtitle: String(template.header_subtitle ?? 'Student Learning Portal').trim(),
+          footer_text: String(template.footer_text ?? 'Ilm Essentials LMS').trim(),
+        }
+      : {}),
     is_enabled: Boolean(template.is_enabled),
     updated_by: adminName,
     updated_at: new Date().toISOString(),
@@ -92,6 +99,13 @@ export async function resetMessageTemplateToDefault(template, adminName = 'Admin
     subject: template.default_subject || '',
     body: template.default_body || '',
     cta_label: template.default_cta_label || '',
+    ...(template.channel === 'email'
+      ? {
+          header_title: template.default_header_title || 'ilm essentials',
+          header_subtitle: template.default_header_subtitle || 'Student Learning Portal',
+          footer_text: template.default_footer_text || 'Ilm Essentials LMS',
+        }
+      : {}),
     updated_by: adminName,
     updated_at: new Date().toISOString(),
   };
@@ -128,6 +142,9 @@ export async function sendLmsEmail({
   overrideSubject,
   overrideBody,
   overrideCtaLabel,
+  overrideHeaderTitle,
+  overrideHeaderSubtitle,
+  overrideFooterText,
   isTest = false,
 }) {
   if (!isSupabaseConfigured) {
@@ -159,6 +176,9 @@ export async function sendLmsEmail({
         overrideSubject,
         overrideBody,
         overrideCtaLabel,
+        overrideHeaderTitle,
+        overrideHeaderSubtitle,
+        overrideFooterText,
         isTest,
       },
       headers,

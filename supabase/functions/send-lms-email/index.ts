@@ -41,17 +41,26 @@ function buildBrandedHtmlEmail({
   bodyText,
   ctaLabel,
   ctaUrl,
+  headerTitle = "ilm essentials",
+  headerSubtitle = "Student Learning Portal",
+  footerText = "Ilm Essentials LMS",
   isTest = false,
 }: {
   subject: string;
   bodyText: string;
   ctaLabel?: string;
   ctaUrl?: string;
+  headerTitle?: string;
+  headerSubtitle?: string;
+  footerText?: string;
   isTest?: boolean;
 }) {
   const safeBodyHtml = escapeHtml(bodyText).replace(/\r?\n/g, "<br />");
   const safeCtaLabel = ctaLabel ? escapeHtml(ctaLabel) : "";
   const safeCtaUrl = ctaUrl || "https://learn.ilmessentials.pk/login";
+  const safeHeaderTitle = escapeHtml(headerTitle || "ilm essentials");
+  const safeHeaderSubtitle = escapeHtml(headerSubtitle || "");
+  const safeFooterText = escapeHtml(footerText || "");
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -71,8 +80,8 @@ function buildBrandedHtmlEmail({
               <table width="100%" cellspacing="0" cellpadding="0">
                 <tr>
                   <td>
-                    <div style="font-size:20px;font-weight:700;color:#FFFFFF;letter-spacing:-0.3px;">ilm essentials</div>
-                    <div style="font-size:11px;font-weight:600;color:#D4AF37;text-transform:uppercase;letter-spacing:1.2px;margin-top:3px;">Student Learning Portal</div>
+                    <div style="font-size:20px;font-weight:700;color:#FFFFFF;letter-spacing:-0.3px;">${safeHeaderTitle}</div>
+                    ${safeHeaderSubtitle ? `<div style="font-size:11px;font-weight:600;color:#D4AF37;text-transform:uppercase;letter-spacing:1.2px;margin-top:3px;">${safeHeaderSubtitle}</div>` : ""}
                   </td>
                   ${isTest ? `<td align="right"><span style="display:inline-block;background:rgba(255,255,255,0.14);color:#FDE68A;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;">TEST PREVIEW</span></td>` : ""}
                 </tr>
@@ -97,11 +106,11 @@ function buildBrandedHtmlEmail({
               : ""
           }
           <!-- Footer -->
-          <tr>
+          ${safeFooterText ? `<tr>
             <td style="background-color:#FAF8F4;border-top:1px solid #EFEAE0;padding:16px 28px;text-align:center;font-size:11px;color:#7A7A8C;">
-              Ilm Essentials LMS
+              ${safeFooterText}
             </td>
-          </tr>
+          </tr>` : ""}
         </table>
       </td>
     </tr>
@@ -171,6 +180,9 @@ serve(async (req) => {
       overrideSubject,
       overrideBody,
       overrideCtaLabel,
+      overrideHeaderTitle,
+      overrideHeaderSubtitle,
+      overrideFooterText,
       isTest = false,
     } = payload || {};
 
@@ -183,6 +195,9 @@ serve(async (req) => {
     let rawSubject = overrideSubject || "";
     let rawBody = overrideBody || "";
     let rawCta = overrideCtaLabel ?? "";
+    let rawHeaderTitle = overrideHeaderTitle ?? "";
+    let rawHeaderSubtitle = overrideHeaderSubtitle ?? "";
+    let rawFooterText = overrideFooterText ?? "";
 
     if (templateKey) {
       const { data: tpl } = await supabaseAdmin
@@ -202,6 +217,9 @@ serve(async (req) => {
         if (!rawSubject) rawSubject = tpl.subject || tpl.default_subject || "";
         if (!rawBody) rawBody = tpl.body || tpl.default_body || "";
         if (!rawCta && rawCta !== null) rawCta = tpl.cta_label || tpl.default_cta_label || "";
+        if (overrideHeaderTitle === undefined) rawHeaderTitle = tpl.header_title ?? tpl.default_header_title ?? "ilm essentials";
+        if (overrideHeaderSubtitle === undefined) rawHeaderSubtitle = tpl.header_subtitle ?? tpl.default_header_subtitle ?? "Student Learning Portal";
+        if (overrideFooterText === undefined) rawFooterText = tpl.footer_text ?? tpl.default_footer_text ?? "Ilm Essentials LMS";
       }
     }
 
@@ -223,6 +241,9 @@ serve(async (req) => {
       bodyText: renderedBody,
       ctaLabel: renderedCta,
       ctaUrl: String(finalVars.portal_url || "https://learn.ilmessentials.pk/login"),
+      headerTitle: renderTemplate(rawHeaderTitle || "ilm essentials", finalVars),
+      headerSubtitle: renderTemplate(rawHeaderSubtitle, finalVars),
+      footerText: renderTemplate(rawFooterText, finalVars),
       isTest: Boolean(isTest),
     });
 

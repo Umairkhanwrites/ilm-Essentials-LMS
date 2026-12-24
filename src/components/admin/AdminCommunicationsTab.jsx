@@ -34,6 +34,9 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
   const [draftSubject, setDraftSubject] = useState('');
   const [draftBody, setDraftBody] = useState('');
   const [draftCta, setDraftCta] = useState('');
+  const [draftHeaderTitle, setDraftHeaderTitle] = useState('ilm essentials');
+  const [draftHeaderSubtitle, setDraftHeaderSubtitle] = useState('Student Learning Portal');
+  const [draftFooterText, setDraftFooterText] = useState('Ilm Essentials LMS');
   const [draftEnabled, setDraftEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -86,6 +89,9 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
     setDraftSubject(activeTemplate.subject || '');
     setDraftBody(activeTemplate.body || '');
     setDraftCta(activeTemplate.cta_label || '');
+    setDraftHeaderTitle(activeTemplate.header_title ?? 'ilm essentials');
+    setDraftHeaderSubtitle(activeTemplate.header_subtitle ?? 'Student Learning Portal');
+    setDraftFooterText(activeTemplate.footer_text ?? 'Ilm Essentials LMS');
     setDraftEnabled(Boolean(activeTemplate.is_enabled));
   }, [activeTemplate]);
 
@@ -95,9 +101,13 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
       draftSubject !== (activeTemplate.subject || '') ||
       draftBody !== (activeTemplate.body || '') ||
       draftCta !== (activeTemplate.cta_label || '') ||
+      (activeTemplate.channel === 'email' &&
+        (draftHeaderTitle !== (activeTemplate.header_title ?? 'ilm essentials') ||
+          draftHeaderSubtitle !== (activeTemplate.header_subtitle ?? 'Student Learning Portal') ||
+          draftFooterText !== (activeTemplate.footer_text ?? 'Ilm Essentials LMS'))) ||
       draftEnabled !== Boolean(activeTemplate.is_enabled)
     );
-  }, [activeTemplate, draftSubject, draftBody, draftCta, draftEnabled]);
+  }, [activeTemplate, draftSubject, draftBody, draftCta, draftHeaderTitle, draftHeaderSubtitle, draftFooterText, draftEnabled]);
 
   const insertVariable = (varName) => {
     const token = `{{${varName}}}`;
@@ -127,6 +137,9 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
           subject: draftSubject,
           body: draftBody,
           cta_label: draftCta,
+          header_title: draftHeaderTitle,
+          header_subtitle: draftHeaderSubtitle,
+          footer_text: draftFooterText,
           is_enabled: draftEnabled,
         },
         adminName
@@ -176,6 +189,9 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
         overrideSubject: draftSubject,
         overrideBody: draftBody,
         overrideCtaLabel: draftCta,
+        overrideHeaderTitle: draftHeaderTitle,
+        overrideHeaderSubtitle: draftHeaderSubtitle,
+        overrideFooterText: draftFooterText,
         isTest: true,
       });
       if (!res.success) {
@@ -385,6 +401,45 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
                   </div>
                 </div>
 
+                {/* Email Header & Footer Branding Fields */}
+                {activeChannel === 'email' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-ink-700 mb-1">
+                        Email Header Title
+                      </label>
+                      <input
+                        type="text"
+                        value={draftHeaderTitle}
+                        onChange={(e) => setDraftHeaderTitle(e.target.value)}
+                        className="w-full px-3 py-2 text-xs rounded-xl border border-sand-300 bg-white text-ink-900 focus:outline-none focus:border-primary-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-ink-700 mb-1">
+                        Email Header Subtitle
+                      </label>
+                      <input
+                        type="text"
+                        value={draftHeaderSubtitle}
+                        onChange={(e) => setDraftHeaderSubtitle(e.target.value)}
+                        className="w-full px-3 py-2 text-xs rounded-xl border border-sand-300 bg-white text-ink-900 focus:outline-none focus:border-primary-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-ink-700 mb-1">
+                        Email Footer Text
+                      </label>
+                      <input
+                        type="text"
+                        value={draftFooterText}
+                        onChange={(e) => setDraftFooterText(e.target.value)}
+                        className="w-full px-3 py-2 text-xs rounded-xl border border-sand-300 bg-white text-ink-900 focus:outline-none focus:border-primary-600"
+                      />
+                    </div>
+                  </div>
+                )}
+
                 {/* Clickable Dynamic Variables */}
                 {Array.isArray(activeTemplate.variables) && activeTemplate.variables.length > 0 && (
                   <div className="space-y-1.5">
@@ -493,10 +548,14 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
                       {/* Branded Email Header */}
                       <div className="px-6 py-4 bg-primary-950 text-white flex items-center justify-between">
                         <div>
-                          <div className="text-sm font-heading font-bold tracking-tight">ilm essentials</div>
-                          <div className="text-[10px] text-gold-300 uppercase tracking-wider">
-                            Student Learning Portal
+                          <div className="text-sm font-heading font-bold tracking-tight">
+                            {draftHeaderTitle || 'ilm essentials'}
                           </div>
+                          {draftHeaderSubtitle && (
+                            <div className="text-[10px] text-gold-300 uppercase tracking-wider">
+                              {draftHeaderSubtitle}
+                            </div>
+                          )}
                         </div>
                         <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-white/80 font-medium">
                           Automated Email
@@ -524,9 +583,11 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
                       )}
 
                       {/* Footer */}
-                      <div className="px-6 py-3 bg-sand-50 border-t border-sand-100 text-[10px] text-ink-400 text-center">
-                        Ilm Essentials LMS
-                      </div>
+                      {draftFooterText && (
+                        <div className="px-6 py-3 bg-sand-50 border-t border-sand-100 text-[10px] text-ink-400 text-center">
+                          {draftFooterText}
+                        </div>
+                      )}
                     </div>
                   </div>
                 ) : (
