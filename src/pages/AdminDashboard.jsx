@@ -4409,9 +4409,19 @@ export default function AdminDashboard() {
                     courseTitle: c.title,
                     instructor: c.instructor || '—',
                     enrolledCount,
+                    createdAt: les.created_at || les.createdAt || les.updated_at || c.created_at || null,
+                    sortOrder: Number(les.sort_order ?? les.lessonNumber ?? 0),
                   });
                 });
               });
+            });
+
+            // Sort most recent lesson first (descending by timestamp, tie-break by higher lesson/sort order)
+            pendingAttendanceLessons.sort((a, b) => {
+              const tA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+              const tB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+              if (tB !== tA) return tB - tA;
+              return (b.sortOrder || 0) - (a.sortOrder || 0);
             });
 
             const filteredPendingLessons = pendingAttendanceLessons.filter((item) => {
@@ -5665,9 +5675,19 @@ export default function AdminDashboard() {
                                   {item.lessonNumber ? `Lesson ${item.lessonNumber}: ` : ''}
                                   {item.lessonTitle}
                                 </div>
-                                {item.moduleTitle && (
-                                  <div className="text-[11px] text-ink-400 mt-0.5">{item.moduleTitle}</div>
-                                )}
+                                <div className="text-[11px] text-ink-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                  {item.moduleTitle && <span>{item.moduleTitle}</span>}
+                                  {item.createdAt && (
+                                    <span>
+                                      {item.moduleTitle ? '· ' : ''}
+                                      {new Date(item.createdAt).toLocaleDateString('en-GB', {
+                                        day: 'numeric',
+                                        month: 'short',
+                                        year: 'numeric',
+                                      })}
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td className="py-3 px-4 text-xs font-semibold text-ink-800 whitespace-nowrap">
                                 {item.courseTitle}
