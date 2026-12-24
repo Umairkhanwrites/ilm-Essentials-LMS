@@ -469,7 +469,7 @@ export default function ScheduleDrawer({
           <div className="px-6 py-4 bg-white border-b border-sand-200 flex items-center justify-between shrink-0">
             <div>
               <h2 className="text-base font-bold font-heading text-ink-900">
-                {isEditing ? 'Edit Lecture Slot' : 'Add Lecture Slot'}
+                {isEditing ? 'Edit Lecture Slot' : 'Add Extra Session'}
               </h2>
               <p className="text-xs text-ink-500 mt-0.5">
                 {formData.cohortName} • {formData.enrolledCount} students enrolled

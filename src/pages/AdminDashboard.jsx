@@ -7377,10 +7377,11 @@ export default function AdminDashboard() {
                 <button
                   type="button"
                   onClick={handleOpenAddScheduleSlot}
+                  title="Schedule a makeup class, revision, or extra session"
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold transition-all shadow-sm cursor-pointer whitespace-nowrap self-start sm:self-auto"
                 >
                   <Plus size={14} />
-                  <span>Add Lecture Slot</span>
+                  <span>Add Extra Session</span>
                 </button>
               </div>
 
