@@ -358,10 +358,38 @@ export default function LectureAccessSection({
 
   const hasSelection = Boolean(selectedCourseId && selectedLessonId && targetLessons.length > 0);
 
-  // Filter students based on search and status (only when a Course & Lesson are selected)
+  // Only include students actually enrolled in the selected course(s) (matching Year + Program + Course filters)
+  const enrolledStudentsInSelection = useMemo(() => {
+    if (!hasSelection) return [];
+    const targetCourses =
+      selectedCourseId === 'all'
+        ? filteredCourses
+        : activeCourse
+        ? [activeCourse]
+        : [];
+    if (targetCourses.length === 0) return [];
+
+    const targetCourseIds = new Set(targetCourses.map((c) => c.id));
+    const enrolledIdsSet = new Set();
+    targetCourses.forEach((c) => {
+      if (Array.isArray(c.enrolledStudentIds)) {
+        c.enrolledStudentIds.forEach((id) => enrolledIdsSet.add(id));
+      }
+    });
+
+    return allStudents.filter((std) => {
+      if (enrolledIdsSet.has(std.id)) return true;
+      if (Array.isArray(std.enrollments)) {
+        return std.enrollments.some((e) => targetCourseIds.has(e.courseId || e.course_id));
+      }
+      return false;
+    });
+  }, [hasSelection, selectedCourseId, filteredCourses, activeCourse, allStudents]);
+
+  // Filter enrolled students based on search and status (only when a Course & Lesson are selected)
   const filteredStudents = useMemo(() => {
     if (!hasSelection) return [];
-    return allStudents.filter((std) => {
+    return enrolledStudentsInSelection.filter((std) => {
       const q = studentSearchQuery.toLowerCase().trim();
       const matchesSearch =
         !q ||
@@ -379,7 +407,7 @@ export default function LectureAccessSection({
 
       return true;
     });
-  }, [hasSelection, allStudents, studentSearchQuery, overridesMap, statusFilter]);
+  }, [hasSelection, enrolledStudentsInSelection, studentSearchQuery, overridesMap, statusFilter]);
 
   const accessPg = usePagination(
     filteredStudents,
@@ -670,7 +698,7 @@ export default function LectureAccessSection({
 
           <div className="flex items-center gap-1 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">
             {[
-              { id: 'all', label: hasSelection ? `All (${allStudents.length})` : 'All' },
+              { id: 'all', label: hasSelection ? `All (${enrolledStudentsInSelection.length})` : 'All' },
               { id: 'granted', label: 'Granted' },
               { id: 'locked', label: 'Locked' },
               { id: 'overrides', label: 'Custom' },
