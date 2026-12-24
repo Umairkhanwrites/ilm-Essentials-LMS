@@ -87,31 +87,46 @@ export default function ScheduleDrawer({
 }) {
   const isEditing = Boolean(initialSlot?.id);
 
-  // Build dynamic Cohorts list from PostgreSQL batches + fallback
+  // Build dynamic Cohorts list from PostgreSQL batches + Standalone/Intensive Courses option
   const cohortsList = useMemo(() => {
     const activeBatches = Array.isArray(batches)
       ? batches.filter((b) => b.status !== 'archived' && b.id !== 'admin_staff' && b.id !== 'faculty_staff')
       : [];
-    if (activeBatches.length > 0) {
-      return activeBatches.map((b) => {
-        const stdCount = Array.isArray(students)
-          ? students.filter((s) => s.cohort_id === b.id).length
-          : 0;
-        return {
-          id: b.id,
-          name: b.name || b.id,
-          pathwayId: b.pathway_id || 'foundations',
-          semester: Number(b.semester) || 1,
-          enrolledCount: stdCount,
-        };
-      });
-    }
-    return COHORTS_LIST;
+    const list =
+      activeBatches.length > 0
+        ? activeBatches.map((b) => {
+            const stdCount = Array.isArray(students)
+              ? students.filter((s) => s.cohort_id === b.id).length
+              : 0;
+            return {
+              id: b.id,
+              name: b.name || b.id,
+              pathwayId: b.pathway_id || 'foundations',
+              semester: Number(b.semester) || 1,
+              enrolledCount: stdCount,
+            };
+          })
+        : COHORTS_LIST;
+
+    return [
+      ...list,
+      {
+        id: 'standalone_courses',
+        name: 'Standalone / Intensive Courses (No Cohort)',
+        pathwayId: null,
+        semester: 0,
+        enrolledCount: 0,
+      },
+    ];
   }, [batches, students]);
 
   // Build dynamic Courses grouped by Cohort from PostgreSQL courses
   const getCoursesForCohort = (cohortId) => {
     if (Array.isArray(courses) && courses.length > 0) {
+      if (!cohortId || cohortId === 'standalone_courses') {
+        const nonFoundations = courses.filter((c) => (c.category || c.pathway_id) !== 'foundations');
+        return nonFoundations.length > 0 ? nonFoundations : courses;
+      }
       const selectedBatch = cohortsList.find((b) => b.id === cohortId);
       if (cohortId === 'cohort_2026' || cohortId?.includes('intensive')) {
         const intensives = courses.filter((c) => (c.category || c.pathway_id) !== 'foundations');

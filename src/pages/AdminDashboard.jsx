@@ -500,13 +500,18 @@ export default function AdminDashboard() {
           ? matchedBatch.name
           : s.cohort_id === 'foundations_sem1'
           ? 'Ilm Foundations • Semester 1'
+          : matchedCourse?.category && matchedCourse.category !== 'foundations'
+          ? 'Standalone / Intensive'
           : 'Ilm Intensives';
+
+        const normalizedModality =
+          s.modality === 'onsite' ? 'onsite_campus' : (s.modality || 'online_meet');
 
         return {
           id: s.id,
           courseId: s.course_id,
           courseTitle: s.course?.title || matchedCourse?.title || s.course_id,
-          cohortId: s.cohort_id,
+          cohortId: s.cohort_id || 'standalone_courses',
           cohortName: cohortLabel,
           enrolledCount: realEnrolledCount,
           topic: s.course?.title ? `${s.course.title} Lecture` : 'Lecture Session',
@@ -518,7 +523,7 @@ export default function AdminDashboard() {
           durationMinutes: 60,
           scheduleType: 'recurring',
           status: s.status === 'cancelled' ? 'cancelled' : 'scheduled',
-          modality: s.modality,
+          modality: normalizedModality,
           meetLink: s.meet_link || '',
           campusRoom: s.campus_room || '',
           roomCapacity: 35,
@@ -2667,7 +2672,10 @@ export default function AdminDashboard() {
         const endTime = slotData.endTime.length === 5 ? `${slotData.endTime}:00` : slotData.endTime;
 
         const validCohortIds = new Set((Array.isArray(sbBatches) ? sbBatches : []).map((b) => b.id));
-        const resolvedCohortId = validCohortIds.has(slotData.cohortId) ? slotData.cohortId : 'foundations_sem1';
+        const resolvedCohortId =
+          slotData.cohortId && slotData.cohortId !== 'standalone_courses' && validCohortIds.has(slotData.cohortId)
+            ? slotData.cohortId
+            : null;
 
         const slotPayload = {
           course_id: cId,
@@ -2676,7 +2684,12 @@ export default function AdminDashboard() {
           day_of_week: slotData.dayOfWeek,
           start_time: startTime,
           end_time: endTime,
-          modality: slotData.modality === 'onsite_campus' ? 'onsite_campus' : slotData.modality === 'hybrid' ? 'hybrid' : 'online_meet',
+          modality:
+            slotData.modality === 'onsite_campus' || slotData.modality === 'onsite'
+              ? 'onsite_campus'
+              : slotData.modality === 'hybrid'
+              ? 'hybrid'
+              : 'online_meet',
           campus_room: slotData.campusRoom || '',
           meet_link: slotData.meetLink || '',
           status: slotData.status === 'cancelled' ? 'cancelled' : 'active',
@@ -2745,25 +2758,79 @@ export default function AdminDashboard() {
     }
   };
 
-  const handleQuickRemind = (slot) => {
+  const [remindingSlotId, setRemindingSlotId] = useState(null);
+
+  const handleQuickRemind = async (slot) => {
+    if (remindingSlotId) return;
+    setRemindingSlotId(slot.id);
+
+    // Find all enrolled students for this course who have a valid email
+    const matchedCourse = courses.find((c) => c.id === slot.courseId);
+    const enrolledIdSet = new Set(
+      Array.isArray(matchedCourse?.enrolledStudentIds) ? matchedCourse.enrolledStudentIds : []
+    );
+    const recipientStudents = students.filter((st) => {
+      if (!st?.email) return false;
+      if (enrolledIdSet.has(st.id)) return true;
+      if (Array.isArray(st.enrollments)) {
+        return st.enrollments.some((e) => (e.courseId || e.course_id) === slot.courseId);
+      }
+      return false;
+    });
+
+    const timeRange = formatSlotTimeRange(slot.startTime, slot.endTime);
+    const locationLine =
+      slot.modality === 'online_meet' || slot.modality === 'hybrid'
+        ? slot.meetLink
+          ? `Join Live Class: ${slot.meetLink}`
+          : 'Live Online Class (check Student Portal for link)'
+        : `Campus Room: ${slot.campusRoom || 'Lahore DHA Phase 6 Campus'}`;
+
+    let sentCount = 0;
+    const CHUNK = 4;
+    for (let i = 0; i < recipientStudents.length; i += CHUNK) {
+      const slice = recipientStudents.slice(i, i + CHUNK);
+      await Promise.all(
+        slice.map(async (st) => {
+          const res = await sendLmsEmail({
+            to: st.email,
+            overrideSubject: `Class Reminder: ${slot.courseTitle} (${slot.dayOfWeek}, ${timeRange} PKT)`,
+            overrideBody: `Assalamu Alaikum ${st.name || 'Student'},\n\nThis is a friendly reminder for your upcoming class:\n\nCourse: ${slot.courseTitle}\nInstructor: ${slot.instructorName}\nSchedule: ${slot.dayOfWeek}, ${timeRange} PKT\n${locationLine}\n\nPlease join on time.\n\nJazakAllahu Khayran,\nIlm Essentials Academic Team`,
+            overrideCtaLabel: slot.meetLink ? 'Join Live Class' : 'Open Academic Schedule',
+            variables: {
+              student_name: st.name || 'Student',
+              course_title: slot.courseTitle,
+              portal_url: slot.meetLink || `${window.location.origin}/schedule`,
+            },
+          });
+          if (res?.success) sentCount++;
+        })
+      );
+    }
+
     const broadcastData = {
       slotId: slot.id,
       courseTitle: slot.courseTitle,
       cohortName: slot.cohortName,
-      recipientCount: slot.enrolledCount,
+      recipientCount: sentCount,
       type: 'manual_reminder',
-      changeSummary: `Lecture reminder: "${slot.courseTitle}" is coming up on ${slot.dayOfWeek} at ${formatSlotTimeRange(slot.startTime, slot.endTime)} (${slot.modality === 'online_meet' ? 'Google Meet Online' : slot.campusRoom})`,
-      channels: ['in_app', 'email', 'whatsapp'],
-      customNote: 'Looking forward to seeing everyone in class!',
+      changeSummary: `Lecture reminder emailed to ${sentCount} enrolled student(s): "${slot.courseTitle}" on ${slot.dayOfWeek} at ${timeRange} PKT`,
+      channels: ['email'],
+      customNote: locationLine,
     };
     const { updatedNotifs } = recordScheduleNotification(broadcastData);
     setScheduleNotifications(updatedNotifs.filter((n) => !['notif_001', 'notif_002', 'notif_003'].includes(n.id)));
+
     setScheduleToast({
-      message: `✓ Reminder sent to ${slot.enrolledCount} enrolled students in ${slot.cohortName} via Portal, Email & WhatsApp!`,
+      message:
+        recipientStudents.length === 0
+          ? `No enrolled students found for "${slot.courseTitle}" to email.`
+          : `✓ Reminder emailed to ${sentCount} of ${recipientStudents.length} enrolled student(s) for "${slot.courseTitle}".`,
     });
+    setRemindingSlotId(null);
     setTimeout(() => {
       setScheduleToast(null);
-    }, 4000);
+    }, 4500);
   };
 
   const handleCopyMeetLink = (slotId, url) => {
@@ -7560,7 +7627,7 @@ export default function AdminDashboard() {
                                         </>
                                       )}
                                       <span>•</span>
-                                      <span className="text-emerald-800">🔔 Notified {slot.enrolledCount} students</span>
+                                      <span className="text-ink-500">{slot.enrolledCount} enrolled</span>
                                     </div>
                                   </div>
                                 </div>
@@ -7569,12 +7636,13 @@ export default function AdminDashboard() {
                                 <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
                                   <button
                                     type="button"
+                                    disabled={remindingSlotId === slot.id}
                                     onClick={() => handleQuickRemind(slot)}
-                                    className="px-2.5 py-1 rounded-lg text-xs font-semibold text-primary-900 bg-primary-50 hover:bg-primary-100 border border-primary-200 transition-colors inline-flex items-center gap-1 cursor-pointer"
-                                    title="Send instant reminder blast"
+                                    className="px-2.5 py-1 rounded-lg text-xs font-semibold text-primary-900 bg-primary-50 hover:bg-primary-100 disabled:opacity-50 border border-primary-200 transition-colors inline-flex items-center gap-1 cursor-pointer"
+                                    title="Email class reminder to all enrolled students"
                                   >
                                     <Bell size={12} />
-                                    <span>Remind</span>
+                                    <span>{remindingSlotId === slot.id ? 'Sending...' : 'Remind'}</span>
                                   </button>
                                   <button
                                     type="button"

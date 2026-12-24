@@ -2862,7 +2862,7 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
           }
 
           const slotModality =
-            format === 'onsite' ? 'onsite' : format === 'hybrid' ? 'hybrid' : 'online_meet';
+            format === 'onsite' ? 'onsite_campus' : format === 'hybrid' ? 'hybrid' : 'online_meet';
 
           // Replace existing slots for this course cleanly
           await supabase.from('schedule_slots').delete().eq('course_id', cleanId);
