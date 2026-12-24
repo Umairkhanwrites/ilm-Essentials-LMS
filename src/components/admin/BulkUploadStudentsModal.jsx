@@ -228,6 +228,143 @@ const KNOWN_TEMPLATE_KEYS = new Set([
   'notes',
 ]);
 
+const MAPPING_FIELD_OPTIONS = [
+  { value: 'full_name', label: 'Full Name *' },
+  { value: 'email', label: 'Email Address *' },
+  { value: 'phone', label: 'WhatsApp / Phone' },
+  { value: 'gender', label: 'Gender' },
+  { value: 'age', label: 'Age' },
+  { value: 'date_of_birth', label: 'Date of Birth' },
+  { value: 'cnic', label: 'CNIC / National ID' },
+  { value: 'city', label: 'City' },
+  { value: 'country', label: 'Country' },
+  { value: 'timezone', label: 'Timezone' },
+  { value: 'guardian_name', label: 'Guardian Name' },
+  { value: 'guardian_phone', label: 'Guardian Phone' },
+  { value: 'delivery_mode', label: 'Delivery Group (Online/On-site)' },
+  { value: 'password', label: 'Password' },
+  { value: 'notes', label: 'Save to Student Notes' },
+  { value: '__ignore__', label: 'Ignore Column' },
+];
+
+function inferFieldFromHeader(rawHeader) {
+  const exact = normalizeHeaderKey(rawHeader);
+  if (KNOWN_TEMPLATE_KEYS.has(exact)) return exact;
+
+  const text = String(rawHeader || '').toLowerCase();
+  if (!text.trim()) return '__ignore__';
+
+  // Guardian / emergency checks FIRST so "guardian phone" / "guardian name" don't match student phone/name
+  if (/(guardian|parent|father|emergency)/.test(text)) {
+    if (/(phone|mobile|whatsapp|contact|number|cell|tel)/.test(text)) return 'guardian_phone';
+    if (/(name|person)/.test(text)) return 'guardian_name';
+  }
+  if (/(e-?mail)/.test(text)) return 'email';
+  if (/(full.?name|student.?name|your.?name|applicant.?name|\bname\b)/.test(text)) return 'full_name';
+  if (/(whatsapp|mobile|phone|cell|contact.?no|contact.?number|tel)/.test(text)) return 'phone';
+  if (/(gender|sex|brother|sister)/.test(text)) return 'gender';
+  if (/(date.?of.?birth|\bdob\b|birth.?date|birthday)/.test(text)) return 'date_of_birth';
+  if (/(\bage\b|years.?old)/.test(text)) return 'age';
+  if (/(cnic|nic\b|national.?id|identity.?no|b-?form|passport)/.test(text)) return 'cnic';
+  if (/(time.?zone|\btz\b)/.test(text)) return 'timezone';
+  if (/(\bcity\b|town|residence)/.test(text)) return 'city';
+  if (/(country|nation)/.test(text)) return 'country';
+  if (/(delivery|online|on-?site|campus|attendance.?mode|class.?mode|study.?mode|\bmode\b|\bgroup\b|\bformat\b)/.test(text)) {
+    return 'delivery_mode';
+  }
+  if (/(password|passcode)/.test(text)) return 'password';
+  if (/(\bnotes?\b|remarks?|comments?)/.test(text)) return 'notes';
+
+  // Any unrecognized extra column defaults to saving into Student Notes
+  return 'notes';
+}
+
+function autoDetectColumnMapping(rawHeaders, dataRows) {
+  const usedSingleFields = new Set();
+  const mapping = rawHeaders.map((h) => {
+    const inferred = inferFieldFromHeader(h);
+    if (inferred === 'notes' || inferred === '__ignore__') return inferred;
+    if (usedSingleFields.has(inferred)) return 'notes';
+    usedSingleFields.add(inferred);
+    return inferred;
+  });
+
+  // Fallback content-based detection: if email wasn't matched by header, scan sample values
+  if (!usedSingleFields.has('email') && Array.isArray(dataRows) && dataRows.length > 0) {
+    const sample = dataRows.slice(0, 8);
+    for (let colIdx = 0; colIdx < rawHeaders.length; colIdx++) {
+      if (mapping[colIdx] !== 'notes') continue;
+      const nonEmpty = sample.map((r) => String(r[colIdx] || '').trim()).filter(Boolean);
+      if (nonEmpty.length > 0 && nonEmpty.filter((v) => EMAIL_REGEX.test(v)).length >= Math.ceil(nonEmpty.length * 0.6)) {
+        mapping[colIdx] = 'email';
+        usedSingleFields.add('email');
+        break;
+      }
+    }
+  }
+
+  return mapping;
+}
+
+function buildRowsFromMapping(rawHeaders, dataRows, mapping, existingStudentByEmail) {
+  const batchStamp = Date.now();
+  const rawRows = (dataRows || []).map((cells, idx) => {
+    const obj = {};
+    const noteLines = [];
+
+    mapping.forEach((fieldKey, colIdx) => {
+      if (!fieldKey || fieldKey === '__ignore__') return;
+      const val = String(cells[colIdx] ?? '').trim();
+      if (!val) return;
+
+      if (fieldKey === 'notes') {
+        const rawLabel = String(rawHeaders[colIdx] || '').trim();
+        const normLabel = normalizeHeaderKey(rawLabel);
+        if (normLabel === 'notes') {
+          noteLines.push(val);
+        } else if (rawLabel) {
+          noteLines.push(`${rawLabel}: ${val}`);
+        } else {
+          noteLines.push(val);
+        }
+      } else if (!obj[fieldKey]) {
+        obj[fieldKey] = val;
+      }
+    });
+
+    const rowNumber = idx + 2;
+    const rawDob = String(obj.date_of_birth || '').trim();
+    const validDob = /^\d{4}-\d{2}-\d{2}$/.test(rawDob) ? rawDob : '';
+    const rawAge = String(obj.age || '').trim().replace(/[^0-9.]/g, '');
+    const parsedAge =
+      rawAge && !isNaN(Number(rawAge))
+        ? Math.max(1, Math.min(120, Math.round(Number(rawAge))))
+        : null;
+
+    return {
+      uid: `row_${batchStamp}_${idx}`,
+      rowNumber,
+      fullName: String(obj.full_name || '').trim(),
+      email: String(obj.email || '').trim().toLowerCase(),
+      phone: String(obj.phone || '').trim(),
+      gender: normalizeGenderValue(obj.gender),
+      city: String(obj.city || '').trim(),
+      country: String(obj.country || '').trim(),
+      timezone: String(obj.timezone || '').trim(),
+      age: parsedAge,
+      dateOfBirth: validDob,
+      cnic: String(obj.cnic || '').trim(),
+      guardianName: String(obj.guardian_name || '').trim(),
+      guardianPhone: String(obj.guardian_phone || '').trim(),
+      rawDeliveryMode: String(obj.delivery_mode || '').trim(),
+      password: String(obj.password || '').trim(),
+      notes: noteLines.join('\n'),
+    };
+  });
+
+  return revalidateRows(rawRows, existingStudentByEmail);
+}
+
 function normalizeGenderValue(val) {
   const v = String(val || '').trim().toLowerCase();
   if (!v) return '';
@@ -290,8 +427,10 @@ export default function BulkUploadStudentsModal({
   const fileInputRef = useRef(null);
 
   const [fileName, setFileName] = useState('');
+  const [csvRawHeaders, setCsvRawHeaders] = useState([]);
+  const [csvRawDataRows, setCsvRawDataRows] = useState([]);
+  const [columnMapping, setColumnMapping] = useState([]);
   const [parsedRows, setParsedRows] = useState([]);
-  const [extraColumnsDetected, setExtraColumnsDetected] = useState([]);
   const [parseError, setParseError] = useState('');
 
   // Staging review controls (filter, inline edit)
@@ -316,8 +455,10 @@ export default function BulkUploadStudentsModal({
   useEffect(() => {
     if (!isOpen) return;
     setFileName('');
+    setCsvRawHeaders([]);
+    setCsvRawDataRows([]);
+    setColumnMapping([]);
     setParsedRows([]);
-    setExtraColumnsDetected([]);
     setParseError('');
     setReviewFilter('all');
     setEditingRowUid(null);
@@ -477,80 +618,54 @@ export default function BulkUploadStudentsModal({
         }
 
         const rawHeaders = matrix[0].map((h) => String(h || '').trim());
-        const headers = rawHeaders.map(normalizeHeaderKey);
-        if (!headers.includes('full_name') || !headers.includes('email')) {
-          setParseError('Missing required columns: "full_name" and "email". Please use the downloadable CSV template.');
-          setParsedRows([]);
-          setExtraColumnsDetected([]);
-          return;
-        }
-
-        const extraColEntries = [];
-        headers.forEach((key, colIdx) => {
-          const originalLabel = rawHeaders[colIdx];
-          if (originalLabel && !KNOWN_TEMPLATE_KEYS.has(key)) {
-            extraColEntries.push({ colIdx, label: originalLabel });
-          }
-        });
-
-        const batchStamp = Date.now();
-        const rawRows = matrix.slice(1).map((cells, idx) => {
-          const obj = {};
-          headers.forEach((key, colIdx) => {
-            obj[key] = cells[colIdx] ?? '';
-          });
-
-          const rowNumber = idx + 2;
-          const rawDob = String(obj.date_of_birth || '').trim();
-          const validDob = /^\d{4}-\d{2}-\d{2}$/.test(rawDob) ? rawDob : '';
-          const rawAge = String(obj.age || '').trim();
-          const parsedAge = rawAge && !isNaN(Number(rawAge)) ? Math.max(1, Math.min(120, Math.round(Number(rawAge)))) : null;
-
-          // Combine explicit notes column + any extra unrecognized CSV columns into student notes
-          const noteLines = [];
-          const baseNotes = String(obj.notes || '').trim();
-          if (baseNotes) noteLines.push(baseNotes);
-          extraColEntries.forEach(({ colIdx, label }) => {
-            const val = String(cells[colIdx] ?? '').trim();
-            if (val) {
-              noteLines.push(`${label}: ${val}`);
-            }
-          });
-
-          return {
-            uid: `row_${batchStamp}_${idx}`,
-            rowNumber,
-            fullName: String(obj.full_name || '').trim(),
-            email: String(obj.email || '').trim().toLowerCase(),
-            phone: String(obj.phone || '').trim(),
-            gender: normalizeGenderValue(obj.gender),
-            city: String(obj.city || '').trim(),
-            country: String(obj.country || '').trim(),
-            timezone: String(obj.timezone || '').trim(),
-            age: parsedAge,
-            dateOfBirth: validDob,
-            cnic: String(obj.cnic || '').trim(),
-            guardianName: String(obj.guardian_name || '').trim(),
-            guardianPhone: String(obj.guardian_phone || '').trim(),
-            rawDeliveryMode: String(obj.delivery_mode || '').trim(),
-            password: String(obj.password || '').trim(),
-            notes: noteLines.join('\n'),
-          };
-        });
+        const dataRows = matrix.slice(1);
+        const detectedMapping = autoDetectColumnMapping(rawHeaders, dataRows);
 
         setFileName(file.name);
-        setExtraColumnsDetected(extraColEntries.map((e) => e.label));
+        setCsvRawHeaders(rawHeaders);
+        setCsvRawDataRows(dataRows);
+        setColumnMapping(detectedMapping);
         setReviewFilter('all');
         setEditingRowUid(null);
         setEditDraft(null);
-        setParsedRows(revalidateRows(rawRows, existingStudentByEmail));
+        setParsedRows(buildRowsFromMapping(rawHeaders, dataRows, detectedMapping, existingStudentByEmail));
       } catch (err) {
         setParseError(`Failed to parse CSV file: ${err?.message || 'Unknown error'}`);
         setParsedRows([]);
+        setCsvRawHeaders([]);
+        setCsvRawDataRows([]);
+        setColumnMapping([]);
       }
     };
     reader.readAsText(file);
   };
+
+  const handleChangeColumnMapping = (colIdx, nextField) => {
+    const nextMapping = columnMapping.map((field, idx) => {
+      if (idx === colIdx) return nextField;
+      // Ensure single-value LMS fields aren't mapped to two columns simultaneously
+      if (nextField !== 'notes' && nextField !== '__ignore__' && field === nextField) {
+        return 'notes';
+      }
+      return field;
+    });
+    setColumnMapping(nextMapping);
+    setEditingRowUid(null);
+    setEditDraft(null);
+    setParsedRows(buildRowsFromMapping(csvRawHeaders, csvRawDataRows, nextMapping, existingStudentByEmail));
+  };
+
+  const missingRequiredMappings = useMemo(() => {
+    if (csvRawHeaders.length === 0) return [];
+    const missing = [];
+    if (!columnMapping.includes('full_name')) missing.push('Full Name');
+    if (!columnMapping.includes('email')) missing.push('Email Address');
+    return missing;
+  }, [csvRawHeaders, columnMapping]);
+
+  const notesMappedHeaders = useMemo(() => {
+    return csvRawHeaders.filter((_, idx) => columnMapping[idx] === 'notes');
+  }, [csvRawHeaders, columnMapping]);
 
   const validRows = useMemo(() => parsedRows.filter((r) => r.isValid), [parsedRows]);
   const newRows = useMemo(() => validRows.filter((r) => !r.alreadyExists), [validRows]);
@@ -1242,19 +1357,69 @@ export default function BulkUploadStudentsModal({
                     )}
                   </div>
 
-                  {/* Extra CSV Columns Auto-Captured Into Student Notes */}
-                  {extraColumnsDetected.length > 0 && (
-                    <div className="p-3 rounded-xl bg-primary-50/70 border border-primary-200 flex items-start gap-2.5 text-xs text-primary-950">
-                      <Info size={15} className="text-primary-800 shrink-0 mt-0.5" />
-                      <div>
-                        <span className="font-bold">
-                          {extraColumnsDetected.length} extra column{extraColumnsDetected.length === 1 ? '' : 's'} detected:
-                        </span>{' '}
-                        <span className="text-primary-900">
-                          {extraColumnsDetected.join(', ')}
-                        </span>{' '}
-                        — their values will automatically be saved inside each student&apos;s <strong>Notes</strong>.
+                  {/* Smart Column Mapping Review Strip */}
+                  {csvRawHeaders.length > 0 && (
+                    <div className="p-4 rounded-xl bg-sand-50/80 border border-sand-200 space-y-2.5">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-bold text-ink-900">
+                            Smart Column Mapping ({csvRawHeaders.length} columns detected)
+                          </div>
+                          <p className="text-[11px] text-ink-500">
+                            Columns are matched automatically by header name (in any order). Adjust any dropdown below if needed — unmapped columns save to <strong>Student Notes</strong>.
+                          </p>
+                        </div>
+                        {missingRequiredMappings.length > 0 && (
+                          <span className="px-2.5 py-1 rounded-lg bg-red-100 text-red-800 text-[11px] font-bold shrink-0">
+                            Map required: {missingRequiredMappings.join(' & ')}
+                          </span>
+                        )}
                       </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                        {csvRawHeaders.map((header, colIdx) => {
+                          const mapped = columnMapping[colIdx] || 'notes';
+                          const isRequiredMapped = mapped === 'full_name' || mapped === 'email';
+                          const isNotes = mapped === 'notes';
+                          const isIgnored = mapped === '__ignore__';
+                          return (
+                            <div
+                              key={`${header}_${colIdx}`}
+                              className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] ${
+                                isRequiredMapped
+                                  ? 'bg-emerald-50/70 border-emerald-200'
+                                  : isIgnored
+                                  ? 'bg-sand-100/70 border-sand-200 opacity-70'
+                                  : isNotes
+                                  ? 'bg-primary-50/40 border-primary-200/70'
+                                  : 'bg-white border-sand-200'
+                              }`}
+                            >
+                              <span className="font-semibold text-ink-800 truncate" title={header || `Column ${colIdx + 1}`}>
+                                {header || `Column ${colIdx + 1}`}
+                              </span>
+                              <select
+                                value={mapped}
+                                disabled={isImporting}
+                                onChange={(e) => handleChangeColumnMapping(colIdx, e.target.value)}
+                                className="px-2 py-1 rounded-md border border-sand-300 bg-white text-[11px] font-semibold text-ink-900 shrink-0 max-w-[165px]"
+                              >
+                                {MAPPING_FIELD_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {notesMappedHeaders.length > 0 && (
+                        <div className="text-[11px] text-primary-900/90 pt-0.5">
+                          <span className="font-bold">Saving to Student Notes:</span> {notesMappedHeaders.join(', ')}
+                        </div>
+                      )}
                     </div>
                   )}
 
