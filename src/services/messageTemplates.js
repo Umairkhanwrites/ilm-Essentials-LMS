@@ -116,3 +116,89 @@ export async function resetMessageTemplateToDefault(template, adminName = 'Admin
 
   return data;
 }
+
+/**
+ * Send an automated or test branded email via the send-lms-email Edge Function
+ * (backed by Gmail / Google Workspace SMTP + live public.message_templates)
+ */
+export async function sendLmsEmail({
+  to,
+  templateKey,
+  variables = {},
+  overrideSubject,
+  overrideBody,
+  overrideCtaLabel,
+  isTest = false,
+}) {
+  if (!isSupabaseConfigured) {
+    return { success: false, error: 'Supabase is not configured.' };
+  }
+
+  const getFreshToken = async (forceRefresh = false) => {
+    if (forceRefresh) {
+      const { data: refreshed } = await supabase.auth.refreshSession();
+      return refreshed?.session?.access_token || null;
+    }
+    const { data: current } = await supabase.auth.getSession();
+    const sess = current?.session;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!sess?.access_token || (sess.expires_at && sess.expires_at - nowSec < 60)) {
+      const { data: refreshed } = await supabase.auth.refreshSession();
+      return refreshed?.session?.access_token || sess?.access_token || null;
+    }
+    return sess.access_token;
+  };
+
+  const invokeOnce = async (accessToken) => {
+    const headers = accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
+    const { data, error } = await supabase.functions.invoke('send-lms-email', {
+      body: {
+        to,
+        templateKey,
+        variables,
+        overrideSubject,
+        overrideBody,
+        overrideCtaLabel,
+        isTest,
+      },
+      headers,
+    });
+    if (error) {
+      let msg = error.message || 'Failed to send email.';
+      let status = error.context?.status || null;
+      try {
+        const ctx = await error.context?.json?.();
+        if (ctx?.error) msg = ctx.error;
+      } catch (_) {}
+      const err = new Error(msg);
+      err.status = status;
+      throw err;
+    }
+    if (data?.error) {
+      throw new Error(data.error);
+    }
+    return data;
+  };
+
+  try {
+    const token = await getFreshToken(false);
+    const data = await invokeOnce(token);
+    return { success: true, ...data };
+  } catch (firstErr) {
+    const isAuthErr =
+      firstErr?.status === 401 ||
+      /unauthorized|jwt|token|session/i.test(String(firstErr?.message || ''));
+    if (isAuthErr) {
+      try {
+        const refreshed = await getFreshToken(true);
+        if (refreshed) {
+          const data = await invokeOnce(refreshed);
+          return { success: true, ...data };
+        }
+      } catch (retryErr) {
+        return { success: false, error: retryErr?.message || 'Session expired. Please sign in again.' };
+      }
+    }
+    return { success: false, error: firstErr?.message || 'Failed to send email.' };
+  }
+}

@@ -105,6 +105,7 @@ import PaginationBar from '../components/admin/PaginationBar';
 import AdminHistoryTab from '../components/admin/AdminHistoryTab';
 import AdminTeamTab from '../components/admin/AdminTeamTab';
 import AdminCommunicationsTab from '../components/admin/AdminCommunicationsTab';
+import { sendLmsEmail } from '../services/messageTemplates';
 import {
   useSupabaseCourses,
   deleteCourseSupabase,
@@ -719,16 +720,42 @@ export default function AdminDashboard() {
     ]);
     setIsStudentModalOpen(false);
 
-    // Show credential distribution card for newly created students OR when admin resets an existing student's password
+    // Show credential distribution card + send automated welcome / password-reset email
     if (!editingStudent || isPasswordResetOnEdit) {
+      const issuedPass = saved?.temporaryPassword || chosenPassword;
+      const issuedRoll = saved?.rollNumber || saved?.roll_number || '';
       setCreatedCredentialsModal({
         name: payload.name,
-        rollNumber: saved?.rollNumber || saved?.roll_number || '',
+        rollNumber: issuedRoll,
         email: payload.email,
-        password: saved?.temporaryPassword || chosenPassword,
+        password: issuedPass,
         mustChange: payload.mustChangePassword,
       });
       setCopiedCredentials(false);
+
+      if (payload.email && issuedPass) {
+        sendLmsEmail({
+          to: payload.email,
+          templateKey: !editingStudent ? 'email_student_welcome' : 'email_password_reset',
+          variables: {
+            student_name: payload.name,
+            roll_number: issuedRoll || 'Assigned',
+            email: payload.email,
+            temporary_password: issuedPass,
+            program_name: 'Ilm Essentials',
+            delivery_group: 'Student Portal',
+            portal_url: `${window.location.origin}/login`,
+          },
+        }).then((emailRes) => {
+          if (emailRes?.success && !emailRes.skipped) {
+            setAccessToast({
+              type: 'success',
+              message: `${!editingStudent ? 'Welcome' : 'Password reset'} email sent to ${payload.email}.`,
+            });
+            setTimeout(() => setAccessToast(null), 4000);
+          }
+        });
+      }
     }
     setEditingStudent(null);
   };

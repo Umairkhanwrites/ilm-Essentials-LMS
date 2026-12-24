@@ -19,9 +19,11 @@ import {
   Trash2,
   Check,
   X,
+  Mail,
 } from 'lucide-react';
 import { generateTemporaryPassword, saveStudent } from '../../services/courseStorage';
 import { logAdminActivity } from '../../services/activityHistory';
+import { sendLmsEmail } from '../../services/messageTemplates';
 
 const TEMPLATE_HEADERS = [
   'full_name',
@@ -438,8 +440,10 @@ export default function BulkUploadStudentsModal({
   const [editingRowUid, setEditingRowUid] = useState(null);
   const [editDraft, setEditDraft] = useState(null);
 
-  // Optional auto-enrollment settings (all unselected by default)
+  // Optional auto-enrollment & automated email settings
   const [autoEnroll, setAutoEnroll] = useState(true);
+  const [sendWelcomeEmails, setSendWelcomeEmails] = useState(true);
+  const [retryingEmails, setRetryingEmails] = useState(false);
   const [selectedYear, setSelectedYear] = useState('');
   const [selectedPathwayId, setSelectedPathwayId] = useState('');
   const [selectedSemester, setSelectedSemester] = useState('');
@@ -788,6 +792,8 @@ export default function BulkUploadStudentsModal({
     let existingMatched = 0;
     let enrolled = 0;
     let failed = 0;
+    let emailsSent = 0;
+    const failedEmailPayloads = [];
     const errors = [];
     const credentialsRows = [];
     const createdStudentIds = [];
@@ -881,6 +887,34 @@ export default function BulkUploadStudentsModal({
               autoEnroll ? selectedCourseTitles : '',
               portalUrl,
             ]);
+
+            // Send automated welcome / enrollment email using live Communications templates
+            if (sendWelcomeEmails && row.email) {
+              const isExisting = Boolean(row.alreadyExists && row.existingStudent?.id);
+              const emailPayload = {
+                to: row.email,
+                templateKey: isExisting ? 'email_enrollment_confirmation' : 'email_student_welcome',
+                variables: {
+                  student_name: displayName,
+                  roll_number: rollNo || 'Assigned',
+                  email: row.email,
+                  temporary_password: isExisting ? '' : credPasswordText,
+                  program_name: autoEnroll ? (selectedCourseTitles || activePathwayObj?.name || 'Ilm Essentials') : 'Ilm Essentials',
+                  course_title: autoEnroll ? selectedCourseTitles : '',
+                  delivery_group: autoEnroll ? (effectiveMode === 'onsite' ? 'On-site Group' : 'Online Group') : 'Student Portal',
+                  portal_url: portalUrl,
+                },
+              };
+              const emailRes = await sendLmsEmail(emailPayload);
+              if (emailRes?.success) {
+                if (!emailRes.skipped) emailsSent++;
+              } else {
+                failedEmailPayloads.push({
+                  ...emailPayload,
+                  error: emailRes?.error || 'Email delivery failed',
+                });
+              }
+            }
           } catch (err) {
             failed++;
             errors.push(`Row ${row.rowNumber} (${row.email}): ${err?.message || 'Failed'}`);
@@ -925,6 +959,8 @@ export default function BulkUploadStudentsModal({
       existingMatched,
       enrolled,
       failed,
+      emailsSent,
+      failedEmailPayloads,
       credentialsRows,
       errors,
     });
@@ -932,6 +968,37 @@ export default function BulkUploadStudentsModal({
     if (onComplete) {
       await onComplete();
     }
+  };
+
+  const handleRetryFailedEmails = async () => {
+    if (!importSummary?.failedEmailPayloads?.length || retryingEmails) return;
+    setRetryingEmails(true);
+    let newlySent = 0;
+    const stillFailed = [];
+
+    for (const item of importSummary.failedEmailPayloads) {
+      const res = await sendLmsEmail({
+        to: item.to,
+        templateKey: item.templateKey,
+        variables: item.variables,
+      });
+      if (res?.success) {
+        newlySent++;
+      } else {
+        stillFailed.push({ ...item, error: res?.error || 'Email delivery failed' });
+      }
+    }
+
+    setImportSummary((prev) =>
+      prev
+        ? {
+            ...prev,
+            emailsSent: (prev.emailsSent || 0) + newlySent,
+            failedEmailPayloads: stillFailed,
+          }
+        : prev
+    );
+    setRetryingEmails(false);
   };
 
   const handleDownloadCredentials = () => {
@@ -1062,6 +1129,10 @@ export default function BulkUploadStudentsModal({
                     <div className="text-lg font-bold text-primary-800">{importSummary.enrolled}</div>
                   </div>
                   <div className="bg-white rounded-xl p-3 border border-emerald-200/70">
+                    <div className="text-[10px] font-bold uppercase text-ink-400">Emails Sent</div>
+                    <div className="text-lg font-bold text-emerald-700">{importSummary.emailsSent || 0}</div>
+                  </div>
+                  <div className="bg-white rounded-xl p-3 border border-emerald-200/70">
                     <div className="text-[10px] font-bold uppercase text-ink-400">Failed</div>
                     <div className={`text-lg font-bold ${importSummary.failed > 0 ? 'text-red-600' : 'text-ink-400'}`}>
                       {importSummary.failed}
@@ -1069,8 +1140,8 @@ export default function BulkUploadStudentsModal({
                   </div>
                 </div>
 
-                {importSummary.credentialsRows.length > 0 && (
-                  <div className="pt-2">
+                <div className="pt-2 flex items-center gap-2.5 flex-wrap">
+                  {importSummary.credentialsRows.length > 0 && (
                     <button
                       type="button"
                       onClick={handleDownloadCredentials}
@@ -1079,8 +1150,19 @@ export default function BulkUploadStudentsModal({
                       <Download size={14} />
                       Download Credentials Sheet ({importSummary.credentialsRows.length} Students)
                     </button>
-                  </div>
-                )}
+                  )}
+                  {importSummary.failedEmailPayloads?.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={retryingEmails}
+                      onClick={handleRetryFailedEmails}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                    >
+                      {retryingEmails ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />}
+                      Retry {importSummary.failedEmailPayloads.length} Failed Email{importSummary.failedEmailPayloads.length === 1 ? '' : 's'}
+                    </button>
+                  )}
+                </div>
               </div>
 
               {importSummary.errors.length > 0 && (
@@ -1331,6 +1413,28 @@ export default function BulkUploadStudentsModal({
                     </div>
                   </div>
                 )}
+              </div>
+
+              {/* Automated Welcome Email Toggle */}
+              <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200/80 flex items-start justify-between gap-3">
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={sendWelcomeEmails}
+                    disabled={isImporting}
+                    onChange={(e) => setSendWelcomeEmails(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 rounded accent-emerald-700 cursor-pointer"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                      <Mail size={13} className="text-emerald-700" />
+                      <span>Automatically email login details &amp; enrollment confirmation to students</span>
+                    </div>
+                    <p className="text-[11px] text-emerald-900/80 mt-0.5">
+                      Uses your live templates from <strong>Communications</strong> — new students receive their Roll Number &amp; temporary password; existing students receive an enrollment confirmation without changing their password.
+                    </p>
+                  </div>
+                </label>
               </div>
 
               {/* Interactive Review & Staging Table (Edit / Delete before creating accounts) */}

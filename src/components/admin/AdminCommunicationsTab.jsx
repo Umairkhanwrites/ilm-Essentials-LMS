@@ -11,12 +11,14 @@ import {
   Eye,
   Info,
   CheckCircle2,
+  Send,
 } from 'lucide-react';
 import {
   fetchMessageTemplates,
   saveMessageTemplate,
   resetMessageTemplateToDefault,
   renderTemplateString,
+  sendLmsEmail,
   SAMPLE_PREVIEW_DATA,
 } from '../../services/messageTemplates';
 
@@ -35,6 +37,8 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
   const [draftEnabled, setDraftEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [testEmailTo, setTestEmailTo] = useState('ilmessentialspk@gmail.com');
+  const [sendingTest, setSendingTest] = useState(false);
 
   const bodyRef = useRef(null);
 
@@ -155,6 +159,39 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
     }
   };
 
+  const handleSendTestEmail = async () => {
+    if (!activeTemplate || activeChannel !== 'email') return;
+    const recipient = String(testEmailTo || '').trim();
+    if (!recipient || !recipient.includes('@')) {
+      setErrorMsg('Enter a valid email address to receive the test email.');
+      return;
+    }
+    setSendingTest(true);
+    setErrorMsg('');
+    try {
+      const res = await sendLmsEmail({
+        to: recipient,
+        templateKey: activeTemplate.key,
+        variables: SAMPLE_PREVIEW_DATA,
+        overrideSubject: draftSubject,
+        overrideBody: draftBody,
+        overrideCtaLabel: draftCta,
+        isTest: true,
+      });
+      if (!res.success) {
+        throw new Error(res.error || 'Failed to send test email.');
+      }
+      onShowToast?.({
+        type: 'success',
+        message: `Test email sent to ${recipient}. Check your inbox!`,
+      });
+    } catch (err) {
+      setErrorMsg(err?.message || 'Failed to send test email.');
+    } finally {
+      setSendingTest(false);
+    }
+  };
+
   const emailCount = templates.filter((t) => t.channel === 'email').length;
   const notifCount = templates.filter((t) => t.channel === 'notification').length;
 
@@ -223,12 +260,17 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
         </div>
       </div>
 
-      {/* SMTP Readiness Notice (only on Email sub-tab) */}
+      {/* Live SMTP Status Banner (only on Email sub-tab) */}
       {activeChannel === 'email' && (
-        <div className="p-3.5 rounded-xl bg-primary-50/60 border border-primary-200/80 flex items-start gap-2.5 text-xs text-primary-950">
-          <Info size={15} className="text-primary-800 shrink-0 mt-0.5" />
-          <div>
-            <span className="font-bold">Templates are live in your database.</span> You can customize and save your email wording now — live email delivery will automatically use these exact templates as soon as your Google Workspace SMTP is connected.
+        <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-emerald-950">
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2 size={15} className="text-emerald-700 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold">Automated Email Delivery Connected</span>{' '}
+              <span className="text-emerald-900/90">
+                via <strong>Ilm Essentials</strong> (<code>ilmessentialspk@gmail.com</code>). Live emails use the exact templates below.
+              </span>
+            </div>
           </div>
         </div>
       )}
@@ -380,18 +422,41 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
                 </div>
 
                 {/* Action Footer */}
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-sand-200/70">
-                  <button
-                    type="button"
-                    disabled={saving || resetting}
-                    onClick={handleResetDefault}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-ink-600 hover:text-ink-900 bg-white hover:bg-sand-100 border border-sand-200 rounded-xl transition-colors cursor-pointer disabled:opacity-40"
-                  >
-                    {resetting ? <Loader2 size={13} className="animate-spin" /> : <RotateCcw size={13} />}
-                    Reset to Default
-                  </button>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-sand-200/70">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      disabled={saving || resetting}
+                      onClick={handleResetDefault}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-ink-600 hover:text-ink-900 bg-white hover:bg-sand-100 border border-sand-200 rounded-xl transition-colors cursor-pointer disabled:opacity-40"
+                    >
+                      {resetting ? <Loader2 size={13} className="animate-spin" /> : <RotateCcw size={13} />}
+                      Reset to Default
+                    </button>
 
-                  <div className="flex items-center gap-2.5">
+                    {activeChannel === 'email' && (
+                      <div className="inline-flex items-center gap-1.5 bg-white p-1 rounded-xl border border-sand-200">
+                        <input
+                          type="email"
+                          value={testEmailTo}
+                          onChange={(e) => setTestEmailTo(e.target.value)}
+                          placeholder="Recipient email"
+                          className="w-44 px-2 py-1 text-[11px] text-ink-800 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={sendingTest || !testEmailTo.trim()}
+                          onClick={handleSendTestEmail}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white text-[11px] font-bold transition-colors cursor-pointer"
+                        >
+                          {sendingTest ? <Loader2 size={11} className="animate-spin" /> : <Send size={11} />}
+                          Send Test
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2.5 justify-end">
                     {isDirty && (
                       <span className="text-[11px] font-semibold text-amber-700">Unsaved changes</span>
                     )}
