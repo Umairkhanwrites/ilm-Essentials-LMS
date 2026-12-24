@@ -152,6 +152,7 @@ import {
   useSupabaseAdmissions,
   updateApplicationStatusSupabase,
   useSupabaseAssignments,
+  notifyCourseEnrolledStudentsSupabase,
 } from '../hooks/useSupabaseData';
 import AdminLessonsAssignmentsManager from '../components/admin/AdminLessonsAssignmentsManager';
 import { supabase, isSupabaseConfigured } from '../services/supabase';
@@ -2764,48 +2765,29 @@ export default function AdminDashboard() {
     if (remindingSlotId) return;
     setRemindingSlotId(slot.id);
 
-    // Find all enrolled students for this course who have a valid email
-    const matchedCourse = courses.find((c) => c.id === slot.courseId);
-    const enrolledIdSet = new Set(
-      Array.isArray(matchedCourse?.enrolledStudentIds) ? matchedCourse.enrolledStudentIds : []
-    );
-    const recipientStudents = students.filter((st) => {
-      if (!st?.email) return false;
-      if (enrolledIdSet.has(st.id)) return true;
-      if (Array.isArray(st.enrollments)) {
-        return st.enrollments.some((e) => (e.courseId || e.course_id) === slot.courseId);
-      }
-      return false;
-    });
-
     const timeRange = formatSlotTimeRange(slot.startTime, slot.endTime);
     const locationLine =
       slot.modality === 'online_meet' || slot.modality === 'hybrid'
-        ? slot.meetLink
-          ? `Join Live Class: ${slot.meetLink}`
-          : 'Live Online Class (check Student Portal for link)'
+        ? 'Live Online Class (Google Meet)'
         : `Campus Room: ${slot.campusRoom || 'Lahore DHA Phase 6 Campus'}`;
 
-    let sentCount = 0;
-    const CHUNK = 4;
-    for (let i = 0; i < recipientStudents.length; i += CHUNK) {
-      const slice = recipientStudents.slice(i, i + CHUNK);
-      await Promise.all(
-        slice.map(async (st) => {
-          const res = await sendLmsEmail({
-            to: st.email,
-            overrideSubject: `Class Reminder: ${slot.courseTitle} (${slot.dayOfWeek}, ${timeRange} PKT)`,
-            overrideBody: `Assalamu Alaikum ${st.name || 'Student'},\n\nThis is a friendly reminder for your upcoming class:\n\nCourse: ${slot.courseTitle}\nInstructor: ${slot.instructorName}\nSchedule: ${slot.dayOfWeek}, ${timeRange} PKT\n${locationLine}\n\nPlease join on time.\n\nJazakAllahu Khayran,\nIlm Essentials Academic Team`,
-            overrideCtaLabel: slot.meetLink ? 'Join Live Class' : 'Open Academic Schedule',
-            variables: {
-              student_name: st.name || 'Student',
-              course_title: slot.courseTitle,
-              portal_url: slot.meetLink || `${window.location.origin}/schedule`,
-            },
-          });
-          if (res?.success) sentCount++;
-        })
-      );
+    const res = await notifyCourseEnrolledStudentsSupabase({
+      courseId: slot.courseId,
+      type: 'schedule_update',
+      title: `Class Reminder: ${slot.courseTitle}`,
+      message: `${slot.dayOfWeek}, ${timeRange} PKT with ${slot.instructorName}. ${locationLine}.`,
+      link: '/schedule',
+    });
+
+    const sentCount = res?.success ? Number(res.count || 0) : 0;
+
+    if (!res?.success) {
+      setScheduleToast({
+        message: `Could not send notification: ${res?.error || 'Please try again.'}`,
+      });
+      setRemindingSlotId(null);
+      setTimeout(() => setScheduleToast(null), 4500);
+      return;
     }
 
     const broadcastData = {
@@ -2814,8 +2796,8 @@ export default function AdminDashboard() {
       cohortName: slot.cohortName,
       recipientCount: sentCount,
       type: 'manual_reminder',
-      changeSummary: `Lecture reminder emailed to ${sentCount} enrolled student(s): "${slot.courseTitle}" on ${slot.dayOfWeek} at ${timeRange} PKT`,
-      channels: ['email'],
+      changeSummary: `Portal reminder notification sent to ${sentCount} enrolled student(s): "${slot.courseTitle}" on ${slot.dayOfWeek} at ${timeRange} PKT`,
+      channels: ['in_app'],
       customNote: locationLine,
     };
     const { updatedNotifs } = recordScheduleNotification(broadcastData);
@@ -2823,9 +2805,9 @@ export default function AdminDashboard() {
 
     setScheduleToast({
       message:
-        recipientStudents.length === 0
-          ? `No enrolled students found for "${slot.courseTitle}" to email.`
-          : `✓ Reminder emailed to ${sentCount} of ${recipientStudents.length} enrolled student(s) for "${slot.courseTitle}".`,
+        sentCount === 0
+          ? `No enrolled students found for "${slot.courseTitle}" to notify.`
+          : `✓ Class reminder notification sent to ${sentCount} enrolled student(s) for "${slot.courseTitle}".`,
     });
     setRemindingSlotId(null);
     setTimeout(() => {
@@ -7639,7 +7621,7 @@ export default function AdminDashboard() {
                                     disabled={remindingSlotId === slot.id}
                                     onClick={() => handleQuickRemind(slot)}
                                     className="px-2.5 py-1 rounded-lg text-xs font-semibold text-primary-900 bg-primary-50 hover:bg-primary-100 disabled:opacity-50 border border-primary-200 transition-colors inline-flex items-center gap-1 cursor-pointer"
-                                    title="Email class reminder to all enrolled students"
+                                    title="Send in-app class reminder notification to enrolled students"
                                   >
                                     <Bell size={12} />
                                     <span>{remindingSlotId === slot.id ? 'Sending...' : 'Remind'}</span>
