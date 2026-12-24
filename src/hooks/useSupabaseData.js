@@ -2820,16 +2820,16 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
         const toSqlTime = (raw) => {
           const s = String(raw || '').trim();
           if (!s) return null;
-          // Already 24h HH:MM or HH:MM:SS
+          // 24h format e.g. "18:00" or "18:00:00"
           const m24 = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
           if (m24) {
             return `${String(Number(m24[1])).padStart(2, '0')}:${m24[2]}:${m24[3] || '00'}`;
           }
-          // 12h format e.g. "06:00 PM"
-          const m12 = s.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+          // 12h format e.g. "06:00 PM", "6:30pm", "7 PM", "7.30 PM"
+          const m12 = s.match(/^(\d{1,2})(?:[:.](\d{2}))?\s*(AM|PM)$/i);
           if (m12) {
             let h = Number(m12[1]);
-            const mins = m12[2];
+            const mins = m12[2] || '00';
             const ampm = m12[3].toUpperCase();
             if (ampm === 'PM' && h < 12) h += 12;
             if (ampm === 'AM' && h === 12) h = 0;
