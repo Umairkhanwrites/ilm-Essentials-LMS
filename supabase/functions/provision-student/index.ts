@@ -79,6 +79,7 @@ serve(async (req) => {
       city,
       country,
       timezone,
+      age,
       date_of_birth,
       cnic,
       guardian_name,
@@ -265,6 +266,10 @@ serve(async (req) => {
       city: cleanOptStr(city, existingProfile?.city ?? null),
       country: cleanOptStr(country, existingProfile?.country ?? null),
       timezone: cleanOptStr(timezone, existingProfile?.timezone ?? null),
+      age:
+        age !== undefined
+          ? (age === null || age === "" || isNaN(Number(age)) ? null : Math.max(1, Math.min(120, Math.round(Number(age)))))
+          : (existingProfile?.age ?? null),
       date_of_birth: cleanOptStr(date_of_birth, existingProfile?.date_of_birth ?? null),
       cnic: cleanOptStr(cnic, existingProfile?.cnic ?? null),
       guardian_name: cleanOptStr(guardian_name, existingProfile?.guardian_name ?? null),

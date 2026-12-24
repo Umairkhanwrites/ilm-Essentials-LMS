@@ -31,6 +31,7 @@ const TEMPLATE_HEADERS = [
   'city',
   'country',
   'timezone',
+  'age',
   'date_of_birth',
   'cnic',
   'guardian_name',
@@ -48,6 +49,7 @@ const TEMPLATE_SAMPLE_ROWS = [
     'Lahore',
     'Pakistan',
     'PKT (UTC+5)',
+    '25',
     '2001-05-14',
     '35202-1234567-1',
     'Muhammad Qasim',
@@ -63,6 +65,7 @@ const TEMPLATE_SAMPLE_ROWS = [
     'Karachi',
     'Pakistan',
     'PKT (UTC+5)',
+    '24',
     '2002-09-22',
     '',
     'Tariq Siddiqui',
@@ -176,6 +179,9 @@ function normalizeHeaderKey(rawHeader) {
     country: 'country',
     timezone: 'timezone',
     time_zone: 'timezone',
+    age: 'age',
+    student_age: 'age',
+    years: 'age',
     date_of_birth: 'date_of_birth',
     dob: 'date_of_birth',
     birth_date: 'date_of_birth',
@@ -212,6 +218,7 @@ const KNOWN_TEMPLATE_KEYS = new Set([
   'city',
   'country',
   'timezone',
+  'age',
   'date_of_birth',
   'cnic',
   'guardian_name',
@@ -496,6 +503,8 @@ export default function BulkUploadStudentsModal({
           const rowNumber = idx + 2;
           const rawDob = String(obj.date_of_birth || '').trim();
           const validDob = /^\d{4}-\d{2}-\d{2}$/.test(rawDob) ? rawDob : '';
+          const rawAge = String(obj.age || '').trim();
+          const parsedAge = rawAge && !isNaN(Number(rawAge)) ? Math.max(1, Math.min(120, Math.round(Number(rawAge)))) : null;
 
           // Combine explicit notes column + any extra unrecognized CSV columns into student notes
           const noteLines = [];
@@ -518,6 +527,7 @@ export default function BulkUploadStudentsModal({
             city: String(obj.city || '').trim(),
             country: String(obj.country || '').trim(),
             timezone: String(obj.timezone || '').trim(),
+            age: parsedAge,
             dateOfBirth: validDob,
             cnic: String(obj.cnic || '').trim(),
             guardianName: String(obj.guardian_name || '').trim(),
@@ -706,6 +716,7 @@ export default function BulkUploadStudentsModal({
                 city: row.city || null,
                 country: row.country || null,
                 timezone: row.timezone || null,
+                age: row.age ?? null,
                 date_of_birth: row.dateOfBirth || null,
                 cnic: row.cnic || null,
                 guardian_name: row.guardianName || null,
@@ -892,7 +903,7 @@ export default function BulkUploadStudentsModal({
               <div>
                 <span className="font-bold text-ink-800 block mb-0.5">Optional Columns:</span>
                 <span className="text-ink-600">
-                  <code>phone</code>, <code>gender</code> (<code>male</code>/<code>female</code>), <code>city</code>, <code>country</code>, <code>timezone</code>, <code>date_of_birth</code> (<code>YYYY-MM-DD</code>), <code>cnic</code>, <code>guardian_name</code>, <code>guardian_phone</code>, <code>delivery_mode</code> (<code>online</code>/<code>onsite</code>), <code>password</code> (auto-generated if blank), <code>notes</code>.
+                  <code>phone</code>, <code>gender</code> (<code>male</code>/<code>female</code>), <code>city</code>, <code>country</code>, <code>timezone</code>, <code>age</code>, <code>date_of_birth</code> (<code>YYYY-MM-DD</code>), <code>cnic</code>, <code>guardian_name</code>, <code>guardian_phone</code>, <code>delivery_mode</code> (<code>online</code>/<code>onsite</code>), <code>password</code> (auto-generated if blank), <code>notes</code>.
                 </span>
                 <span className="block text-[10px] text-primary-800 font-semibold mt-1">
                   Any additional columns in your sheet are automatically saved inside each student&apos;s Notes.

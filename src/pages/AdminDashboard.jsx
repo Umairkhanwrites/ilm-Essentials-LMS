@@ -439,6 +439,7 @@ export default function AdminDashboard() {
         city: s.city || '',
         country: s.country || '',
         timezone: s.timezone || '',
+        age: s.age ?? '',
         dateOfBirth: s.date_of_birth || '',
         date_of_birth: s.date_of_birth || '',
         cnic: s.cnic || '',
@@ -590,6 +591,7 @@ export default function AdminDashboard() {
     city: '',
     country: '',
     timezone: '',
+    age: '',
     dateOfBirth: '',
     cnic: '',
     guardianName: '',
@@ -613,6 +615,7 @@ export default function AdminDashboard() {
       city: '',
       country: '',
       timezone: '',
+      age: '',
       dateOfBirth: '',
       cnic: '',
       guardianName: '',
@@ -645,6 +648,7 @@ export default function AdminDashboard() {
       city: student.city || '',
       country: student.country || '',
       timezone: student.timezone || '',
+      age: student.age !== undefined && student.age !== null ? String(student.age) : '',
       dateOfBirth: student.dateOfBirth || student.date_of_birth || '',
       cnic: student.cnic || '',
       guardianName: student.guardianName || student.guardian_name || '',
@@ -691,6 +695,10 @@ export default function AdminDashboard() {
       city: studentFormData.city.trim() || null,
       country: studentFormData.country.trim() || null,
       timezone: studentFormData.timezone.trim() || null,
+      age:
+        studentFormData.age !== '' && !isNaN(Number(studentFormData.age))
+          ? Math.max(1, Math.min(120, Math.round(Number(studentFormData.age))))
+          : null,
       date_of_birth: studentFormData.dateOfBirth || null,
       cnic: studentFormData.cnic.trim() || null,
       guardian_name: studentFormData.guardianName.trim() || null,
@@ -8524,7 +8532,18 @@ export default function AdminDashboard() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="text-xs font-semibold text-ink-700 block mb-1">Age</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={120}
+                        value={studentFormData.age ?? ''}
+                        onChange={(e) => setStudentFormData({ ...studentFormData, age: e.target.value })}
+                        className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                      />
+                    </div>
                     <div>
                       <label className="text-xs font-semibold text-ink-700 block mb-1">Date of Birth</label>
                       <input

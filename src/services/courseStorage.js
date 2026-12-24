@@ -374,6 +374,10 @@ export async function saveStudent(studentData) {
         city: safeRecord.city ?? null,
         country: safeRecord.country ?? null,
         timezone: safeRecord.timezone ?? null,
+        age:
+          safeRecord.age !== undefined && safeRecord.age !== null && String(safeRecord.age).trim() !== ''
+            ? Number(safeRecord.age)
+            : null,
         date_of_birth: safeRecord.date_of_birth ?? safeRecord.dateOfBirth ?? null,
         cnic: safeRecord.cnic ?? null,
         guardian_name: safeRecord.guardian_name ?? safeRecord.guardianName ?? null,
