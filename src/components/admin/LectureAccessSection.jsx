@@ -151,9 +151,13 @@ export default function LectureAccessSection({
   const [isCohortMenuOpen, setIsCohortMenuOpen] = useState(false);
   const cohortMenuRef = useRef(null);
 
-  // Clear course selection only if the chosen course is no longer in filteredCourses
+  // Clear course selection only if the chosen specific course is no longer in filteredCourses
   useEffect(() => {
-    if (selectedCourseId && !filteredCourses.some((c) => c.id === selectedCourseId)) {
+    if (
+      selectedCourseId &&
+      selectedCourseId !== 'all' &&
+      !filteredCourses.some((c) => c.id === selectedCourseId)
+    ) {
       setSelectedCourseId('');
     }
   }, [filteredCourses, selectedCourseId]);
@@ -171,7 +175,7 @@ export default function LectureAccessSection({
 
   // Active course details with live PostgreSQL modules & lessons
   const activeCourse = useMemo(() => {
-    if (!selectedCourseId) return null;
+    if (!selectedCourseId || selectedCourseId === 'all') return null;
     const matched = allCourses.find((c) => c.id === selectedCourseId);
     if (matched && Array.isArray(matched.modules) && matched.modules.length > 0) {
       return matched;
@@ -179,20 +183,34 @@ export default function LectureAccessSection({
     return getCourseDetailById(selectedCourseId) || matched || null;
   }, [selectedCourseId, allCourses]);
 
-  // Flatten all lessons from active course modules
+  // Flatten all lessons from selected course (or all filtered courses when 'all' is selected)
   const courseLessons = useMemo(() => {
-    if (!activeCourse?.modules) return [];
+    if (!selectedCourseId) return [];
+    const sourceCourses =
+      selectedCourseId === 'all'
+        ? filteredCourses
+        : activeCourse
+        ? [activeCourse]
+        : [];
     const list = [];
-    activeCourse.modules.forEach((mod) => {
-      (mod.lessons || []).forEach((les) => {
-        list.push({
-          ...les,
-          moduleTitle: mod.title,
+    sourceCourses.forEach((crs) => {
+      const hydrated =
+        Array.isArray(crs.modules) && crs.modules.length > 0
+          ? crs
+          : getCourseDetailById(crs.id) || crs;
+      (hydrated?.modules || []).forEach((mod) => {
+        (mod.lessons || []).forEach((les) => {
+          list.push({
+            ...les,
+            moduleTitle: mod.title,
+            courseId: hydrated.id,
+            courseTitle: hydrated.title,
+          });
         });
       });
     });
     return list;
-  }, [activeCourse]);
+  }, [selectedCourseId, filteredCourses, activeCourse]);
 
   // Dropdown options
   const pathwayOptions = useMemo(() => [
@@ -201,24 +219,44 @@ export default function LectureAccessSection({
   ], [allPathways]);
 
   const courseOptions = useMemo(() => {
-    return filteredCourses.map((c) => ({
-      value: c.id,
-      label: c.title,
-      sublabel: c.semester || (c.category === 'foundations' ? 'Foundations' : 'Intensive'),
-    }));
+    if (filteredCourses.length === 0) return [];
+    return [
+      {
+        value: 'all',
+        label: 'All Courses',
+        sublabel: `${filteredCourses.length} course${filteredCourses.length === 1 ? '' : 's'}`,
+      },
+      ...filteredCourses.map((c) => ({
+        value: c.id,
+        label: c.title,
+        sublabel: c.semester || (c.category === 'foundations' ? 'Foundations' : 'Intensive'),
+      })),
+    ];
   }, [filteredCourses]);
 
   const lessonOptions = useMemo(() => {
-    return courseLessons.map((les) => ({
-      value: les.id,
-      label: `${les.lessonNumber ? `Lesson ${les.lessonNumber}: ` : ''}${les.title}`,
-      sublabel: les.duration || '45m',
-    }));
-  }, [courseLessons]);
+    if (courseLessons.length === 0) return [];
+    return [
+      {
+        value: 'all',
+        label: 'All Lessons',
+        sublabel: `${courseLessons.length} lesson${courseLessons.length === 1 ? '' : 's'}`,
+      },
+      ...courseLessons.map((les) => ({
+        value: les.id,
+        label: `${les.lessonNumber ? `Lesson ${les.lessonNumber}: ` : ''}${les.title}`,
+        sublabel: selectedCourseId === 'all' ? les.courseTitle : les.duration || '45m',
+      })),
+    ];
+  }, [courseLessons, selectedCourseId]);
 
-  // Clear lesson selection only if the chosen lesson is no longer in courseLessons
+  // Clear lesson selection only if the chosen specific lesson is no longer in courseLessons
   useEffect(() => {
-    if (selectedLessonId && !courseLessons.some((l) => l.id === selectedLessonId)) {
+    if (
+      selectedLessonId &&
+      selectedLessonId !== 'all' &&
+      !courseLessons.some((l) => l.id === selectedLessonId)
+    ) {
       setSelectedLessonId('');
     }
   }, [courseLessons, selectedLessonId]);
@@ -235,14 +273,22 @@ export default function LectureAccessSection({
   }, []);
 
   const activeLesson = useMemo(() => {
-    if (!selectedLessonId) return null;
+    if (!selectedLessonId || selectedLessonId === 'all') return null;
     return courseLessons.find((l) => l.id === selectedLessonId) || null;
   }, [courseLessons, selectedLessonId]);
 
-  // Map of studentId -> live PostgreSQL override record for the selected lesson
+  const targetLessons = useMemo(() => {
+    if (!selectedCourseId || !selectedLessonId) return [];
+    if (selectedLessonId === 'all') return courseLessons;
+    return activeLesson ? [activeLesson] : [];
+  }, [selectedCourseId, selectedLessonId, courseLessons, activeLesson]);
+
+  // Map of studentId -> live PostgreSQL override record for the selected lesson(s)
   const overridesMap = useMemo(() => {
     const map = {};
-    if (sbOverridesMap && selectedLessonId) {
+    if (!sbOverridesMap || targetLessons.length === 0) return map;
+
+    if (selectedLessonId !== 'all' && activeLesson) {
       Object.values(sbOverridesMap).forEach((o) => {
         const matchesLesson =
           o.lesson_id === selectedLessonId ||
@@ -266,11 +312,51 @@ export default function LectureAccessSection({
           };
         }
       });
+      return map;
     }
-    return map;
-  }, [sbOverridesMap, selectedLessonId, activeLesson]);
 
-  const hasSelection = Boolean(selectedCourseId && selectedLessonId);
+    // Aggregate status across all targetLessons when "All Lessons" is selected
+    const targetLessonIds = new Set(targetLessons.map((l) => l.id));
+    const targetLessonTitles = new Set(targetLessons.map((l) => l.title).filter(Boolean));
+    const byStudent = {};
+
+    Object.values(sbOverridesMap).forEach((o) => {
+      if (targetLessonIds.has(o.lesson_id) || (o.lessonTitle && targetLessonTitles.has(o.lessonTitle))) {
+        if (!byStudent[o.student_id]) byStudent[o.student_id] = [];
+        byStudent[o.student_id].push(o);
+      }
+    });
+
+    Object.entries(byStudent).forEach(([studentId, list]) => {
+      const grantedList = list.filter((o) => (o.effectiveStatus || o.status) === 'granted');
+      const lockedList = list.filter((o) => (o.effectiveStatus || o.status) === 'locked');
+      if (grantedList.length === 0 && lockedList.length === 0) return;
+
+      const dominant = grantedList.length >= lockedList.length ? 'granted' : 'locked';
+      const sample = (dominant === 'granted' ? grantedList[0] : lockedList[0]) || list[0];
+      const countLabel = `${dominant === 'granted' ? grantedList.length : lockedList.length}/${targetLessons.length} lessons`;
+      const expiryDateFormatted = sample.expires_at
+        ? new Date(sample.expires_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+        : null;
+
+      map[studentId] = {
+        id: sample.id,
+        studentId,
+        studentName: sample.studentName,
+        studentEmail: sample.studentEmail,
+        lessonId: 'all',
+        status: dominant,
+        expiresAt: sample.expires_at,
+        expiryDateFormatted,
+        durationType: sample.expires_at ? '7_days' : 'lifetime',
+        reason: sample.reason ? `${countLabel} • ${sample.reason}` : countLabel,
+      };
+    });
+
+    return map;
+  }, [sbOverridesMap, selectedLessonId, activeLesson, targetLessons]);
+
+  const hasSelection = Boolean(selectedCourseId && selectedLessonId && targetLessons.length > 0);
 
   // Filter students based on search and status (only when a Course & Lesson are selected)
   const filteredStudents = useMemo(() => {
@@ -298,103 +384,133 @@ export default function LectureAccessSection({
   const accessPg = usePagination(
     filteredStudents,
     20,
-    `${studentSearchQuery}|${statusFilter}|${activeCourse?.id || ''}|${activeLesson?.id || ''}`
+    `${studentSearchQuery}|${statusFilter}|${selectedCourseId || ''}|${selectedLessonId || ''}`
   );
 
-  // Handle single student access change (direct Supabase sync)
+  // Handle single student access change (supports single lesson or "All Lessons" across course(s))
   const handleAccessChange = async (student, newStatus, durationType = '7_days', customReason = '') => {
-    if (!activeLesson || !activeCourse) return;
+    if (targetLessons.length === 0) return;
 
-    if (isSupabaseConfigured) {
-      try {
-        await setLessonAccessOverrideSupabase({
-          studentId: student.id,
-          studentEmail: student.email,
-          courseId: activeCourse.id,
-          lessonId: activeLesson.id,
-          lessonTitle: activeLesson.title,
-          status: newStatus,
-          durationType,
-          reason: customReason,
-          adminName: 'Administrator',
-        });
-        if (refetchSbOverrides) await refetchSbOverrides();
-        if (onOverridesChanged) await onOverridesChanged();
-      } catch (sbErr) {
-        console.warn('Supabase access override notice:', sbErr);
-      }
+    const CHUNK = 5;
+    for (let i = 0; i < targetLessons.length; i += CHUNK) {
+      const slice = targetLessons.slice(i, i + CHUNK);
+      await Promise.all(
+        slice.map(async (les) => {
+          const crsId = les.courseId || activeCourse?.id;
+          const crsTitle = les.courseTitle || activeCourse?.title || '';
+          if (isSupabaseConfigured) {
+            try {
+              await setLessonAccessOverrideSupabase({
+                studentId: student.id,
+                studentEmail: student.email,
+                courseId: crsId,
+                lessonId: les.id,
+                lessonTitle: les.title,
+                status: newStatus,
+                durationType,
+                reason: customReason,
+                adminName: 'Administrator',
+              });
+            } catch (sbErr) {
+              console.warn('Supabase access override notice:', sbErr);
+            }
+          }
+
+          await setStudentLessonAccess({
+            studentId: student.id,
+            studentName: student.name,
+            studentEmail: student.email,
+            courseId: crsId,
+            courseTitle: crsTitle,
+            lessonId: les.id,
+            lessonTitle: les.title,
+            status: newStatus,
+            durationType,
+            reason: customReason,
+            adminName: 'Administrator',
+          });
+        })
+      );
     }
 
-    await setStudentLessonAccess({
-      studentId: student.id,
-      studentName: student.name,
-      studentEmail: student.email,
-      courseId: activeCourse.id,
-      courseTitle: activeCourse.title,
-      lessonId: activeLesson.id,
-      lessonTitle: activeLesson.title,
-      status: newStatus,
-      durationType,
-      reason: customReason,
-      adminName: 'Administrator',
-    });
+    if (isSupabaseConfigured) {
+      if (refetchSbOverrides) await refetchSbOverrides();
+      if (onOverridesChanged) await onOverridesChanged();
+    }
 
+    const scopeSuffix =
+      targetLessons.length > 1 ? ` across ${targetLessons.length} lessons` : '';
     if (onShowToast) {
       if (newStatus === 'granted') {
         const durLabel = durationType === '7_days' ? '7-Day' : 'Lifetime';
-        onShowToast(`Granted ${durLabel} access to ${student.name}`);
+        onShowToast(`Granted ${durLabel} access${scopeSuffix} to ${student.name}`);
       } else if (newStatus === 'locked') {
-        onShowToast(`Locked video for ${student.name} (Silent)`);
+        onShowToast(`Locked video${scopeSuffix} for ${student.name} (Silent)`);
       } else {
-        onShowToast(`Reset ${student.name} to default`);
+        onShowToast(`Reset ${student.name} to default${scopeSuffix}`);
       }
     }
   };
 
-  // Bulk actions for all visible students (direct Supabase sync)
+  // Bulk actions for all visible students (supports single lesson or "All Lessons" across course(s))
   const handleBulkAction = async (newStatus, durationType = '7_days', reason = '') => {
-    if (!activeLesson || !activeCourse || filteredStudents.length === 0) return;
+    if (targetLessons.length === 0 || filteredStudents.length === 0) return;
     setIsCohortMenuOpen(false);
 
-    if (isSupabaseConfigured) {
-      try {
-        await setBulkLessonAccessOverridesSupabase({
-          studentIds: filteredStudents.map((s) => s.id),
-          courseId: activeCourse.id,
-          lessonId: activeLesson.id,
-          lessonTitle: activeLesson.title,
-          status: newStatus,
-          durationType,
-          reason,
-          adminName: 'Administrator',
-        });
-        if (refetchSbOverrides) await refetchSbOverrides();
-        if (onOverridesChanged) await onOverridesChanged();
-      } catch (sbErr) {
-        console.warn('Supabase bulk access override notice:', sbErr);
-      }
+    const CHUNK = 5;
+    for (let i = 0; i < targetLessons.length; i += CHUNK) {
+      const slice = targetLessons.slice(i, i + CHUNK);
+      await Promise.all(
+        slice.map(async (les) => {
+          const crsId = les.courseId || activeCourse?.id;
+          const crsTitle = les.courseTitle || activeCourse?.title || '';
+          if (isSupabaseConfigured) {
+            try {
+              await setBulkLessonAccessOverridesSupabase({
+                studentIds: filteredStudents.map((s) => s.id),
+                courseId: crsId,
+                lessonId: les.id,
+                lessonTitle: les.title,
+                status: newStatus,
+                durationType,
+                reason,
+                adminName: 'Administrator',
+              });
+            } catch (sbErr) {
+              console.warn('Supabase bulk access override notice:', sbErr);
+            }
+          }
+
+          await setBulkLessonAccess({
+            students: filteredStudents,
+            courseId: crsId,
+            courseTitle: crsTitle,
+            lessonId: les.id,
+            lessonTitle: les.title,
+            status: newStatus,
+            durationType,
+            reason,
+            adminName: 'Administrator',
+          });
+        })
+      );
     }
 
-    await setBulkLessonAccess({
-      students: filteredStudents,
-      courseId: activeCourse.id,
-      courseTitle: activeCourse.title,
-      lessonId: activeLesson.id,
-      lessonTitle: activeLesson.title,
-      status: newStatus,
-      durationType,
-      reason,
-      adminName: 'Administrator',
-    });
+    if (isSupabaseConfigured) {
+      if (refetchSbOverrides) await refetchSbOverrides();
+      if (onOverridesChanged) await onOverridesChanged();
+    }
 
+    const scopeSuffix =
+      targetLessons.length > 1 ? ` across ${targetLessons.length} lessons` : '';
     if (onShowToast) {
       if (newStatus === 'granted') {
         const durLabel = durationType === '7_days' ? '7-Day' : 'Lifetime';
-        onShowToast(`Bulk granted ${durLabel} access to ${filteredStudents.length} students`);
+        onShowToast(`Bulk granted ${durLabel} access${scopeSuffix} to ${filteredStudents.length} students`);
       } else if (newStatus === 'locked') {
-        onShowToast(`Bulk locked video for ${filteredStudents.length} students (Silent)`);
+        onShowToast(`Bulk locked video${scopeSuffix} for ${filteredStudents.length} students (Silent)`);
       } else {
-        onShowToast(`Reset access for ${filteredStudents.length} students`);
+        onShowToast(`Reset access${scopeSuffix} for ${filteredStudents.length} students`);
       }
     }
   };
