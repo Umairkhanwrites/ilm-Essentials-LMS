@@ -525,7 +525,7 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
 
                       {/* Footer */}
                       <div className="px-6 py-3 bg-sand-50 border-t border-sand-100 text-[10px] text-ink-400 text-center">
-                        Ilm Essentials LMS · learn.ilmessentials.pk
+                        Ilm Essentials LMS
                       </div>
                     </div>
                   </div>

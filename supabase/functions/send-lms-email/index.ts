@@ -99,7 +99,7 @@ function buildBrandedHtmlEmail({
           <!-- Footer -->
           <tr>
             <td style="background-color:#FAF8F4;border-top:1px solid #EFEAE0;padding:16px 28px;text-align:center;font-size:11px;color:#7A7A8C;">
-              Ilm Essentials LMS &middot; <a href="https://learn.ilmessentials.pk" style="color:#0B3324;text-decoration:none;font-weight:600;">learn.ilmessentials.pk</a>
+              Ilm Essentials LMS
             </td>
           </tr>
         </table>
