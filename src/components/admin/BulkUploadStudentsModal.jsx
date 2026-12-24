@@ -195,10 +195,31 @@ function normalizeHeaderKey(rawHeader) {
     format: 'delivery_mode',
     password: 'password',
     temp_password: 'password',
+    notes: 'notes',
+    note: 'notes',
+    comments: 'notes',
+    remarks: 'notes',
   };
 
   return aliases[h] || h;
 }
+
+const KNOWN_TEMPLATE_KEYS = new Set([
+  'full_name',
+  'email',
+  'phone',
+  'gender',
+  'city',
+  'country',
+  'timezone',
+  'date_of_birth',
+  'cnic',
+  'guardian_name',
+  'guardian_phone',
+  'delivery_mode',
+  'password',
+  'notes',
+]);
 
 function normalizeGenderValue(val) {
   const v = String(val || '').trim().toLowerCase();
@@ -263,6 +284,7 @@ export default function BulkUploadStudentsModal({
 
   const [fileName, setFileName] = useState('');
   const [parsedRows, setParsedRows] = useState([]);
+  const [extraColumnsDetected, setExtraColumnsDetected] = useState([]);
   const [parseError, setParseError] = useState('');
 
   // Staging review controls (filter, inline edit)
@@ -288,6 +310,7 @@ export default function BulkUploadStudentsModal({
     if (!isOpen) return;
     setFileName('');
     setParsedRows([]);
+    setExtraColumnsDetected([]);
     setParseError('');
     setReviewFilter('all');
     setEditingRowUid(null);
@@ -446,12 +469,22 @@ export default function BulkUploadStudentsModal({
           return;
         }
 
-        const headers = matrix[0].map(normalizeHeaderKey);
+        const rawHeaders = matrix[0].map((h) => String(h || '').trim());
+        const headers = rawHeaders.map(normalizeHeaderKey);
         if (!headers.includes('full_name') || !headers.includes('email')) {
           setParseError('Missing required columns: "full_name" and "email". Please use the downloadable CSV template.');
           setParsedRows([]);
+          setExtraColumnsDetected([]);
           return;
         }
+
+        const extraColEntries = [];
+        headers.forEach((key, colIdx) => {
+          const originalLabel = rawHeaders[colIdx];
+          if (originalLabel && !KNOWN_TEMPLATE_KEYS.has(key)) {
+            extraColEntries.push({ colIdx, label: originalLabel });
+          }
+        });
 
         const batchStamp = Date.now();
         const rawRows = matrix.slice(1).map((cells, idx) => {
@@ -463,6 +496,17 @@ export default function BulkUploadStudentsModal({
           const rowNumber = idx + 2;
           const rawDob = String(obj.date_of_birth || '').trim();
           const validDob = /^\d{4}-\d{2}-\d{2}$/.test(rawDob) ? rawDob : '';
+
+          // Combine explicit notes column + any extra unrecognized CSV columns into student notes
+          const noteLines = [];
+          const baseNotes = String(obj.notes || '').trim();
+          if (baseNotes) noteLines.push(baseNotes);
+          extraColEntries.forEach(({ colIdx, label }) => {
+            const val = String(cells[colIdx] ?? '').trim();
+            if (val) {
+              noteLines.push(`${label}: ${val}`);
+            }
+          });
 
           return {
             uid: `row_${batchStamp}_${idx}`,
@@ -480,10 +524,12 @@ export default function BulkUploadStudentsModal({
             guardianPhone: String(obj.guardian_phone || '').trim(),
             rawDeliveryMode: String(obj.delivery_mode || '').trim(),
             password: String(obj.password || '').trim(),
+            notes: noteLines.join('\n'),
           };
         });
 
         setFileName(file.name);
+        setExtraColumnsDetected(extraColEntries.map((e) => e.label));
         setReviewFilter('all');
         setEditingRowUid(null);
         setEditDraft(null);
@@ -664,6 +710,7 @@ export default function BulkUploadStudentsModal({
                 cnic: row.cnic || null,
                 guardian_name: row.guardianName || null,
                 guardian_phone: row.guardianPhone || null,
+                notes: row.notes || null,
                 password: tempPass,
                 mustChangePassword: true,
               });
@@ -845,7 +892,10 @@ export default function BulkUploadStudentsModal({
               <div>
                 <span className="font-bold text-ink-800 block mb-0.5">Optional Columns:</span>
                 <span className="text-ink-600">
-                  <code>phone</code>, <code>gender</code> (<code>male</code>/<code>female</code>), <code>city</code>, <code>country</code>, <code>timezone</code>, <code>date_of_birth</code> (<code>YYYY-MM-DD</code>), <code>cnic</code>, <code>guardian_name</code>, <code>guardian_phone</code>, <code>delivery_mode</code> (<code>online</code>/<code>onsite</code>), <code>password</code> (auto-generated if blank).
+                  <code>phone</code>, <code>gender</code> (<code>male</code>/<code>female</code>), <code>city</code>, <code>country</code>, <code>timezone</code>, <code>date_of_birth</code> (<code>YYYY-MM-DD</code>), <code>cnic</code>, <code>guardian_name</code>, <code>guardian_phone</code>, <code>delivery_mode</code> (<code>online</code>/<code>onsite</code>), <code>password</code> (auto-generated if blank), <code>notes</code>.
+                </span>
+                <span className="block text-[10px] text-primary-800 font-semibold mt-1">
+                  Any additional columns in your sheet are automatically saved inside each student&apos;s Notes.
                 </span>
               </div>
             </div>
@@ -1180,6 +1230,22 @@ export default function BulkUploadStudentsModal({
                       </button>
                     )}
                   </div>
+
+                  {/* Extra CSV Columns Auto-Captured Into Student Notes */}
+                  {extraColumnsDetected.length > 0 && (
+                    <div className="p-3 rounded-xl bg-primary-50/70 border border-primary-200 flex items-start gap-2.5 text-xs text-primary-950">
+                      <Info size={15} className="text-primary-800 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold">
+                          {extraColumnsDetected.length} extra column{extraColumnsDetected.length === 1 ? '' : 's'} detected:
+                        </span>{' '}
+                        <span className="text-primary-900">
+                          {extraColumnsDetected.join(', ')}
+                        </span>{' '}
+                        — their values will automatically be saved inside each student&apos;s <strong>Notes</strong>.
+                      </div>
+                    </div>
+                  )}
 
                   {/* Overlapping Emails Notice Banner */}
                   {overlappingRows.length > 0 && (

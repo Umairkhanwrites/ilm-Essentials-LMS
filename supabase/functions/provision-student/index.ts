@@ -83,6 +83,7 @@ serve(async (req) => {
       cnic,
       guardian_name,
       guardian_phone,
+      notes,
       format,
       cohort_id,
       is_video_restricted,
@@ -268,6 +269,7 @@ serve(async (req) => {
       cnic: cleanOptStr(cnic, existingProfile?.cnic ?? null),
       guardian_name: cleanOptStr(guardian_name, existingProfile?.guardian_name ?? null),
       guardian_phone: cleanOptStr(guardian_phone, existingProfile?.guardian_phone ?? null),
+      notes: cleanOptStr(notes, existingProfile?.notes ?? null),
       is_video_restricted:
         is_video_restricted !== undefined
           ? Boolean(is_video_restricted)

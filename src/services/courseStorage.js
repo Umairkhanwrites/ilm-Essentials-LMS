@@ -378,6 +378,7 @@ export async function saveStudent(studentData) {
         cnic: safeRecord.cnic ?? null,
         guardian_name: safeRecord.guardian_name ?? safeRecord.guardianName ?? null,
         guardian_phone: safeRecord.guardian_phone ?? safeRecord.guardianPhone ?? null,
+        notes: safeRecord.notes ?? null,
         ...(safeRecord.format !== undefined ? { format: safeRecord.format } : {}),
         ...(safeRecord.cohort_id !== undefined ? { cohort_id: safeRecord.cohort_id } : {}),
         must_change_password: Boolean(safeRecord.mustChangePassword),

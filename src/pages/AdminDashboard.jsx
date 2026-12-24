@@ -446,6 +446,7 @@ export default function AdminDashboard() {
         guardian_name: s.guardian_name || '',
         guardianPhone: s.guardian_phone || '',
         guardian_phone: s.guardian_phone || '',
+        notes: s.notes || '',
         cohort_id: s.cohort_id || null,
         program: programName,
         semester: semesterLabel,
@@ -593,6 +594,7 @@ export default function AdminDashboard() {
     cnic: '',
     guardianName: '',
     guardianPhone: '',
+    notes: '',
     password: '',
     mustChangePassword: true,
     progress: 0,
@@ -615,6 +617,7 @@ export default function AdminDashboard() {
       cnic: '',
       guardianName: '',
       guardianPhone: '',
+      notes: '',
       password: '',
       mustChangePassword: true,
       progress: 0,
@@ -646,6 +649,7 @@ export default function AdminDashboard() {
       cnic: student.cnic || '',
       guardianName: student.guardianName || student.guardian_name || '',
       guardianPhone: student.guardianPhone || student.guardian_phone || '',
+      notes: student.notes || '',
       password: '',
       mustChangePassword: student.mustChangePassword !== undefined ? Boolean(student.mustChangePassword) : false,
       progress: calculatedProgress,
@@ -691,6 +695,7 @@ export default function AdminDashboard() {
       cnic: studentFormData.cnic.trim() || null,
       guardian_name: studentFormData.guardianName.trim() || null,
       guardian_phone: studentFormData.guardianPhone.trim() || null,
+      notes: studentFormData.notes?.trim() || null,
       ...(chosenPassword ? { password: chosenPassword } : {}),
       mustChangePassword: studentFormData.mustChangePassword,
       feeStatus: editingStudent ? (editingStudent.feeStatus || 'Pending') : 'Pending',
@@ -8396,6 +8401,19 @@ export default function AdminDashboard() {
                         className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                       />
                     </div>
+                  </div>
+
+                  {/* Additional Notes & Extra Imported Sheet Details */}
+                  <div>
+                    <label className="text-xs font-semibold text-ink-700 block mb-1">
+                      Student Notes (Additional Details)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={studentFormData.notes || ''}
+                      onChange={(e) => setStudentFormData({ ...studentFormData, notes: e.target.value })}
+                      className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20 leading-relaxed"
+                    />
                   </div>
                 </div>
 
