@@ -822,7 +822,7 @@ export default function AdminDashboard() {
     return getCourseLessonsFromState(attendanceCourseId);
   }, [attendanceCourseId, courses]);
 
-  const handleOpenAttendanceModal = (courseId = null, existingSession = null, initialMode = null) => {
+  const handleOpenAttendanceModal = (courseId = null, existingSession = null, initialMode = null, initialTopic = null) => {
     if (existingSession) {
       setEditingAttendanceSessionId(existingSession.id);
       setAttendanceCourseId(existingSession.courseId);
@@ -851,7 +851,7 @@ export default function AdminDashboard() {
       setIsCustomTopic(false);
 
       const lessons = getCourseLessonsFromState(selectedCourseId);
-      setAttendanceTopic(lessons[0]?.title || `Lesson 1: Introduction`);
+      setAttendanceTopic(initialTopic || lessons[0]?.title || `Lesson 1: Introduction`);
 
       const enrolledIds = getCourseEnrolledIdsFromState(course);
       const initialRecs = {};
@@ -4379,6 +4379,52 @@ export default function AdminDashboard() {
               return false;
             });
 
+            // Pending Attendance Lessons (lessons in active courses with enrolled students that have no recorded attendance yet)
+            const recordedLessonIds = new Set(
+              (attendanceSessions || []).map((s) => s.lessonId || s.lesson_id).filter(Boolean)
+            );
+            const recordedTopics = new Set(
+              (attendanceSessions || [])
+                .map((s) => `${s.courseId || ''}::${String(s.topic || '').trim().toLowerCase()}`)
+                .filter((k) => !k.endsWith('::'))
+            );
+            const pendingAttendanceLessons = [];
+            attendanceYearCourses.forEach((c) => {
+              const enrolledCount = Array.isArray(c.enrolledStudentIds) ? c.enrolledStudentIds.length : 0;
+              if (enrolledCount === 0) return;
+              (c.modules || []).forEach((mod) => {
+                (mod.lessons || []).forEach((les) => {
+                  if (!les) return;
+                  if (recordedLessonIds.has(les.id)) return;
+                  const topicKey = `${c.id}::${String(les.title || '').trim().toLowerCase()}`;
+                  if (recordedTopics.has(topicKey)) return;
+                  pendingAttendanceLessons.push({
+                    id: `${c.id}::${les.id}`,
+                    lessonId: les.id,
+                    lessonNumber: les.lessonNumber,
+                    lessonTitle: les.title,
+                    duration: les.duration || '',
+                    moduleTitle: mod.title || '',
+                    courseId: c.id,
+                    courseTitle: c.title,
+                    instructor: c.instructor || '—',
+                    enrolledCount,
+                  });
+                });
+              });
+            });
+
+            const filteredPendingLessons = pendingAttendanceLessons.filter((item) => {
+              const q = attendanceSectionSearch.trim().toLowerCase();
+              if (!q) return true;
+              return (
+                (item.lessonTitle || '').toLowerCase().includes(q) ||
+                (item.courseTitle || '').toLowerCase().includes(q) ||
+                (item.moduleTitle || '').toLowerCase().includes(q) ||
+                (item.instructor || '').toLowerCase().includes(q)
+              );
+            });
+
             if (isAttendanceModalOpen) {
               const currentCourse = courses.find((c) => c.id === attendanceCourseId) || courses[0];
               const totalEnrolled = attendanceEnrolledStudents.length;
@@ -5442,6 +5488,29 @@ export default function AdminDashboard() {
                     <button
                       type="button"
                       onClick={() => {
+                        setAttendanceSectionTab('pending');
+                        setAttendanceSectionSearch('');
+                      }}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                        attendanceSectionTab === 'pending'
+                          ? 'bg-white text-ink-900 shadow-xs font-bold'
+                          : 'text-ink-600 hover:text-ink-900'
+                      }`}
+                    >
+                      <span>Pending</span>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                          pendingAttendanceLessons.length > 0
+                            ? 'bg-amber-100 text-amber-900'
+                            : 'bg-sand-200 text-ink-600'
+                        }`}
+                      >
+                        {pendingAttendanceLessons.length}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
                         setAttendanceSectionTab('sessions');
                         setAttendanceSectionSearch('');
                       }}
@@ -5465,6 +5534,8 @@ export default function AdminDashboard() {
                       placeholder={
                         attendanceSectionTab === 'courses'
                           ? 'Search courses or faculty...'
+                          : attendanceSectionTab === 'pending'
+                          ? 'Search pending lessons or courses...'
                           : 'Search sessions by topic or date...'
                       }
                       className="w-full pl-9 pr-4 py-1.5 rounded-xl border border-sand-200 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/20"
@@ -5572,7 +5643,83 @@ export default function AdminDashboard() {
                   </div>
                 )}
 
-                {/* TAB 2: SESSIONS LOG */}
+                {/* TAB 2: PENDING ATTENDANCE LESSONS */}
+                {attendanceSectionTab === 'pending' && (
+                  <>
+                    <div className="overflow-x-auto rounded-xl border border-sand-200">
+                      <table className="w-full text-left text-sm min-w-[700px]">
+                        <thead className="bg-sand-100/70 text-ink-700 text-xs font-semibold uppercase tracking-wider border-b border-sand-200">
+                          <tr>
+                            <th className="py-3 px-4">Lesson</th>
+                            <th className="py-3 px-4">Course</th>
+                            <th className="py-3 px-4">Faculty</th>
+                            <th className="py-3 px-4 text-center">Enrolled</th>
+                            <th className="py-3 px-4 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-sand-200">
+                          {getPagination('attendancePending', filteredPendingLessons, 20).paginatedItems.map((item) => (
+                            <tr key={item.id} className="hover:bg-sand-50/60 transition-colors">
+                              <td className="py-3 px-4">
+                                <div className="font-semibold text-xs text-ink-900">
+                                  {item.lessonNumber ? `Lesson ${item.lessonNumber}: ` : ''}
+                                  {item.lessonTitle}
+                                </div>
+                                {item.moduleTitle && (
+                                  <div className="text-[11px] text-ink-400 mt-0.5">{item.moduleTitle}</div>
+                                )}
+                              </td>
+                              <td className="py-3 px-4 text-xs font-semibold text-ink-800 whitespace-nowrap">
+                                {item.courseTitle}
+                              </td>
+                              <td className="py-3 px-4 text-xs text-ink-600 whitespace-nowrap">
+                                {item.instructor}
+                              </td>
+                              <td className="py-3 px-4 text-xs text-center font-bold text-ink-700 whitespace-nowrap">
+                                {item.enrolledCount}
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleOpenAttendanceModal(item.courseId, null, 'rollcall', item.lessonTitle)
+                                  }
+                                  className="px-3 py-1.5 text-xs font-bold rounded-lg bg-primary-900 hover:bg-primary-800 text-white transition-colors cursor-pointer"
+                                >
+                                  Mark Attendance
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                          {filteredPendingLessons.length === 0 && (
+                            <tr>
+                              <td colSpan={5} className="py-10 text-center text-xs text-ink-500">
+                                <CheckCircle2 size={20} className="mx-auto mb-1.5 text-emerald-600" />
+                                All lessons have attendance marked.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                    {(() => {
+                      const pg = getPagination('attendancePending', filteredPendingLessons, 20);
+                      return (
+                        <PaginationBar
+                          page={pg.page}
+                          pageSize={pg.pageSize}
+                          totalItems={pg.totalItems}
+                          totalPages={pg.totalPages}
+                          onPageChange={pg.onPageChange}
+                          onPageSizeChange={pg.onPageSizeChange}
+                          itemLabel="pending lessons"
+                        />
+                      );
+                    })()}
+                  </>
+                )}
+
+                {/* TAB 3: SESSIONS LOG */}
                 {attendanceSectionTab === 'sessions' && (
                   <div className="overflow-x-auto rounded-xl border border-sand-200">
                     <table className="w-full text-left text-sm min-w-[720px]">
@@ -5657,7 +5804,7 @@ export default function AdminDashboard() {
                     </table>
                   </div>
                 )}
-                {attendanceCourseFilter !== 'all' || filteredAttendanceSessionsList.length > 0 ? (() => {
+                {attendanceSectionTab === 'sessions' && filteredAttendanceSessionsList.length > 0 ? (() => {
                   const pg = getPagination('attendanceSessions', filteredAttendanceSessionsList, 20);
                   return (
                     <PaginationBar
