@@ -37,7 +37,7 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
   const [draftEnabled, setDraftEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
-  const [testEmailTo, setTestEmailTo] = useState('ilmessentialspk@gmail.com');
+  const [testEmailTo, setTestEmailTo] = useState('admin@ilmessentials.pk');
   const [sendingTest, setSendingTest] = useState(false);
 
   const bodyRef = useRef(null);
@@ -268,7 +268,7 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
             <div>
               <span className="font-bold">Automated Email Delivery Connected</span>{' '}
               <span className="text-emerald-900/90">
-                via <strong>Ilm Essentials</strong> (<code>ilmessentialspk@gmail.com</code>). Live emails use the exact templates below.
+                via <strong>Ilm Essentials</strong> (<code>admin@ilmessentials.pk</code>). Live emails use the exact templates below.
               </span>
             </div>
           </div>
