@@ -109,25 +109,45 @@ export default function LectureAccessSection({
     })),
   ], [academicYearsList]);
 
-  // Academic Pathway / Program Filter (nothing pre-selected by default)
+  // Academic Pathway / Program & Semester Filters (nothing pre-selected by default)
   const [selectedPathwayId, setSelectedPathwayId] = useState('');
+  const [selectedSemester, setSelectedSemester] = useState('');
 
-  // Filter courses by selected academic year and pathway
-  const filteredCourses = useMemo(() => {
+  const activePathwayObj = useMemo(
+    () => allPathways.find((p) => p.id === selectedPathwayId || p.slug === selectedPathwayId) || null,
+    [allPathways, selectedPathwayId]
+  );
+
+  const isCohortProgram = useMemo(() => {
+    if (!selectedPathwayId || selectedPathwayId === 'all') return false;
+    return (
+      activePathwayObj?.type === 'cohort' ||
+      activePathwayObj?.programStructure === 'multi_semester' ||
+      selectedPathwayId === 'foundations' ||
+      activePathwayObj?.slug === 'foundations'
+    );
+  }, [selectedPathwayId, activePathwayObj]);
+
+  // Reset semester when switching program
+  useEffect(() => {
+    setSelectedSemester('');
+  }, [selectedPathwayId]);
+
+  // Courses matching selected Year and Program (before Semester filter)
+  const programCourses = useMemo(() => {
     let list = allCourses;
     if (selectedAcademicYear && selectedAcademicYear !== 'all') {
       list = list.filter((course) => matchesCourseYear(course, selectedAcademicYear));
     }
     if (selectedPathwayId && selectedPathwayId !== 'all') {
-      const activePathway = allPathways.find((p) => p.id === selectedPathwayId || p.slug === selectedPathwayId);
       list = list.filter((course) => {
         const cat = (course.category || '').toLowerCase();
         const prog = (course.program || '').toLowerCase();
         const sub = (course.subtitle || '').toLowerCase();
         const pathId = (course.pathwayId || '').toLowerCase();
         const targetId = selectedPathwayId.toLowerCase();
-        const targetSlug = (activePathway?.slug || selectedPathwayId).toLowerCase();
-        const targetName = (activePathway?.name || '').toLowerCase();
+        const targetSlug = (activePathwayObj?.slug || selectedPathwayId).toLowerCase();
+        const targetName = (activePathwayObj?.name || '').toLowerCase();
 
         return (
           cat === targetId ||
@@ -141,7 +161,35 @@ export default function LectureAccessSection({
       });
     }
     return list;
-  }, [allCourses, selectedAcademicYear, selectedPathwayId, allPathways]);
+  }, [allCourses, selectedAcademicYear, selectedPathwayId, activePathwayObj]);
+
+  const semesterOptions = useMemo(() => {
+    if (!isCohortProgram) return [];
+    const semSet = new Set();
+    const declaredCount = Number(activePathwayObj?.semesters) || 1;
+    for (let i = 1; i <= declaredCount; i++) semSet.add(i);
+    programCourses.forEach((c) => {
+      const n = Number(c.semester_number) || parseInt(String(c.semester || '1').replace(/\D/g, ''), 10) || 1;
+      semSet.add(n);
+    });
+    const sorted = Array.from(semSet).sort((a, b) => a - b);
+    return [
+      { value: 'all', label: 'All Semesters' },
+      ...sorted.map((s) => ({ value: String(s), label: `Semester ${s}` })),
+    ];
+  }, [isCohortProgram, activePathwayObj, programCourses]);
+
+  // Filter courses further by selected Semester (for cohort programs)
+  const filteredCourses = useMemo(() => {
+    if (!isCohortProgram || !selectedSemester || selectedSemester === 'all') {
+      return programCourses;
+    }
+    const targetSem = Number(selectedSemester);
+    return programCourses.filter((c) => {
+      const n = Number(c.semester_number) || parseInt(String(c.semester || '1').replace(/\D/g, ''), 10) || 1;
+      return n === targetSem;
+    });
+  }, [programCourses, isCohortProgram, selectedSemester]);
 
   // Selected Course & Lesson (manual selection — nothing pre-selected by default)
   const [selectedCourseId, setSelectedCourseId] = useState('');
@@ -587,6 +635,19 @@ export default function LectureAccessSection({
             menuWidth="w-52"
             title="Filter by Academic Pathway / Program"
           />
+
+          {/* Dynamic Semester Dropdown (only for semester-based cohort programs) */}
+          {isCohortProgram && (
+            <MinimalDropdown
+              value={selectedSemester}
+              onChange={setSelectedSemester}
+              options={semesterOptions}
+              placeholder="Select Semester"
+              className="w-36 shrink-0"
+              menuWidth="w-44"
+              title="Filter by Semester"
+            />
+          )}
 
           {/* Course Dropdown */}
           <MinimalDropdown
