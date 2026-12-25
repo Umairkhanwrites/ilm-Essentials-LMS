@@ -63,6 +63,22 @@ export default function AdminLogin() {
 
     setResetLoading(true);
     try {
+      const { data: isSuperAdmin, error: checkErr } = await supabase.rpc('is_super_admin_email', {
+        p_email: cleanEmail,
+      });
+
+      if (checkErr) {
+        setResetError('Unable to verify Super Admin email right now. Please try again.');
+        return;
+      }
+
+      if (!isSuperAdmin) {
+        setResetError(
+          'Password reset is restricted to the Super Admin email only. Sub-admins should contact the Super Admin to reset their password.'
+        );
+        return;
+      }
+
       const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
         redirectTo: `${window.location.origin}/reset-password?portal=admin`,
       });
@@ -165,8 +181,7 @@ export default function AdminLogin() {
                     <span>Password Reset Link Sent</span>
                   </div>
                   <p className="text-xs leading-relaxed text-emerald-100/90">
-                    If an administrator account exists for <span className="font-semibold text-white">{resetEmail}</span>, a secure one-time reset link has been sent from{' '}
-                    <span className="font-semibold text-white">admin@ilmessentials.pk</span>. Check your inbox and spam folder.
+                    A secure one-time password reset link has been sent to the Super Admin inbox (<span className="font-semibold text-white">{resetEmail}</span>). Check your inbox and spam folder.
                   </p>
                   <button
                     type="button"
@@ -179,9 +194,9 @@ export default function AdminLogin() {
               ) : (
                 <form onSubmit={handleSendResetLink} className="space-y-4">
                   <div className="space-y-1">
-                    <h3 className="font-heading font-bold text-sm text-white">Reset Administrator Password</h3>
+                    <h3 className="font-heading font-bold text-sm text-white">Reset Super Admin Password</h3>
                     <p className="text-xs text-primary-200/90 leading-relaxed">
-                      Enter your administrator email and we will send you a secure one-time link to set a new password.
+                      Enter the Super Admin email address to receive a one-time reset link. Sub-admins should contact the Super Admin to reset their password.
                     </p>
                   </div>
 
