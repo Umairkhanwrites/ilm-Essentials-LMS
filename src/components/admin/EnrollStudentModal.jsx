@@ -3,7 +3,6 @@ import {
   X,
   BookOpen,
   Search,
-  Users,
   Video,
   MapPin,
   Check,
@@ -12,6 +11,9 @@ import {
   CheckSquare,
   Square,
   AlertCircle,
+  ChevronDown,
+  ArrowLeftRight,
+  Layers,
 } from 'lucide-react';
 
 export default function EnrollStudentModal({
@@ -28,11 +30,15 @@ export default function EnrollStudentModal({
 }) {
   const [studentSearch, setStudentSearch] = useState('');
   const [selectedStudentId, setSelectedStudentId] = useState(initialStudentId || '');
+  const [isChangingStudent, setIsChangingStudent] = useState(false);
+
+  const [selectedYear, setSelectedYear] = useState('');
   const [selectedPathwayId, setSelectedPathwayId] = useState('');
   const [selectedSemester, setSelectedSemester] = useState(1);
   const [selectedCohortId, setSelectedCohortId] = useState('');
   const [selectedCourseIds, setSelectedCourseIds] = useState([]);
   const [deliveryMode, setDeliveryMode] = useState('online'); // 'online' | 'onsite'
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [updatingEnrollmentId, setUpdatingEnrollmentId] = useState(null);
@@ -43,6 +49,8 @@ export default function EnrollStudentModal({
     setErrorMsg('');
     setStudentSearch('');
     setSelectedStudentId(initialStudentId || '');
+    setIsChangingStudent(!initialStudentId);
+    setSelectedYear('');
     setSelectedPathwayId('');
     setSelectedCohortId('');
     setSelectedCourseIds([]);
@@ -65,6 +73,40 @@ export default function EnrollStudentModal({
     );
   }, [students, studentSearch]);
 
+  const availableYears = useMemo(() => {
+    const yrs = new Set();
+    (courses || []).forEach((c) => {
+      if (c.academicYear) yrs.add(Number(c.academicYear));
+    });
+    (batches || []).forEach((b) => {
+      if (b.start_date) {
+        const y = Number(String(b.start_date).slice(0, 4));
+        if (y >= 2020) yrs.add(y);
+      }
+    });
+    if (yrs.size === 0) yrs.add(new Date().getFullYear());
+    return Array.from(yrs).sort((a, b) => b - a);
+  }, [courses, batches]);
+
+  const yearFilteredPathways = useMemo(() => {
+    if (!selectedYear) return pathways;
+    const yr = Number(selectedYear);
+    return pathways.filter((p) => {
+      const pid = (p.id || '').toLowerCase();
+      const pSlug = (p.slug || '').toLowerCase();
+      const hasCourseInYear = (courses || []).some((c) => {
+        const cPid = (c.pathway_id || c.category || '').toLowerCase();
+        return (cPid === pid || (pSlug && cPid === pSlug)) && Number(c.academicYear) === yr;
+      });
+      const hasBatchInYear = (batches || []).some((b) => {
+        const bPid = (b.pathway_id || '').toLowerCase();
+        const bYr = b.start_date ? Number(String(b.start_date).slice(0, 4)) : null;
+        return (bPid === pid || (pSlug && bPid === pSlug)) && bYr === yr;
+      });
+      return hasCourseInYear || hasBatchInYear;
+    });
+  }, [pathways, courses, batches, selectedYear]);
+
   const activePathwayObj = useMemo(
     () => pathways.find((p) => p.id === selectedPathwayId || p.slug === selectedPathwayId) || null,
     [pathways, selectedPathwayId]
@@ -82,14 +124,19 @@ export default function EnrollStudentModal({
   }, [activePathwayObj, selectedPathwayId]);
 
   const pathwayCourses = useMemo(() => {
-    if (!selectedPathwayId) return courses;
+    if (!selectedPathwayId) return [];
     const pid = selectedPathwayId.toLowerCase();
     const pSlug = (activePathwayObj?.slug || '').toLowerCase();
     return courses.filter((c) => {
       const cid = (c.pathway_id || c.category || '').toLowerCase();
-      return cid === pid || (pSlug && cid === pSlug);
+      const matchesPathway = cid === pid || (pSlug && cid === pSlug);
+      if (!matchesPathway) return false;
+      if (selectedYear && c.academicYear && Number(c.academicYear) !== Number(selectedYear)) {
+        return false;
+      }
+      return true;
     });
-  }, [courses, selectedPathwayId, activePathwayObj]);
+  }, [courses, selectedPathwayId, activePathwayObj, selectedYear]);
 
   const availableSemesters = useMemo(() => {
     const semSet = new Set();
@@ -117,13 +164,22 @@ export default function EnrollStudentModal({
   const pathwayBatches = useMemo(() => {
     if (!selectedPathwayId) return [];
     const pid = selectedPathwayId.toLowerCase();
-    return (batches || []).filter(
-      (b) =>
-        (b.pathway_id || '').toLowerCase() === pid &&
-        b.status !== 'archived' &&
-        b.status !== 'completed'
-    );
-  }, [batches, selectedPathwayId]);
+    return (batches || []).filter((b) => {
+      if ((b.pathway_id || '').toLowerCase() !== pid) return false;
+      if (b.status === 'archived' || b.status === 'completed') return false;
+      if (selectedYear && b.start_date && Number(String(b.start_date).slice(0, 4)) !== Number(selectedYear)) {
+        return false;
+      }
+      return true;
+    });
+  }, [batches, selectedPathwayId, selectedYear]);
+
+  // Reset pathway if year filter excludes it
+  useEffect(() => {
+    if (selectedPathwayId && !yearFilteredPathways.some((p) => p.id === selectedPathwayId)) {
+      setSelectedPathwayId('');
+    }
+  }, [selectedYear, yearFilteredPathways, selectedPathwayId]);
 
   // Auto-select first active batch & semester when pathway changes
   useEffect(() => {
@@ -222,98 +278,149 @@ export default function EnrollStudentModal({
   const allPathwayCoursesSelected =
     pathwayCourses.length > 0 && pathwayCourses.every((c) => selectedCourseIds.includes(c.id));
 
+  const currentEnrollments = Array.isArray(selectedStudent?.enrollments)
+    ? selectedStudent.enrollments
+    : [];
+
+  const submitLabel = isSubmitting
+    ? 'Enrolling...'
+    : !selectedPathwayId || effectiveCourseIds.length === 0
+    ? 'Enroll Student'
+    : isCohortPathway
+    ? `Enroll in Semester ${selectedSemester} (${effectiveCourseIds.length} ${effectiveCourseIds.length === 1 ? 'Course' : 'Courses'} · ${deliveryMode === 'onsite' ? 'On-site' : 'Online'})`
+    : `Enroll in ${effectiveCourseIds.length} ${effectiveCourseIds.length === 1 ? 'Course' : 'Courses'} · ${deliveryMode === 'onsite' ? 'On-site' : 'Online'}`;
+
   return (
-    <div className="fixed inset-0 bg-primary-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[92vh] flex flex-col border border-sand-200 overflow-hidden">
+    <div className="fixed inset-0 bg-primary-950/65 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl shadow-2xl max-w-xl w-full max-h-[90vh] flex flex-col border border-sand-200 overflow-hidden">
         {/* Header */}
-        <div className="px-6 py-4 bg-sand-50 border-b border-sand-200 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-emerald-100 text-emerald-800">
+        <div className="px-6 py-4 bg-white border-b border-sand-200 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-primary-900 text-white flex items-center justify-center shadow-xs shrink-0">
               <GraduationCap size={17} />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-ink-900">Enroll Student in Course &amp; Pathway</h3>
-              <p className="text-[11px] text-ink-500">
-                Assign a student to a pathway, specific course(s), and their Online or On-site group.
+              <h3 className="text-sm font-bold text-ink-900 font-heading leading-tight">
+                Manage Course Enrollments
+              </h3>
+              <p className="text-[11px] text-ink-500 mt-0.5">
+                Assign pathways, courses, and Online or On-site attendance groups
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-ink-400 hover:text-ink-700 hover:bg-sand-200/60 cursor-pointer"
+            className="p-1.5 rounded-lg text-ink-400 hover:text-ink-700 hover:bg-sand-100 transition-colors cursor-pointer"
+            aria-label="Close"
           >
             <X size={18} />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4 flex-1">
+        {/* Scrollable Body */}
+        <form id="enroll-student-form" onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-5 flex-1">
           {errorMsg && (
-            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium flex items-center gap-2">
               <AlertCircle size={14} className="shrink-0" />
               <span>{errorMsg}</span>
             </div>
           )}
 
-          {/* 1. Select Student */}
-          <div className="space-y-2">
-            <label className="text-xs font-bold text-ink-800 block">
-              1. Select Student *
-            </label>
-            <div className="relative">
-              <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
-              <input
-                type="text"
-                value={studentSearch}
-                onChange={(e) => setStudentSearch(e.target.value)}
-                placeholder="Search student by name, roll number, or email..."
-                className="w-full pl-8 pr-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
-              />
+          {/* Student Summary Card OR Searchable Picker */}
+          {selectedStudent && !isChangingStudent ? (
+            <div className="p-3.5 rounded-xl bg-sand-50/90 border border-sand-200 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-full bg-primary-900/10 text-primary-900 font-bold text-xs flex items-center justify-center shrink-0">
+                  {(selectedStudent.name || 'S').charAt(0).toUpperCase()}
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-ink-900 truncate">
+                      {selectedStudent.name}
+                    </span>
+                    {selectedStudent.rollNumber && (
+                      <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-white text-ink-700 border border-sand-200">
+                        {selectedStudent.rollNumber}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-ink-500 truncate mt-0.5">{selectedStudent.email}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsChangingStudent(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-ink-600 hover:text-primary-900 hover:bg-white border border-transparent hover:border-sand-200 transition-colors cursor-pointer shrink-0"
+              >
+                <ArrowLeftRight size={12} />
+                <span>Switch</span>
+              </button>
             </div>
-            <select
-              required
-              value={selectedStudentId}
-              onChange={(e) => setSelectedStudentId(e.target.value)}
-              className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white font-semibold text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
-            >
-              <option value="">-- Choose an existing student --</option>
-              {filteredStudents.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.rollNumber ? `[${s.rollNumber}] ` : ''}
-                  {s.name} ({s.email})
-                </option>
-              ))}
-            </select>
-          </div>
+          ) : (
+            <div className="space-y-2">
+              <label className="text-xs font-bold text-ink-800 block">Select Student</label>
+              <div className="relative">
+                <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
+                <input
+                  type="text"
+                  value={studentSearch}
+                  onChange={(e) => setStudentSearch(e.target.value)}
+                  placeholder="Search by name, roll number, or email..."
+                  className="w-full pl-8 pr-3 py-2 text-xs border border-sand-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-600"
+                />
+              </div>
+              <div className="relative">
+                <select
+                  required
+                  value={selectedStudentId}
+                  onChange={(e) => {
+                    setSelectedStudentId(e.target.value);
+                    if (e.target.value) setIsChangingStudent(false);
+                  }}
+                  className="w-full appearance-none pl-3 pr-9 py-2.5 text-xs border border-sand-300 rounded-xl bg-white font-semibold text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-600 cursor-pointer"
+                >
+                  <option value="">Choose an existing student</option>
+                  {filteredStudents.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.rollNumber ? `[${s.rollNumber}] ` : ''}
+                      {s.name} ({s.email})
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink-400" />
+              </div>
+            </div>
+          )}
 
-          {/* Existing Enrollments for Selected Student */}
-          {selectedStudent && Array.isArray(selectedStudent.enrollments) && selectedStudent.enrollments.length > 0 && (
-            <div className="p-3.5 rounded-xl bg-sand-50/90 border border-sand-200 space-y-2">
+          {/* Active Enrollments (if any) */}
+          {selectedStudent && currentEnrollments.length > 0 && (
+            <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-ink-600">
-                  Current Enrollments ({selectedStudent.enrollments.length})
+                <span className="text-[11px] font-bold uppercase tracking-wider text-ink-500">
+                  Active Enrollments ({currentEnrollments.length})
                 </span>
-                <span className="text-[10px] text-ink-400">Click group badge to switch Online / On-site</span>
+                <span className="text-[10px] text-ink-400">Click group pill to switch Online / On-site</span>
               </div>
               <div className="flex flex-wrap gap-2">
-                {selectedStudent.enrollments.map((enr) => {
+                {currentEnrollments.map((enr) => {
                   const isOnsite = enr.deliveryMode === 'onsite';
                   const isBusy = updatingEnrollmentId === enr.id;
                   return (
                     <div
                       key={enr.id || `${enr.courseId}-${enr.cohortId}`}
-                      className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg bg-white border border-sand-200 text-xs shadow-2xs"
+                      className="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1.5 rounded-xl bg-white border border-sand-200 text-xs shadow-2xs"
                     >
                       <span className="font-semibold text-ink-800">{enr.courseTitle || enr.courseId}</span>
                       <button
                         type="button"
                         disabled={isBusy}
                         onClick={() => handleSwitchMode(enr)}
-                        title="Click to switch between Online and On-site group"
-                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
+                        title="Switch between Online and On-site"
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
                           isOnsite
                             ? 'bg-amber-100 text-amber-900 hover:bg-amber-200'
-                            : 'bg-sky-100 text-sky-900 hover:bg-sky-200'
+                            : 'bg-emerald-50 text-emerald-800 border border-emerald-200/80 hover:bg-emerald-100'
                         }`}
                       >
                         {isOnsite ? <MapPin size={10} /> : <Video size={10} />}
@@ -323,10 +430,10 @@ export default function EnrollStudentModal({
                         type="button"
                         disabled={isBusy}
                         onClick={() => handleRemove(enr)}
-                        title="Remove enrollment from this course"
-                        className="p-0.5 rounded text-ink-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                        title="Remove enrollment"
+                        className="p-1 rounded-md text-ink-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                       >
-                        <Trash2 size={11} />
+                        <Trash2 size={12} />
                       </button>
                     </div>
                   );
@@ -335,227 +442,275 @@ export default function EnrollStudentModal({
             </div>
           )}
 
-          {/* 2. Academic Pathway & Batch/Intake */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs font-bold text-ink-800 block mb-1">
-                2. Academic Pathway *
-              </label>
-              <select
-                required
-                value={selectedPathwayId}
-                onChange={(e) => setSelectedPathwayId(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white font-semibold text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
-              >
-                <option value="">-- Select Academic Pathway --</option>
-                {pathways.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.type === 'cohort' ? 'Cohort Pathway' : 'Modular'})
-                  </option>
-                ))}
-              </select>
+          {/* Divider */}
+          <div className="border-t border-sand-200 pt-4 space-y-4">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-ink-500">
+              <Layers size={12} className="text-primary-700" />
+              <span>Add New Enrollment</span>
             </div>
 
-            <div>
-              <label className="text-xs font-bold text-ink-800 block mb-1">
-                Intake / Batch {pathwayBatches.length > 0 ? '' : '(Auto)'}
-              </label>
-              <select
-                value={selectedCohortId}
-                onChange={(e) => setSelectedCohortId(e.target.value)}
-                disabled={pathwayBatches.length === 0}
-                className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white text-ink-800 disabled:bg-sand-100 disabled:text-ink-400 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
-              >
-                {pathwayBatches.length === 0 ? (
-                  <option value="">Default Active Batch</option>
-                ) : (
-                  pathwayBatches.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))
-                )}
-              </select>
-            </div>
-          </div>
-
-          {/* 3. Semester Selection (Cohort Program) OR Course Selection (Modular Pathway) */}
-          {!selectedPathwayId ? (
-            <div className="p-4 rounded-xl border border-dashed border-sand-300 bg-sand-50/70 text-center text-xs text-ink-500">
-              Select an Academic Pathway above to choose a Semester or Course(s).
-            </div>
-          ) : isCohortPathway ? (
-            <div className="space-y-3 p-3.5 rounded-xl bg-emerald-50/50 border border-emerald-200/80">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <label className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
-                  <BookOpen size={13} className="text-emerald-700" />
-                  3. Select Semester * (Full Program Bundle)
+            {/* Academic Year + Academic Pathway */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="text-xs font-semibold text-ink-700 block mb-1.5">
+                  Academic Year
                 </label>
-                <select
-                  value={selectedSemester}
-                  onChange={(e) => setSelectedSemester(Number(e.target.value))}
-                  className="px-3 py-1.5 text-xs border border-emerald-300 rounded-lg bg-white font-bold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                >
-                  {availableSemesters.map((sem) => (
-                    <option key={sem} value={sem}>
-                      Semester {sem}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <p className="text-[11px] text-emerald-900/80">
-                <strong>{activePathwayObj?.name || 'Ilm Foundations'}</strong> is a semester-based program. Enrolling this student in <strong>Semester {selectedSemester}</strong> automatically enrolls them in all <strong>{cohortSemesterCourses.length}</strong> course(s) of this semester:
-              </p>
-              {cohortSemesterCourses.length === 0 ? (
-                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                  No courses are configured in Semester {selectedSemester} yet.
-                </p>
-              ) : (
-                <div className="flex flex-wrap gap-1.5">
-                  {cohortSemesterCourses.map((c) => (
-                    <span
-                      key={c.id}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-[11px] font-semibold text-ink-800"
-                    >
-                      <Check size={11} className="text-emerald-600" />
-                      {c.title}
-                    </span>
-                  ))}
+                <div className="relative">
+                  <select
+                    value={selectedYear}
+                    onChange={(e) => setSelectedYear(e.target.value)}
+                    className="w-full appearance-none pl-3 pr-8 py-2.5 text-xs border border-sand-300 rounded-xl bg-white font-semibold text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-600 cursor-pointer"
+                  >
+                    <option value="">All Years</option>
+                    {availableYears.map((yr) => (
+                      <option key={yr} value={yr}>
+                        {yr}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown size={14} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-400" />
                 </div>
-              )}
-            </div>
-          ) : (
-          <div className="space-y-2 p-3.5 rounded-xl bg-sand-50/70 border border-sand-200">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-ink-800 flex items-center gap-1.5">
-                <BookOpen size={13} className="text-primary-700" />
-                3. Select Course(s) * ({selectedCourseIds.length} selected)
-              </label>
-              {pathwayCourses.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleToggleAllPathwayCourses}
-                  className="inline-flex items-center gap-1 text-[11px] font-bold text-primary-800 hover:text-primary-950 cursor-pointer"
-                >
-                  {allPathwayCoursesSelected ? <CheckSquare size={12} /> : <Square size={12} />}
-                  {allPathwayCoursesSelected ? 'Clear Selection' : 'Select All in Pathway'}
-                </button>
-              )}
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="text-xs font-semibold text-ink-700 block mb-1.5">
+                  Academic Pathway <span className="text-red-500">*</span>
+                </label>
+                <div className="relative">
+                  <select
+                    required
+                    value={selectedPathwayId}
+                    onChange={(e) => setSelectedPathwayId(e.target.value)}
+                    className="w-full appearance-none pl-3 pr-9 py-2.5 text-xs border border-sand-300 rounded-xl bg-white font-semibold text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-600 cursor-pointer"
+                  >
+                    <option value="">Select Academic Pathway</option>
+                    {yearFilteredPathways.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink-400" />
+                </div>
+              </div>
             </div>
 
-            {pathwayCourses.length === 0 ? (
-              <p className="text-xs text-ink-500 py-3 text-center">
-                No courses found under this pathway yet.
-              </p>
-            ) : (
-              <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
-                {pathwayCourses.map((c) => {
-                  const isChecked = selectedCourseIds.includes(c.id);
-                  const alreadyEnrolled = existingCourseIdSet.has(c.id);
-                  return (
-                    <label
-                      key={c.id}
-                      className={`flex items-center justify-between p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
-                        isChecked
-                          ? 'bg-emerald-50 border-emerald-300 text-emerald-950 font-semibold'
-                          : 'bg-white border-sand-200 text-ink-700 hover:bg-sand-50'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => toggleCourse(c.id)}
-                          className="w-4 h-4 rounded text-emerald-700 focus:ring-emerald-500 cursor-pointer accent-emerald-700 shrink-0"
-                        />
-                        <div className="min-w-0">
-                          <div className="truncate">{c.title}</div>
-                          <div className="text-[10px] text-ink-400 font-normal">
-                            {c.semester || 'Course'} · Course Format: <span className="capitalize">{c.classCategory || c.format || 'hybrid'}</span>
-                          </div>
-                        </div>
-                      </div>
-                      {alreadyEnrolled && (
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-sand-100 text-ink-600 font-semibold shrink-0 ml-2">
-                          Already enrolled
+            {/* Optional Intake / Batch — only displayed when the selected pathway actually has batches */}
+            {selectedPathwayId && pathwayBatches.length > 0 && (
+              <div>
+                <label className="text-xs font-semibold text-ink-700 block mb-1.5">
+                  Intake / Batch
+                </label>
+                <div className="relative">
+                  <select
+                    value={selectedCohortId}
+                    onChange={(e) => setSelectedCohortId(e.target.value)}
+                    className="w-full appearance-none pl-3 pr-9 py-2.5 text-xs border border-sand-300 rounded-xl bg-white font-medium text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-600 cursor-pointer"
+                  >
+                    {pathwayBatches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink-400" />
+                </div>
+              </div>
+            )}
+
+            {/* Semester Bundle (Cohort Pathway) OR Course Picker (Modular Pathway) */}
+            {selectedPathwayId && (
+              isCohortPathway ? (
+                <div className="space-y-3 p-4 rounded-xl bg-emerald-50/60 border border-emerald-200/80">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                      <BookOpen size={13} className="text-emerald-700" />
+                      Semester Bundle
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={selectedSemester}
+                        onChange={(e) => setSelectedSemester(Number(e.target.value))}
+                        className="appearance-none pl-3 pr-8 py-1.5 text-xs border border-emerald-300 rounded-lg bg-white font-bold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 cursor-pointer"
+                      >
+                        {availableSemesters.map((sem) => (
+                          <option key={sem} value={sem}>
+                            Semester {sem}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown size={13} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-emerald-700" />
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-emerald-900/80 leading-relaxed">
+                    Enrolling in <strong>Semester {selectedSemester}</strong> includes all{' '}
+                    <strong>{cohortSemesterCourses.length}</strong> course(s) in this semester:
+                  </p>
+                  {cohortSemesterCourses.length === 0 ? (
+                    <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                      No courses are configured in Semester {selectedSemester} yet.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {cohortSemesterCourses.map((c) => (
+                        <span
+                          key={c.id}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-[11px] font-semibold text-ink-800"
+                        >
+                          <Check size={11} className="text-emerald-600" />
+                          {c.title}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-2.5 p-4 rounded-xl bg-sand-50/70 border border-sand-200">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-ink-800 flex items-center gap-1.5">
+                      <BookOpen size={13} className="text-primary-700" />
+                      Select Course(s)
+                      {selectedCourseIds.length > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-primary-900 text-white text-[10px] font-bold">
+                          {selectedCourseIds.length}
                         </span>
                       )}
                     </label>
-                  );
-                })}
-              </div>
+                    {pathwayCourses.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={handleToggleAllPathwayCourses}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-primary-800 hover:text-primary-950 cursor-pointer"
+                      >
+                        {allPathwayCoursesSelected ? <CheckSquare size={12} /> : <Square size={12} />}
+                        {allPathwayCoursesSelected ? 'Clear All' : 'Select All'}
+                      </button>
+                    )}
+                  </div>
+
+                  {pathwayCourses.length === 0 ? (
+                    <p className="text-xs text-ink-500 py-3 text-center">
+                      No courses found under this pathway yet.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                      {pathwayCourses.map((c) => {
+                        const isChecked = selectedCourseIds.includes(c.id);
+                        const alreadyEnrolled = existingCourseIdSet.has(c.id);
+                        return (
+                          <label
+                            key={c.id}
+                            className={`flex items-center justify-between p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
+                              isChecked
+                                ? 'bg-emerald-50 border-emerald-300 text-emerald-950 font-semibold'
+                                : 'bg-white border-sand-200 text-ink-700 hover:bg-sand-50'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => toggleCourse(c.id)}
+                                className="w-4 h-4 rounded text-emerald-700 focus:ring-emerald-500 cursor-pointer accent-emerald-700 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="truncate">{c.title}</div>
+                                <div className="text-[10px] text-ink-400 font-normal">
+                                  {c.semester || 'Course'} · <span className="capitalize">{c.classCategory || c.format || 'hybrid'}</span>
+                                </div>
+                              </div>
+                            </div>
+                            {alreadyEnrolled && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-sand-100 text-ink-600 font-semibold shrink-0 ml-2">
+                                Enrolled
+                              </span>
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )
             )}
-          </div>
-          )}
 
-          {/* 4. Student Group / Delivery Mode */}
-          <div className="space-y-2">
-            <label className="text-xs font-bold text-ink-800 flex items-center gap-1.5">
-              <Users size={13} className="text-primary-700" />
-              4. Student Group (Online vs. On-site) *
-            </label>
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setDeliveryMode('online')}
-                className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-start gap-2.5 ${
-                  deliveryMode === 'online'
-                    ? 'bg-sky-50 border-sky-400 ring-2 ring-sky-500/20'
-                    : 'bg-white border-sand-200 hover:bg-sand-50'
-                }`}
-              >
-                <div className={`p-1.5 rounded-lg shrink-0 ${deliveryMode === 'online' ? 'bg-sky-600 text-white' : 'bg-sand-100 text-ink-500'}`}>
-                  <Video size={14} />
-                </div>
-                <div>
-                  <div className="text-xs font-bold text-ink-900">Online Group</div>
-                  <div className="text-[10px] text-ink-500 mt-0.5">Attends live remote sessions</div>
-                </div>
-              </button>
+            {/* Delivery Mode */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-ink-700 block">
+                Student Group
+              </label>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setDeliveryMode('online')}
+                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2.5 ${
+                    deliveryMode === 'online'
+                      ? 'bg-emerald-50/70 border-primary-800 ring-1 ring-primary-800/20'
+                      : 'bg-white border-sand-200 hover:bg-sand-50'
+                  }`}
+                >
+                  <div
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                      deliveryMode === 'online'
+                        ? 'bg-primary-900 text-white'
+                        : 'bg-sand-100 text-ink-500'
+                    }`}
+                  >
+                    <Video size={14} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-ink-900">Online Group</div>
+                    <div className="text-[10px] text-ink-500 truncate">Live remote sessions</div>
+                  </div>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => setDeliveryMode('onsite')}
-                className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-start gap-2.5 ${
-                  deliveryMode === 'onsite'
-                    ? 'bg-amber-50 border-amber-400 ring-2 ring-amber-500/20'
-                    : 'bg-white border-sand-200 hover:bg-sand-50'
-                }`}
-              >
-                <div className={`p-1.5 rounded-lg shrink-0 ${deliveryMode === 'onsite' ? 'bg-amber-600 text-white' : 'bg-sand-100 text-ink-500'}`}>
-                  <MapPin size={14} />
-                </div>
-                <div>
-                  <div className="text-xs font-bold text-ink-900">On-site Group</div>
-                  <div className="text-[10px] text-ink-500 mt-0.5">Attends in-person on campus</div>
-                </div>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setDeliveryMode('onsite')}
+                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2.5 ${
+                    deliveryMode === 'onsite'
+                      ? 'bg-amber-50/70 border-amber-500 ring-1 ring-amber-500/20'
+                      : 'bg-white border-sand-200 hover:bg-sand-50'
+                  }`}
+                >
+                  <div
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                      deliveryMode === 'onsite'
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-sand-100 text-ink-500'
+                    }`}
+                  >
+                    <MapPin size={14} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-ink-900">On-site Group</div>
+                    <div className="text-[10px] text-ink-500 truncate">In-person on campus</div>
+                  </div>
+                </button>
+              </div>
             </div>
           </div>
-
-          {/* Footer */}
-          <div className="pt-3 border-t border-sand-200 flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold text-ink-600 hover:text-ink-900 bg-sand-100 hover:bg-sand-200 rounded-xl transition-colors cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting || !selectedStudentId || effectiveCourseIds.length === 0}
-              className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-xl shadow-sm transition-all cursor-pointer"
-            >
-              <Check size={14} />
-              {isSubmitting
-                ? 'Enrolling...'
-                : isCohortPathway
-                ? `Enroll in Semester ${selectedSemester} (${effectiveCourseIds.length} Courses · ${deliveryMode === 'onsite' ? 'On-site' : 'Online'})`
-                : `Enroll in ${effectiveCourseIds.length || ''} Course${effectiveCourseIds.length === 1 ? '' : 's'} (${deliveryMode === 'onsite' ? 'On-site' : 'Online'})`}
-            </button>
-          </div>
         </form>
+
+        {/* Pinned Footer */}
+        <div className="px-6 py-3.5 bg-sand-50/70 border-t border-sand-200 flex items-center justify-end gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 text-xs font-semibold text-ink-600 hover:text-ink-900 bg-white hover:bg-sand-100 border border-sand-200 rounded-xl transition-colors cursor-pointer"
+          >
+            Close
+          </button>
+          <button
+            type="submit"
+            form="enroll-student-form"
+            disabled={isSubmitting || !selectedStudentId || !selectedPathwayId || effectiveCourseIds.length === 0}
+            className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-primary-900 hover:bg-primary-800 disabled:opacity-45 rounded-xl shadow-xs transition-all cursor-pointer"
+          >
+            <Check size={14} />
+            <span>{submitLabel}</span>
+          </button>
+        </div>
       </div>
     </div>
   );
