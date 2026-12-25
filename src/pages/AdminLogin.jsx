@@ -10,8 +10,9 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Lock, Mail, Eye, EyeOff, Loader2, ShieldCheck, ArrowRight, LogOut } from 'lucide-react';
+import { Lock, Mail, Eye, EyeOff, Loader2, ShieldCheck, ArrowRight, LogOut, ArrowLeft, CheckCircle2, KeyRound } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { supabase, isSupabaseConfigured } from '../services/supabase';
 import logoWhite from '../assets/logo-white.png';
 
 export default function AdminLogin() {
@@ -26,6 +27,56 @@ export default function AdminLogin() {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+
+  // Self-service Forgot Password state for administrators
+  const [showForgotForm, setShowForgotForm] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetLoading, setResetLoading] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
+  const [resetError, setResetError] = useState('');
+
+  const openForgotForm = () => {
+    setResetEmail(formData.email || '');
+    setResetSent(false);
+    setResetError('');
+    setShowForgotForm(true);
+  };
+
+  const closeForgotForm = () => {
+    setShowForgotForm(false);
+    setResetSent(false);
+    setResetError('');
+  };
+
+  const handleSendResetLink = async (e) => {
+    e.preventDefault();
+    setResetError('');
+    const cleanEmail = (resetEmail || '').trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setResetError('Please enter your administrator email address.');
+      return;
+    }
+    if (!isSupabaseConfigured) {
+      setResetError('Password reset service is currently unavailable.');
+      return;
+    }
+
+    setResetLoading(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: `${window.location.origin}/reset-password?portal=admin`,
+      });
+      if (error) {
+        setResetError(error.message || 'Could not send reset email. Please try again.');
+      } else {
+        setResetSent(true);
+      }
+    } catch (err) {
+      setResetError(err?.message || 'A network error occurred. Please try again.');
+    } finally {
+      setResetLoading(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -96,6 +147,87 @@ export default function AdminLogin() {
                 <span>Sign Out</span>
               </button>
             </div>
+          ) : showForgotForm ? (
+            <div className="space-y-4">
+              <button
+                type="button"
+                onClick={closeForgotForm}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-200 hover:text-gold-300 transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} />
+                <span>Back to Admin Sign In</span>
+              </button>
+
+              {resetSent ? (
+                <div className="p-4 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-emerald-100 space-y-2">
+                  <div className="flex items-center gap-2 font-bold text-xs text-emerald-200">
+                    <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />
+                    <span>Password Reset Link Sent</span>
+                  </div>
+                  <p className="text-xs leading-relaxed text-emerald-100/90">
+                    If an administrator account exists for <span className="font-semibold text-white">{resetEmail}</span>, a secure one-time reset link has been sent from{' '}
+                    <span className="font-semibold text-white">admin@ilmessentials.pk</span>. Check your inbox and spam folder.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={closeForgotForm}
+                    className="mt-1 inline-flex items-center gap-1.5 text-xs font-bold text-gold-300 underline hover:text-gold-200 cursor-pointer"
+                  >
+                    Return to Admin Sign In
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleSendResetLink} className="space-y-4">
+                  <div className="space-y-1">
+                    <h3 className="font-heading font-bold text-sm text-white">Reset Administrator Password</h3>
+                    <p className="text-xs text-primary-200/90 leading-relaxed">
+                      Enter your administrator email and we will send you a secure one-time link to set a new password.
+                    </p>
+                  </div>
+
+                  {resetError && (
+                    <div className="p-3 rounded-xl bg-red-500/20 border border-red-500/40 text-red-200 text-xs font-medium">
+                      {resetError}
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-semibold text-primary-200 mb-1.5">
+                      Administrator Email
+                    </label>
+                    <div className="relative">
+                      <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-primary-300" />
+                      <input
+                        type="email"
+                        required
+                        value={resetEmail}
+                        onChange={(e) => setResetEmail(e.target.value)}
+                        placeholder=""
+                        className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-white/15 bg-white/10 text-white placeholder:text-primary-300/60 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-gold-400/40 focus:border-gold-400"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={resetLoading}
+                    className="w-full py-3 px-6 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 bg-gold-500 hover:bg-gold-400 text-primary-950 transition-all shadow-md cursor-pointer disabled:opacity-70"
+                  >
+                    {resetLoading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Sending reset link...
+                      </>
+                    ) : (
+                      <>
+                        <KeyRound className="w-4 h-4" />
+                        Send Password Reset Link
+                      </>
+                    )}
+                  </button>
+                </form>
+              )}
+            </div>
           ) : (
             <>
               {isAuthenticated && user?.role !== 'admin' && (
@@ -129,9 +261,18 @@ export default function AdminLogin() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-primary-200 mb-1.5">
-                    Password
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-semibold text-primary-200">
+                      Password
+                    </label>
+                    <button
+                      type="button"
+                      onClick={openForgotForm}
+                      className="text-xs text-gold-300 hover:text-gold-200 font-medium cursor-pointer"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
                   <div className="relative">
                     <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-primary-300" />
                     <input

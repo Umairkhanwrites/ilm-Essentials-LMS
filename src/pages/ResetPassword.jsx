@@ -6,12 +6,16 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Lock, Eye, EyeOff, CheckCircle2, AlertCircle, Loader2, ArrowRight, KeyRound } from 'lucide-react';
 import AuthLayout from '../components/auth/AuthLayout';
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 
 export default function ResetPassword() {
+  const [searchParams] = useSearchParams();
+  const isAdminPortal = searchParams.get('portal') === 'admin';
+  const loginPath = isAdminPortal ? '/admin/login' : '/login';
+  const portalLabel = isAdminPortal ? 'Admin Portal' : 'Student Portal';
   const [checkingLink, setCheckingLink] = useState(true);
   const [hasRecoverySession, setHasRecoverySession] = useState(false);
 
@@ -126,14 +130,14 @@ export default function ResetPassword() {
               Password Changed Successfully
             </h2>
             <p className="text-xs text-ink-600 leading-relaxed">
-              You can now sign in to the Student Portal using your email and new password.
+              You can now sign in to the {portalLabel} using your email and new password.
             </p>
           </div>
           <Link
-            to="/login"
+            to={loginPath}
             className="w-full py-3 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 bg-primary-900 hover:bg-primary-800 text-white transition-all shadow-sm"
           >
-            <span>Sign In to Student Portal</span>
+            <span>Sign In to {portalLabel}</span>
             <ArrowRight size={15} />
           </Link>
         </div>
@@ -151,7 +155,7 @@ export default function ResetPassword() {
             </p>
           </div>
           <Link
-            to="/login?forgot=1"
+            to={isAdminPortal ? '/admin/login' : '/login?forgot=1'}
             className="w-full py-3 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 bg-primary-900 hover:bg-primary-800 text-white transition-all shadow-sm"
           >
             <KeyRound size={15} />
