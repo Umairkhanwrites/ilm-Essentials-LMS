@@ -10199,7 +10199,7 @@ export default function AdminDashboard() {
                                   </div>
                                 </div>
                                 <span className="text-[10px] px-1.5 py-0.2 rounded bg-sand-100 text-ink-600 font-medium shrink-0 ml-2">
-                                  {std.program || 'Ilm Foundations'}
+                                  {std.program || 'Unenrolled'}
                                 </span>
                               </label>
                             );

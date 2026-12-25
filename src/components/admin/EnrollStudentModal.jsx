@@ -37,17 +37,17 @@ export default function EnrollStudentModal({
   const [errorMsg, setErrorMsg] = useState('');
   const [updatingEnrollmentId, setUpdatingEnrollmentId] = useState(null);
 
-  // Reset modal state whenever opened
+  // Reset modal state whenever opened — never pre-select a pathway by default
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg('');
     setStudentSearch('');
     setSelectedStudentId(initialStudentId || '');
-    const defaultPathway = pathways[0]?.id || pathways[0]?.slug || '';
-    setSelectedPathwayId(defaultPathway);
+    setSelectedPathwayId('');
+    setSelectedCohortId('');
     setSelectedCourseIds([]);
     setDeliveryMode('online');
-  }, [isOpen, initialStudentId, pathways]);
+  }, [isOpen, initialStudentId]);
 
   const selectedStudent = useMemo(
     () => students.find((s) => s.id === selectedStudentId) || null,
@@ -71,6 +71,7 @@ export default function EnrollStudentModal({
   );
 
   const isCohortPathway = useMemo(() => {
+    if (!selectedPathwayId) return false;
     if (!activePathwayObj) return selectedPathwayId === 'foundations';
     return (
       activePathwayObj.type === 'cohort' ||
@@ -346,7 +347,7 @@ export default function EnrollStudentModal({
                 onChange={(e) => setSelectedPathwayId(e.target.value)}
                 className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white font-semibold text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
               >
-                {pathways.length === 0 && <option value="foundations">Ilm Foundations</option>}
+                <option value="">-- Select Academic Pathway --</option>
                 {pathways.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name} ({p.type === 'cohort' ? 'Cohort Pathway' : 'Modular'})
@@ -379,7 +380,11 @@ export default function EnrollStudentModal({
           </div>
 
           {/* 3. Semester Selection (Cohort Program) OR Course Selection (Modular Pathway) */}
-          {isCohortPathway ? (
+          {!selectedPathwayId ? (
+            <div className="p-4 rounded-xl border border-dashed border-sand-300 bg-sand-50/70 text-center text-xs text-ink-500">
+              Select an Academic Pathway above to choose a Semester or Course(s).
+            </div>
+          ) : isCohortPathway ? (
             <div className="space-y-3 p-3.5 rounded-xl bg-emerald-50/50 border border-emerald-200/80">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <label className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
