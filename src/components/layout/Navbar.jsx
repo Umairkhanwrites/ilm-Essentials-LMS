@@ -351,7 +351,7 @@ export default function Navbar() {
                       initial="hidden"
                       animate="visible"
                       exit="exit"
-                      className="absolute right-0 top-full mt-2 w-80 rounded-xl bg-white border border-sand-200 shadow-elevated overflow-hidden"
+                      className="fixed inset-x-3 top-16 z-50 sm:inset-x-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-80 rounded-xl bg-white border border-sand-200 shadow-elevated overflow-hidden"
                     >
                       <div className="px-4 py-3 border-b border-sand-200 flex items-center justify-between">
                         <div className="flex items-center gap-2">
@@ -483,7 +483,7 @@ export default function Navbar() {
                         initial="hidden"
                         animate="visible"
                         exit="exit"
-                        className="absolute right-0 top-full mt-2 w-60 rounded-xl bg-white border border-sand-200 shadow-elevated overflow-hidden"
+                        className="absolute right-0 top-full mt-2 w-60 max-w-[calc(100vw-1.5rem)] rounded-xl bg-white border border-sand-200 shadow-elevated overflow-hidden"
                       >
                         {/* Student info header */}
                         <div className="px-4 py-3 border-b border-sand-200 bg-sand-50/50">

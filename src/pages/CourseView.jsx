@@ -649,7 +649,9 @@ export default function CourseView() {
               {/* Media Player */}
               <div className={clsx(
                 'rounded-xl sm:rounded-2xl overflow-hidden shadow-elevated',
-                activeLessonForPlayer?.type === 'assignment' ? 'bg-white' : 'bg-black'
+                ['assignment', 'assessment', 'reading'].includes(activeLessonForPlayer?.type)
+                  ? 'bg-white'
+                  : 'bg-black'
               )}>
                 <MediaPlayer
                   currentLesson={activeLessonForPlayer}
@@ -879,7 +881,7 @@ export default function CourseView() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 10, scale: 0.95 }}
               transition={{ duration: 0.2 }}
-              className="fixed bottom-6 right-6 z-50 bg-[#0B3324] text-white px-4 py-3 rounded-2xl shadow-xl border border-white/10 flex items-center gap-3 text-xs max-w-sm pointer-events-none select-none"
+              className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-6 sm:right-6 z-50 bg-[#0B3324] text-white px-4 py-3 rounded-2xl shadow-xl border border-white/10 flex items-center gap-3 text-xs sm:max-w-sm pointer-events-none select-none"
             >
               {toastMessage.type === 'locked' ? (
                 <div className="w-7 h-7 rounded-lg bg-amber-400/20 text-amber-300 flex items-center justify-center shrink-0">

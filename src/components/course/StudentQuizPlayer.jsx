@@ -288,7 +288,7 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
   return (
     <div className="bg-white rounded-2xl border border-sand-200 shadow-card overflow-hidden">
       {/* Top Assessment Header */}
-      <div className="bg-gradient-to-r from-primary-950 via-primary-900 to-primary-800 px-6 py-5 text-white">
+      <div className="bg-gradient-to-r from-primary-950 via-primary-900 to-primary-800 px-4 py-4 sm:px-6 sm:py-5 text-white">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
@@ -429,7 +429,7 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
       )}
 
       {/* Body */}
-      <div className="p-6">
+      <div className="p-4 sm:p-6">
         {loadingHistory ? (
           <div className="py-10 flex items-center justify-center gap-2 text-xs text-ink-500">
             <Loader2 size={16} className="animate-spin text-primary-700" />
@@ -614,7 +614,7 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
                 <button
                   type="submit"
                   disabled={!allAnswered || submitting}
-                  className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs sm:text-sm font-bold shadow-sm transition-all cursor-pointer disabled:opacity-45"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs sm:text-sm font-bold shadow-sm transition-all cursor-pointer disabled:opacity-45"
                 >
                   {submitting ? (
                     <>

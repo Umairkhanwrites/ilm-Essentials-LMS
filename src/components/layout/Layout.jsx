@@ -21,7 +21,7 @@ import ChangePasswordModal from '../auth/ChangePasswordModal';
 
 export default function Layout({ children, hideNav = false, hideFooter = false, fullWidth = false }) {
   return (
-    <div className="flex min-h-screen flex-col bg-sand-50">
+    <div className="flex min-h-screen flex-col bg-sand-50 overflow-x-hidden">
       {/* ── First-time Password Activation Modal ── */}
       <ChangePasswordModal />
 

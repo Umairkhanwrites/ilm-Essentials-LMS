@@ -538,7 +538,53 @@ export default function AcademicSchedule() {
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
+              {/* Mobile Stacked Cards (zero horizontal scroll on phones) */}
+              <div className="md:hidden divide-y divide-sand-200">
+                {slots.map((slot) => {
+                  const isOnline = slot.modality ? slot.modality.includes('online') : true;
+                  const normalizedMeetUrl = slot.meetLink
+                    ? (/^https?:\/\//i.test(slot.meetLink) ? slot.meetLink : `https://${slot.meetLink}`)
+                    : '';
+                  return (
+                    <div key={slot.id} className="p-4 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-primary-800 block">
+                            {slot.dayOfWeek} · {formatSlotTimeRange(slot.startTime, slot.endTime)}
+                          </span>
+                          <h3 className="font-heading font-bold text-sm text-ink-900 mt-0.5 leading-snug">
+                            {slot.courseTitle}
+                          </h3>
+                          <p className="text-xs text-ink-600 mt-0.5">{slot.instructorName}</p>
+                        </div>
+                        <span
+                          className={clsx(
+                            'inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold shrink-0',
+                            isOnline ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'
+                          )}
+                        >
+                          {isOnline ? <Video size={11} /> : <MapPin size={11} />}
+                          {isOnline ? 'Online' : 'Onsite'}
+                        </span>
+                      </div>
+                      {isOnline && normalizedMeetUrl && (
+                        <a
+                          href={normalizedMeetUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full py-2 px-3 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs"
+                        >
+                          <Video size={13} />
+                          <span>Join Google Meet</span>
+                          <ExternalLink size={11} />
+                        </a>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-sand-200 bg-sand-50/70 text-xs font-bold text-ink-700 uppercase tracking-wider">
