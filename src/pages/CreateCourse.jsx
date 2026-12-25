@@ -192,6 +192,12 @@ const MEETING_PLATFORMS = [
   'Custom Streaming Link',
 ];
 
+const normalizeExternalUrl = (raw) => {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+};
+
 // Helper to compute course duration from start and end dates
 const calculateCourseDuration = (startStr, endStr) => {
   if (!startStr || !endStr) return '';
@@ -1299,7 +1305,7 @@ export default function CreateCourse() {
         selectedDays: formData.selectedDays || [],
         startTime: formData.startTime || '',
         endTime: formData.endTime || '',
-        meetingLink: (isOnline || isHybrid) ? formData.meetingLink : '',
+        meetingLink: (isOnline || isHybrid) ? normalizeExternalUrl(formData.meetingLink) : '',
         meetingPlatform: formData.meetingPlatform,
         meetingPasscode: formData.meetingPasscode,
         meetingInstructions: formData.meetingInstructions,
@@ -1965,15 +1971,19 @@ export default function CreateCourse() {
                         <div className="relative">
                           <LinkIcon size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-400" />
                           <input
-                            type="url"
+                            type="text"
                             value={formData.meetingLink}
                             onChange={(e) => updateFormField('meetingLink', e.target.value)}
+                            onBlur={(e) => {
+                              const norm = normalizeExternalUrl(e.target.value);
+                              if (norm !== e.target.value) updateFormField('meetingLink', norm);
+                            }}
                             placeholder=""
                             className="w-full pl-9 pr-24 py-2.5 border border-sand-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                           />
                           {formData.meetingLink && (
                             <a
-                              href={formData.meetingLink}
+                              href={normalizeExternalUrl(formData.meetingLink)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="absolute right-2 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold transition-colors inline-flex items-center gap-1"

@@ -587,7 +587,7 @@ export default function AcademicSchedule() {
                           <td className="py-4 px-4 sm:px-6 text-right whitespace-nowrap">
                             {isOnline && slot.meetLink ? (
                               <a
-                                href={slot.meetLink}
+                                href={/^https?:\/\//i.test(slot.meetLink) ? slot.meetLink : `https://${slot.meetLink}`}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 hover:text-emerald-950 underline underline-offset-2"
