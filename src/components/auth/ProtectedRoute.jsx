@@ -34,17 +34,32 @@ export default function ProtectedRoute({ children, requiredRole, allowAdmin = fa
     return children;
   }
 
-  // 2. Unauthenticated Check for student routes: send strictly to /login
+  // 2. Faculty Route Protection: if not authenticated or not an instructor, send strictly to /faculty/login
+  if (requiredRole === 'instructor') {
+    if (!isAuthenticated || user?.role !== 'instructor') {
+      return <Navigate to="/faculty/login" state={{ from: location }} replace />;
+    }
+    return children;
+  }
+
+  // 3. Unauthenticated Check for student routes: send strictly to /login
   if (!isAuthenticated) {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  // 3. Admin attempting to view student routes -> allow only if preview explicitly enabled
+  // 4. Admin / Instructor attempting to view student routes
   if (requiredRole === 'student' && user?.role === 'admin') {
     if (allowAdmin) {
       return children;
     }
     return <Navigate to="/admin" replace />;
+  }
+
+  if (requiredRole === 'student' && user?.role === 'instructor') {
+    if (allowAdmin) {
+      return children;
+    }
+    return <Navigate to="/faculty" replace />;
   }
 
   return children;

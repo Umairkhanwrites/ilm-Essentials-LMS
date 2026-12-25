@@ -25,6 +25,8 @@ import AdminDashboard from './pages/AdminDashboard';
 import CreateCourse from './pages/CreateCourse';
 import Login from './pages/Login';
 import AdminLogin from './pages/AdminLogin';
+import FacultyLogin from './pages/FacultyLogin';
+import FacultyDashboard from './pages/FacultyDashboard';
 import ResetPassword from './pages/ResetPassword';
 import Signup from './pages/Signup';
 import NotFound from './pages/NotFound';
@@ -42,6 +44,9 @@ function RootRoute() {
   if (user?.role === 'admin') {
     return <Navigate to="/admin" replace />;
   }
+  if (user?.role === 'instructor') {
+    return <Navigate to="/faculty" replace />;
+  }
   return <Navigate to="/dashboard" replace />;
 }
 
@@ -58,6 +63,7 @@ export default function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/student/login" element={<Login />} />
           <Route path="/admin/login" element={<AdminLogin />} />
+          <Route path="/faculty/login" element={<FacultyLogin />} />
           <Route path="/signup" element={<Signup />} />
           <Route path="/apply" element={<Signup />} />
           <Route path="/forgot-password" element={<Navigate to="/login?forgot=1" replace />} />
@@ -114,6 +120,16 @@ export default function App() {
               ) : (
                 <Navigate to="/dashboard" replace />
               )
+            }
+          />
+
+          {/* Protected Faculty Routes */}
+          <Route
+            path="/faculty"
+            element={
+              <ProtectedRoute requiredRole="instructor">
+                <FacultyDashboard />
+              </ProtectedRoute>
             }
           />
 

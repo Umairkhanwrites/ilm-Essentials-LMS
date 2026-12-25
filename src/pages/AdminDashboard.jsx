@@ -105,6 +105,7 @@ import PaginationBar from '../components/admin/PaginationBar';
 import AdminHistoryTab from '../components/admin/AdminHistoryTab';
 import AdminTeamTab from '../components/admin/AdminTeamTab';
 import AdminCommunicationsTab from '../components/admin/AdminCommunicationsTab';
+import FacultyPortalAccessModal from '../components/admin/FacultyPortalAccessModal';
 import { sendLmsEmail } from '../services/messageTemplates';
 import { resolveTimezoneFromLocation } from '../utils/timezoneResolver';
 import {
@@ -1152,6 +1153,7 @@ export default function AdminDashboard() {
 
   const [isInstructorModalOpen, setIsInstructorModalOpen] = useState(false);
   const [editingInstructor, setEditingInstructor] = useState(null);
+  const [facultyPortalModalInst, setFacultyPortalModalInst] = useState(null);
   const [isUploadingFacultyPhoto, setIsUploadingFacultyPhoto] = useState(false);
   const [facultyPhotoError, setFacultyPhotoError] = useState('');
   const [instructorFormData, setInstructorFormData] = useState({
@@ -6089,6 +6091,23 @@ export default function AdminDashboard() {
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               type="button"
+                              onClick={() => setFacultyPortalModalInst(inst)}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer border ${
+                                inst.auth_user_id
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                  : 'bg-sand-50 text-ink-700 border-sand-200 hover:bg-sand-100'
+                              }`}
+                              title={
+                                inst.auth_user_id
+                                  ? 'Faculty Portal login is active — click to reset password or revoke'
+                                  : 'Create Faculty Portal login for this scholar'
+                              }
+                            >
+                              <Key size={12} />
+                              <span>{inst.auth_user_id ? 'Portal Active' : 'Create Login'}</span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => handleOpenEditInstructor(inst)}
                               className="p-1.5 rounded-lg text-ink-600 hover:text-ink-950 hover:bg-sand-100 transition-colors cursor-pointer"
                               title="Edit instructor details"
@@ -8523,6 +8542,15 @@ export default function AdminDashboard() {
         </div>
 
         {/* ENROLL STUDENT IN COURSE & PATHWAY MODAL */}
+        <FacultyPortalAccessModal
+          isOpen={Boolean(facultyPortalModalInst)}
+          instructor={facultyPortalModalInst}
+          onClose={() => setFacultyPortalModalInst(null)}
+          onUpdated={async () => {
+            if (refetchSbInstructors) await refetchSbInstructors();
+          }}
+        />
+
         <EnrollStudentModal
           isOpen={isEnrollModalOpen}
           onClose={() => setIsEnrollModalOpen(false)}

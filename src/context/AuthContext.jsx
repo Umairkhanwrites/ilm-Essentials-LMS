@@ -84,24 +84,38 @@ function resolveVerifiedRole(sbUser, profile) {
   return 'student';
 }
 
-function buildAuthenticatedUser(sbUser, profile, sessionMeta) {
+function buildAuthenticatedUser(sbUser, profile, sessionMeta, instructorProfile = null) {
   const detectedRole = resolveVerifiedRole(sbUser, profile);
   const mustChange =
-    detectedRole === 'student' && Boolean(sbUser?.user_metadata?.must_change_password);
+    (detectedRole === 'student' || detectedRole === 'instructor') &&
+    Boolean(sbUser?.user_metadata?.must_change_password);
 
   const allowedTabs = Array.isArray(sbUser?.app_metadata?.allowed_tabs)
     ? sbUser.app_metadata.allowed_tabs
     : null;
 
+  const instructorId =
+    detectedRole === 'instructor'
+      ? (sbUser?.app_metadata?.instructor_id || instructorProfile?.id || null)
+      : null;
+
   return {
     id: sbUser.id,
     uid: sbUser.id,
+    instructorId,
     name:
+      instructorProfile?.name ||
       profile?.name ||
       sbUser.user_metadata?.name ||
-      (detectedRole === 'admin' ? 'Administrator' : 'Student'),
+      (detectedRole === 'admin'
+        ? 'Administrator'
+        : detectedRole === 'instructor'
+        ? 'Faculty Scholar'
+        : 'Student'),
+    title: instructorProfile?.title || '',
+    avatar: instructorProfile?.avatar_url || profile?.avatar_url || '',
     email: sbUser.email,
-    phone: profile?.phone || '',
+    phone: instructorProfile?.phone || profile?.phone || '',
     role: detectedRole,
     allowedTabs,
     program: null,
@@ -182,7 +196,17 @@ export function AuthProvider({ children }) {
           .eq('id', session.user.id)
           .maybeSingle();
 
-        const verifiedUser = buildAuthenticatedUser(session.user, profile, meta);
+        let instructorProfile = null;
+        if (resolveVerifiedRole(session.user, profile) === 'instructor') {
+          const { data: instRow } = await supabase
+            .from('instructors')
+            .select('*')
+            .eq('auth_user_id', session.user.id)
+            .maybeSingle();
+          instructorProfile = instRow || null;
+        }
+
+        const verifiedUser = buildAuthenticatedUser(session.user, profile, meta, instructorProfile);
 
         // Single-device enforcement for student accounts
         if (verifiedUser.role === 'student') {
@@ -341,9 +365,9 @@ export function AuthProvider({ children }) {
 
       const detectedRole = resolveVerifiedRole(sbUser, profile);
 
-      // Strict Portal Isolation: Student login (/login) vs Admin login (/admin/login)
+      // Strict Portal Isolation: Student (/login) vs Faculty (/faculty/login) vs Admin (/admin/login)
       if (expectedRole === 'admin' && detectedRole !== 'admin') {
-        await supabase.auth.signOut();
+        await supabase.auth.signOut({ scope: 'local' });
         clearStoredAuth();
         return {
           success: false,
@@ -351,13 +375,41 @@ export function AuthProvider({ children }) {
         };
       }
 
+      if (expectedRole === 'instructor' && detectedRole !== 'instructor') {
+        await supabase.auth.signOut({ scope: 'local' });
+        clearStoredAuth();
+        return {
+          success: false,
+          error: 'Access denied. Only faculty accounts can sign in through the Faculty Portal.',
+        };
+      }
+
       if (expectedRole === 'student' && detectedRole === 'admin') {
-        await supabase.auth.signOut();
+        await supabase.auth.signOut({ scope: 'local' });
         clearStoredAuth();
         return {
           success: false,
           error: 'This login page is strictly for students. Please use the dedicated Administrator Login page.',
         };
+      }
+
+      if (expectedRole === 'student' && detectedRole === 'instructor') {
+        await supabase.auth.signOut({ scope: 'local' });
+        clearStoredAuth();
+        return {
+          success: false,
+          error: 'This login page is strictly for students. Please sign in at the Faculty Portal (/faculty/login).',
+        };
+      }
+
+      let instructorProfile = null;
+      if (detectedRole === 'instructor') {
+        const { data: instRow } = await supabase
+          .from('instructors')
+          .select('*')
+          .eq('auth_user_id', sbUser.id)
+          .maybeSingle();
+        instructorProfile = instRow || null;
       }
 
       const now = Date.now();
@@ -377,7 +429,7 @@ export function AuthProvider({ children }) {
         supabase.auth.signOut({ scope: 'others' }).catch(() => {});
       }
 
-      const authenticatedUser = buildAuthenticatedUser(sbUser, profile, sessionMeta);
+      const authenticatedUser = buildAuthenticatedUser(sbUser, profile, sessionMeta, instructorProfile);
       try {
         localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(authenticatedUser));
       } catch (_) {}

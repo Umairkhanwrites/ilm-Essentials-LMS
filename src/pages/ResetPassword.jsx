@@ -13,9 +13,11 @@ import { supabase, isSupabaseConfigured } from '../services/supabase';
 
 export default function ResetPassword() {
   const [searchParams] = useSearchParams();
-  const isAdminPortal = searchParams.get('portal') === 'admin';
-  const loginPath = isAdminPortal ? '/admin/login' : '/login';
-  const portalLabel = isAdminPortal ? 'Admin Portal' : 'Student Portal';
+  const portal = searchParams.get('portal');
+  const isAdminPortal = portal === 'admin';
+  const isFacultyPortal = portal === 'faculty';
+  const loginPath = isAdminPortal ? '/admin/login' : isFacultyPortal ? '/faculty/login' : '/login';
+  const portalLabel = isAdminPortal ? 'Admin Portal' : isFacultyPortal ? 'Faculty Portal' : 'Student Portal';
   const [checkingLink, setCheckingLink] = useState(true);
   const [hasRecoverySession, setHasRecoverySession] = useState(false);
 
@@ -155,7 +157,7 @@ export default function ResetPassword() {
             </p>
           </div>
           <Link
-            to={isAdminPortal ? '/admin/login' : '/login?forgot=1'}
+            to={isAdminPortal ? '/admin/login' : isFacultyPortal ? '/faculty/login' : '/login?forgot=1'}
             className="w-full py-3 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 bg-primary-900 hover:bg-primary-800 text-white transition-all shadow-sm"
           >
             <KeyRound size={15} />

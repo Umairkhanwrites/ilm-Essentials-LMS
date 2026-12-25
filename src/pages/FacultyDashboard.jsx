@@ -1,0 +1,1240 @@
+/**
+ * FacultyDashboard — Dedicated Faculty & Scholar Portal (/faculty)
+ *
+ * Scoped strictly to courses assigned to the authenticated instructor (courses.instructor_id).
+ * Allows faculty to:
+ *  1. Add, edit, and delete Quizzes (MCQs) attached to lessons in their courses
+ *  2. Add Reading Material lessons and attach/remove Lesson-level Handouts
+ *  3. Upload and manage Course-wide Downloadable Resources (shown in student Resources tab)
+ *
+ * All changes publish live immediately and are recorded in Admin History (admin_activity_logs).
+ */
+
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  GraduationCap,
+  LogOut,
+  BookOpen,
+  FileText,
+  FolderOpen,
+  HelpCircle,
+  Plus,
+  Trash2,
+  UploadCloud,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  Edit3,
+  Check,
+  X,
+  Lock,
+  Eye,
+  EyeOff,
+  File,
+  Paperclip,
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { supabase } from '../services/supabase';
+import {
+  uploadLessonHandoutSupabase,
+  saveCourseHandoutSupabase,
+  deleteCourseHandoutSupabase,
+} from '../hooks/useSupabaseData';
+import { logAdminActivity } from '../services/activityHistory';
+import logoWhite from '../assets/logo-white.png';
+
+const EMPTY_QUESTION = () => ({
+  question_text: '',
+  options: ['', '', '', ''],
+  correct_option_index: 0,
+  explanation: '',
+});
+
+function formatBytes(bytes) {
+  if (!bytes) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export default function FacultyDashboard() {
+  const { user, logout, changePassword, mustChangePassword } = useAuth();
+
+  const [courses, setCourses] = useState([]);
+  const [selectedCourseId, setSelectedCourseId] = useState('');
+  const [activeTab, setActiveTab] = useState('quizzes'); // 'quizzes' | 'reading' | 'resources'
+  const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState(null);
+
+  // First-login password setup state
+  const [newPass, setNewPass] = useState('');
+  const [confirmPass, setConfirmPass] = useState('');
+  const [showPass, setShowPass] = useState(false);
+  const [savingPass, setSavingPass] = useState(false);
+  const [passError, setPassError] = useState('');
+
+  // Quiz builder state
+  const [quizFormOpen, setQuizFormOpen] = useState(false);
+  const [editingQuizId, setEditingQuizId] = useState(null);
+  const [quizLessonId, setQuizLessonId] = useState('');
+  const [quizPassingScore, setQuizPassingScore] = useState(70);
+  const [quizQuestions, setQuizQuestions] = useState([EMPTY_QUESTION()]);
+  const [savingQuiz, setSavingQuiz] = useState(false);
+
+  // Reading material lesson form state
+  const [readingFormOpen, setReadingFormOpen] = useState(false);
+  const [readingModuleId, setReadingModuleId] = useState('');
+  const [readingTitle, setReadingTitle] = useState('');
+  const [readingNotes, setReadingNotes] = useState('');
+  const [readingFile, setReadingFile] = useState(null);
+  const [savingReading, setSavingReading] = useState(false);
+
+  // Lesson handout upload state
+  const [handoutLessonId, setHandoutLessonId] = useState('');
+  const [handoutTitle, setHandoutTitle] = useState('');
+  const [handoutFile, setHandoutFile] = useState(null);
+  const [uploadingHandout, setUploadingHandout] = useState(false);
+
+  // Course-wide resource upload state
+  const [resourceTitle, setResourceTitle] = useState('');
+  const [resourceFile, setResourceFile] = useState(null);
+  const [uploadingResource, setUploadingResource] = useState(false);
+
+  const showToast = (message, type = 'success') => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 4000);
+  };
+
+  const fetchAssignedCourses = useCallback(async () => {
+    if (!user?.instructorId) {
+      setCourses([]);
+      setLoading(false);
+      return;
+    }
+    try {
+      setLoading(true);
+      const { data: crsRows, error: crsErr } = await supabase
+        .from('courses')
+        .select(`
+          id,
+          title,
+          pathway_id,
+          semester,
+          status,
+          instructor_id,
+          modules(
+            id,
+            title,
+            display_order,
+            lessons(
+              id,
+              module_id,
+              title,
+              display_order,
+              duration_minutes,
+              bunny_video_guid,
+              reading_notes,
+              quizzes:lesson_quizzes(
+                id,
+                lesson_id,
+                passing_score_percentage,
+                questions:quiz_questions(
+                  id,
+                  quiz_id,
+                  question_text,
+                  options,
+                  correct_option_index,
+                  explanation,
+                  display_order
+                )
+              )
+            )
+          )
+        `)
+        .eq('instructor_id', user.instructorId)
+        .order('title', { ascending: true });
+
+      if (crsErr) throw crsErr;
+
+      const courseIds = (crsRows || []).map((c) => c.id);
+      let resourcesByCourse = {};
+      if (courseIds.length > 0) {
+        const { data: resRows } = await supabase
+          .from('lesson_resources')
+          .select('*')
+          .in('course_id', courseIds)
+          .order('created_at', { ascending: false });
+
+        (resRows || []).forEach((r) => {
+          if (!resourcesByCourse[r.course_id]) resourcesByCourse[r.course_id] = [];
+          resourcesByCourse[r.course_id].push(r);
+        });
+      }
+
+      const normalized = (crsRows || []).map((c) => {
+        const sortedModules = [...(c.modules || [])]
+          .sort((a, b) => (a.display_order || 0) - (b.display_order || 0))
+          .map((m) => ({
+            ...m,
+            lessons: [...(m.lessons || [])]
+              .sort((a, b) => (a.display_order || 0) - (b.display_order || 0))
+              .map((l) => ({
+                ...l,
+                quizzes: (l.quizzes || []).map((q) => ({
+                  ...q,
+                  questions: [...(q.questions || [])].sort(
+                    (a, b) => (a.display_order || 0) - (b.display_order || 0)
+                  ),
+                })),
+              })),
+          }));
+
+        return {
+          ...c,
+          modules: sortedModules,
+          resources: resourcesByCourse[c.id] || [],
+        };
+      });
+
+      setCourses(normalized);
+      setSelectedCourseId((prev) => {
+        if (prev && normalized.some((c) => c.id === prev)) return prev;
+        return normalized[0]?.id || '';
+      });
+    } catch (err) {
+      console.error('Failed to load assigned courses:', err);
+      showToast(err?.message || 'Failed to load your courses.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [user?.instructorId]);
+
+  useEffect(() => {
+    fetchAssignedCourses();
+  }, [fetchAssignedCourses]);
+
+  const selectedCourse = useMemo(
+    () => courses.find((c) => c.id === selectedCourseId) || null,
+    [courses, selectedCourseId]
+  );
+
+  const allLessons = useMemo(() => {
+    if (!selectedCourse) return [];
+    const list = [];
+    for (const mod of selectedCourse.modules || []) {
+      for (const les of mod.lessons || []) {
+        list.push({ ...les, moduleTitle: mod.title });
+      }
+    }
+    return list;
+  }, [selectedCourse]);
+
+  const existingQuizzes = useMemo(() => {
+    const list = [];
+    for (const les of allLessons) {
+      for (const q of les.quizzes || []) {
+        list.push({
+          ...q,
+          lessonTitle: les.title,
+          moduleTitle: les.moduleTitle,
+        });
+      }
+    }
+    return list;
+  }, [allLessons]);
+
+  const lessonHandouts = useMemo(
+    () => (selectedCourse?.resources || []).filter((r) => Boolean(r.lesson_id)),
+    [selectedCourse]
+  );
+
+  const courseResources = useMemo(
+    () => (selectedCourse?.resources || []).filter((r) => !r.lesson_id),
+    [selectedCourse]
+  );
+
+  // ---- First-Login Password Setup ----
+  const handleFirstLoginPassword = async (e) => {
+    e.preventDefault();
+    setPassError('');
+    if (newPass.trim().length < 6) {
+      setPassError('Password must be at least 6 characters.');
+      return;
+    }
+    if (newPass.trim() !== confirmPass.trim()) {
+      setPassError('Passwords do not match.');
+      return;
+    }
+    setSavingPass(true);
+    try {
+      const res = await changePassword(newPass.trim());
+      if (!res.success) {
+        setPassError(res.error || 'Could not update password.');
+      } else {
+        setNewPass('');
+        setConfirmPass('');
+        showToast('Your private password has been saved.');
+      }
+    } finally {
+      setSavingPass(false);
+    }
+  };
+
+  // ---- Quiz Handlers ----
+  const openNewQuizForm = () => {
+    setEditingQuizId(null);
+    setQuizLessonId(allLessons[0]?.id || '');
+    setQuizPassingScore(70);
+    setQuizQuestions([EMPTY_QUESTION()]);
+    setQuizFormOpen(true);
+  };
+
+  const openEditQuizForm = (quiz) => {
+    setEditingQuizId(quiz.id);
+    setQuizLessonId(quiz.lesson_id);
+    setQuizPassingScore(quiz.passing_score_percentage || 70);
+    const mappedQs = (quiz.questions || []).map((q) => ({
+      question_text: q.question_text || '',
+      options: Array.isArray(q.options) && q.options.length >= 2
+        ? [...q.options, '', '', '', ''].slice(0, 4)
+        : ['', '', '', ''],
+      correct_option_index: Number(q.correct_option_index) || 0,
+      explanation: q.explanation || '',
+    }));
+    setQuizQuestions(mappedQs.length > 0 ? mappedQs : [EMPTY_QUESTION()]);
+    setQuizFormOpen(true);
+  };
+
+  const handleSaveQuiz = async (e) => {
+    e.preventDefault();
+    if (!quizLessonId) {
+      showToast('Please select a lesson to attach this quiz to.', 'error');
+      return;
+    }
+    const validQuestions = quizQuestions
+      .map((q) => ({
+        question_text: q.question_text.trim(),
+        options: q.options.map((o) => o.trim()),
+        correct_option_index: Number(q.correct_option_index) || 0,
+        explanation: q.explanation.trim() || null,
+      }))
+      .filter((q) => q.question_text && q.options.filter(Boolean).length >= 2);
+
+    if (validQuestions.length === 0) {
+      showToast('Please enter at least one question with at least 2 answer options.', 'error');
+      return;
+    }
+
+    setSavingQuiz(true);
+    try {
+      let quizId = editingQuizId;
+      if (quizId) {
+        const { error: updErr } = await supabase
+          .from('lesson_quizzes')
+          .update({
+            lesson_id: quizLessonId,
+            passing_score_percentage: Number(quizPassingScore) || 70,
+          })
+          .eq('id', quizId);
+        if (updErr) throw updErr;
+
+        await supabase.from('quiz_questions').delete().eq('quiz_id', quizId);
+      } else {
+        const { data: created, error: insErr } = await supabase
+          .from('lesson_quizzes')
+          .insert({
+            lesson_id: quizLessonId,
+            passing_score_percentage: Number(quizPassingScore) || 70,
+          })
+          .select()
+          .single();
+        if (insErr) throw insErr;
+        quizId = created.id;
+      }
+
+      const qRows = validQuestions.map((q, idx) => ({
+        quiz_id: quizId,
+        question_text: q.question_text,
+        options: q.options.filter(Boolean),
+        correct_option_index: Math.min(q.correct_option_index, Math.max(0, q.options.filter(Boolean).length - 1)),
+        explanation: q.explanation,
+        display_order: idx + 1,
+      }));
+
+      const { error: qErr } = await supabase.from('quiz_questions').insert(qRows);
+      if (qErr) throw qErr;
+
+      const targetLesson = allLessons.find((l) => l.id === quizLessonId);
+      await logAdminActivity({
+        category: 'lessons',
+        actionType: editingQuizId ? 'update' : 'create',
+        entityType: 'quiz',
+        entityId: quizId,
+        summary: `Faculty (${user?.name}) ${editingQuizId ? 'updated' : 'published'} quiz (${qRows.length} questions) for "${targetLesson?.title || 'Lesson'}" in ${selectedCourse?.title}`,
+      });
+
+      setQuizFormOpen(false);
+      setEditingQuizId(null);
+      await fetchAssignedCourses();
+      showToast(`Quiz ${editingQuizId ? 'updated' : 'published live'} (${qRows.length} questions).`);
+    } catch (err) {
+      showToast(err?.message || 'Failed to save quiz.', 'error');
+    } finally {
+      setSavingQuiz(false);
+    }
+  };
+
+  const handleDeleteQuiz = async (quiz) => {
+    if (!window.confirm(`Delete the quiz for "${quiz.lessonTitle}"?`)) return;
+    try {
+      await supabase.from('quiz_questions').delete().eq('quiz_id', quiz.id);
+      const { error } = await supabase.from('lesson_quizzes').delete().eq('id', quiz.id);
+      if (error) throw error;
+
+      await logAdminActivity({
+        category: 'lessons',
+        actionType: 'delete',
+        entityType: 'quiz',
+        entityId: quiz.id,
+        summary: `Faculty (${user?.name}) deleted quiz for "${quiz.lessonTitle}" in ${selectedCourse?.title}`,
+      });
+
+      await fetchAssignedCourses();
+      showToast('Quiz deleted.');
+    } catch (err) {
+      showToast(err?.message || 'Failed to delete quiz.', 'error');
+    }
+  };
+
+  // ---- Reading Material Lesson Handler ----
+  const handleSaveReadingLesson = async (e) => {
+    e.preventDefault();
+    if (!selectedCourse) return;
+    if (!readingTitle.trim()) {
+      showToast('Please enter a title for the reading material.', 'error');
+      return;
+    }
+    setSavingReading(true);
+    try {
+      let targetModuleId = readingModuleId || selectedCourse.modules?.[0]?.id;
+      if (!targetModuleId) {
+        const { data: newMod, error: modErr } = await supabase
+          .from('modules')
+          .insert({
+            course_id: selectedCourse.id,
+            title: 'Module 1: Course Materials',
+            display_order: 1,
+          })
+          .select()
+          .single();
+        if (modErr) throw modErr;
+        targetModuleId = newMod.id;
+      }
+
+      const modObj = selectedCourse.modules?.find((m) => m.id === targetModuleId);
+      const nextOrder = (modObj?.lessons?.length || 0) + 1;
+
+      const { data: createdLesson, error: lesErr } = await supabase
+        .from('lessons')
+        .insert({
+          module_id: targetModuleId,
+          title: readingTitle.trim(),
+          display_order: nextOrder,
+          duration_minutes: 15,
+          reading_notes: readingNotes.trim() || null,
+        })
+        .select()
+        .single();
+      if (lesErr) throw lesErr;
+
+      if (readingFile) {
+        const up = await uploadLessonHandoutSupabase(readingFile, selectedCourse.id);
+        if (!up.success) throw new Error(up.error);
+        const saveRes = await saveCourseHandoutSupabase({
+          courseId: selectedCourse.id,
+          lessonId: createdLesson.id,
+          title: up.title,
+          fileType: up.fileType,
+          storagePath: up.storagePath,
+          fileSizeBytes: up.fileSizeBytes,
+        });
+        if (!saveRes.success) throw new Error(saveRes.error);
+      }
+
+      await logAdminActivity({
+        category: 'lessons',
+        actionType: 'create',
+        entityType: 'lesson',
+        entityId: createdLesson.id,
+        summary: `Faculty (${user?.name}) published reading material "${createdLesson.title}" in ${selectedCourse.title}`,
+      });
+
+      setReadingTitle('');
+      setReadingNotes('');
+      setReadingFile(null);
+      setReadingFormOpen(false);
+      await fetchAssignedCourses();
+      showToast('Reading material published live to enrolled students.');
+    } catch (err) {
+      showToast(err?.message || 'Failed to publish reading material.', 'error');
+    } finally {
+      setSavingReading(false);
+    }
+  };
+
+  // ---- Lesson Handout Upload Handler ----
+  const handleUploadLessonHandout = async (e) => {
+    e.preventDefault();
+    if (!selectedCourse || !handoutLessonId || !handoutFile) {
+      showToast('Select a lesson and choose a file to upload.', 'error');
+      return;
+    }
+    setUploadingHandout(true);
+    try {
+      const up = await uploadLessonHandoutSupabase(handoutFile, selectedCourse.id);
+      if (!up.success) throw new Error(up.error);
+
+      const saveRes = await saveCourseHandoutSupabase({
+        courseId: selectedCourse.id,
+        lessonId: handoutLessonId,
+        title: handoutTitle.trim() || up.title,
+        fileType: up.fileType,
+        storagePath: up.storagePath,
+        fileSizeBytes: up.fileSizeBytes,
+      });
+      if (!saveRes.success) throw new Error(saveRes.error);
+
+      setHandoutTitle('');
+      setHandoutFile(null);
+      await fetchAssignedCourses();
+      showToast('Lesson handout uploaded and published live.');
+    } catch (err) {
+      showToast(err?.message || 'Failed to upload handout.', 'error');
+    } finally {
+      setUploadingHandout(false);
+    }
+  };
+
+  // ---- Course-Wide Resource Upload Handler ----
+  const handleUploadCourseResource = async (e) => {
+    e.preventDefault();
+    if (!selectedCourse || !resourceFile) {
+      showToast('Please choose a file to upload.', 'error');
+      return;
+    }
+    setUploadingResource(true);
+    try {
+      const up = await uploadLessonHandoutSupabase(resourceFile, selectedCourse.id);
+      if (!up.success) throw new Error(up.error);
+
+      const saveRes = await saveCourseHandoutSupabase({
+        courseId: selectedCourse.id,
+        lessonId: null,
+        title: resourceTitle.trim() || up.title,
+        fileType: up.fileType,
+        storagePath: up.storagePath,
+        fileSizeBytes: up.fileSizeBytes,
+      });
+      if (!saveRes.success) throw new Error(saveRes.error);
+
+      setResourceTitle('');
+      setResourceFile(null);
+      await fetchAssignedCourses();
+      showToast('Course resource uploaded and published to students.');
+    } catch (err) {
+      showToast(err?.message || 'Failed to upload course resource.', 'error');
+    } finally {
+      setUploadingResource(false);
+    }
+  };
+
+  const handleDeleteResource = async (resItem) => {
+    if (!window.confirm(`Remove "${resItem.title}"?`)) return;
+    const res = await deleteCourseHandoutSupabase(resItem.id);
+    if (!res.success) {
+      showToast(res.error || 'Could not delete resource.', 'error');
+      return;
+    }
+    await fetchAssignedCourses();
+    showToast('Resource removed.');
+  };
+
+  return (
+    <div className="min-h-screen bg-sand-50 flex flex-col">
+      {/* Top Navbar */}
+      <header className="bg-primary-950 text-white border-b border-white/10 sticky top-0 z-30">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <img src={logoWhite} alt="ilm essentials" className="h-7 w-auto object-contain shrink-0" />
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[11px] font-semibold text-emerald-200">
+              <GraduationCap size={13} />
+              Faculty Portal
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <div className="text-right hidden sm:block">
+              <div className="text-xs font-bold text-white leading-tight">{user?.name}</div>
+              <div className="text-[11px] text-primary-200 leading-tight">{user?.title || user?.email}</div>
+            </div>
+            <button
+              type="button"
+              onClick={logout}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white transition-colors cursor-pointer"
+            >
+              <LogOut size={14} />
+              <span>Log Out</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Toast Notification */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50">
+          <div
+            className={`px-4 py-3 rounded-xl shadow-lg border text-xs font-semibold flex items-center gap-2 ${
+              toast.type === 'error'
+                ? 'bg-red-50 border-red-200 text-red-800'
+                : 'bg-primary-900 border-primary-800 text-white'
+            }`}
+          >
+            {toast.type === 'error' ? <AlertCircle size={15} /> : <CheckCircle2 size={15} className="text-emerald-400" />}
+            <span>{toast.message}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Mandatory First-Login Password Setup Modal */}
+      {mustChangePassword && (
+        <div className="fixed inset-0 bg-primary-950/75 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-sand-200 p-6 space-y-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-primary-900 text-white flex items-center justify-center">
+                <Lock size={16} />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-ink-900 font-heading">Set Your Private Password</h2>
+                <p className="text-[11px] text-ink-500">
+                  Please replace your temporary password before continuing.
+                </p>
+              </div>
+            </div>
+
+            {passError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
+                {passError}
+              </div>
+            )}
+
+            <form onSubmit={handleFirstLoginPassword} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-ink-700 mb-1">New Password</label>
+                <div className="relative">
+                  <input
+                    type={showPass ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={newPass}
+                    onChange={(e) => setNewPass(e.target.value)}
+                    className="w-full px-3 pr-9 py-2 text-xs border border-sand-300 rounded-xl"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPass(!showPass)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-400 cursor-pointer"
+                  >
+                    {showPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ink-700 mb-1">Confirm Password</label>
+                <input
+                  type={showPass ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={confirmPass}
+                  onChange={(e) => setConfirmPass(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={savingPass}
+                className="w-full py-2.5 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+              >
+                {savingPass ? 'Saving...' : 'Save Private Password'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex-1">
+        {loading ? (
+          <div className="bg-white rounded-2xl border border-sand-200 p-12 flex items-center justify-center gap-2.5 text-xs font-semibold text-primary-900">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span>Loading your assigned courses...</span>
+          </div>
+        ) : courses.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-sand-200 p-12 text-center space-y-2">
+            <BookOpen className="w-9 h-9 text-sand-400 mx-auto" />
+            <h2 className="text-base font-bold text-ink-900 font-heading">No Assigned Courses Yet</h2>
+            <p className="text-xs text-ink-500 max-w-md mx-auto">
+              Once the administration assigns courses to your faculty profile, they will appear here automatically.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left Sidebar: Assigned Courses */}
+            <aside className="lg:col-span-3 bg-white rounded-2xl border border-sand-200 p-4 space-y-3">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-ink-400 px-1">
+                My Assigned Courses ({courses.length})
+              </div>
+              <div className="space-y-1.5">
+                {courses.map((c) => {
+                  const isActive = c.id === selectedCourseId;
+                  const lessonCount = (c.modules || []).reduce((acc, m) => acc + (m.lessons?.length || 0), 0);
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCourseId(c.id);
+                        setQuizFormOpen(false);
+                        setReadingFormOpen(false);
+                      }}
+                      className={`w-full text-left px-3 py-2.5 rounded-xl border transition-all cursor-pointer ${
+                        isActive
+                          ? 'bg-primary-900 text-white border-primary-900 shadow-xs'
+                          : 'bg-white text-ink-800 border-sand-200 hover:bg-sand-50'
+                      }`}
+                    >
+                      <div className="text-xs font-bold truncate">{c.title}</div>
+                      <div
+                        className={`text-[10px] mt-0.5 ${
+                          isActive ? 'text-primary-200' : 'text-ink-400'
+                        }`}
+                      >
+                        {c.semester || 'Course'} · {lessonCount} {lessonCount === 1 ? 'lesson' : 'lessons'}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </aside>
+
+            {/* Right Workspace: Selected Course Content Management */}
+            <section className="lg:col-span-9 bg-white rounded-2xl border border-sand-200 p-6 space-y-5">
+              {/* Course Header + Tabs */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-sand-200">
+                <div>
+                  <h1 className="text-lg font-bold font-heading text-ink-900">
+                    {selectedCourse?.title}
+                  </h1>
+                  <p className="text-xs text-ink-500 mt-0.5">
+                    Updates publish live immediately to enrolled students.
+                  </p>
+                </div>
+
+                <div className="inline-flex bg-sand-100 p-1 rounded-xl border border-sand-200 self-start">
+                  {[
+                    { id: 'quizzes', label: 'Quizzes', icon: HelpCircle, count: existingQuizzes.length },
+                    { id: 'reading', label: 'Reading & Handouts', icon: FileText, count: lessonHandouts.length },
+                    { id: 'resources', label: 'Course Resources', icon: FolderOpen, count: courseResources.length },
+                  ].map((tab) => {
+                    const Icon = tab.icon;
+                    const active = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setActiveTab(tab.id)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                          active
+                            ? 'bg-white text-primary-900 shadow-2xs font-bold'
+                            : 'text-ink-600 hover:text-ink-900'
+                        }`}
+                      >
+                        <Icon size={13} />
+                        <span>{tab.label}</span>
+                        <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-sand-100 text-ink-600">
+                          {tab.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* TAB 1: QUIZZES */}
+              {activeTab === 'quizzes' && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-bold text-ink-900">Lesson Quizzes</h2>
+                    {!quizFormOpen && (
+                      <button
+                        type="button"
+                        onClick={openNewQuizForm}
+                        disabled={allLessons.length === 0}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold cursor-pointer disabled:opacity-45"
+                      >
+                        <Plus size={14} />
+                        <span>Add Quiz</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {quizFormOpen && (
+                    <form onSubmit={handleSaveQuiz} className="p-4 rounded-xl bg-sand-50 border border-sand-200 space-y-4">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-xs font-bold text-ink-900">
+                          {editingQuizId ? 'Edit Quiz' : 'Create New Quiz'}
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => setQuizFormOpen(false)}
+                          className="p-1 text-ink-400 hover:text-ink-700 cursor-pointer"
+                        >
+                          <X size={16} />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs font-semibold text-ink-700 mb-1">Attach to Lesson</label>
+                          <select
+                            required
+                            value={quizLessonId}
+                            onChange={(e) => setQuizLessonId(e.target.value)}
+                            className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
+                          >
+                            <option value="">Select Lesson</option>
+                            {allLessons.map((l) => (
+                              <option key={l.id} value={l.id}>
+                                {l.moduleTitle} — {l.title}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-ink-700 mb-1">Passing Score (%)</label>
+                          <input
+                            type="number"
+                            min={10}
+                            max={100}
+                            value={quizPassingScore}
+                            onChange={(e) => setQuizPassingScore(Number(e.target.value))}
+                            className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-3">
+                        {quizQuestions.map((q, qIdx) => (
+                          <div key={qIdx} className="p-3.5 rounded-xl bg-white border border-sand-200 space-y-2.5">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-bold text-primary-900">Question {qIdx + 1}</span>
+                              {quizQuestions.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setQuizQuestions((prev) => prev.filter((_, i) => i !== qIdx))
+                                  }
+                                  className="text-xs text-red-600 hover:underline cursor-pointer"
+                                >
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+                            <input
+                              type="text"
+                              required
+                              placeholder="Enter question text"
+                              value={q.question_text}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setQuizQuestions((prev) =>
+                                  prev.map((item, i) => (i === qIdx ? { ...item, question_text: val } : item))
+                                );
+                              }}
+                              className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl"
+                            />
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {q.options.map((opt, oIdx) => (
+                                <div key={oIdx} className="flex items-center gap-2">
+                                  <input
+                                    type="radio"
+                                    name={`correct_${qIdx}`}
+                                    checked={q.correct_option_index === oIdx}
+                                    onChange={() =>
+                                      setQuizQuestions((prev) =>
+                                        prev.map((item, i) =>
+                                          i === qIdx ? { ...item, correct_option_index: oIdx } : item
+                                        )
+                                      )
+                                    }
+                                    title="Mark as correct answer"
+                                    className="accent-primary-900 cursor-pointer"
+                                  />
+                                  <input
+                                    type="text"
+                                    placeholder={`Option ${String.fromCharCode(65 + oIdx)}`}
+                                    value={opt}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setQuizQuestions((prev) =>
+                                        prev.map((item, i) => {
+                                          if (i !== qIdx) return item;
+                                          const nextOpts = [...item.options];
+                                          nextOpts[oIdx] = val;
+                                          return { ...item, options: nextOpts };
+                                        })
+                                      );
+                                    }}
+                                    className="flex-1 px-2.5 py-1.5 text-xs border border-sand-300 rounded-lg"
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+
+                        <button
+                          type="button"
+                          onClick={() => setQuizQuestions((prev) => [...prev, EMPTY_QUESTION()])}
+                          className="inline-flex items-center gap-1.5 text-xs font-bold text-primary-800 hover:text-primary-950 cursor-pointer"
+                        >
+                          <Plus size={13} />
+                          <span>Add Another Question</span>
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2 pt-2 border-t border-sand-200">
+                        <button
+                          type="button"
+                          onClick={() => setQuizFormOpen(false)}
+                          className="px-3.5 py-2 text-xs font-semibold text-ink-600 hover:bg-sand-100 rounded-xl cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={savingQuiz}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                        >
+                          {savingQuiz ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+                          <span>{savingQuiz ? 'Publishing...' : 'Publish Quiz Live'}</span>
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {existingQuizzes.length === 0 ? (
+                    <div className="p-8 rounded-xl border border-dashed border-sand-300 text-center text-xs text-ink-500">
+                      No quizzes added for this course yet. Click <strong>Add Quiz</strong> above to create one.
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {existingQuizzes.map((q) => (
+                        <div
+                          key={q.id}
+                          className="p-3.5 rounded-xl border border-sand-200 bg-white flex items-center justify-between gap-3"
+                        >
+                          <div>
+                            <div className="text-xs font-bold text-ink-900">{q.lessonTitle}</div>
+                            <div className="text-[11px] text-ink-500 mt-0.5">
+                              {q.questions?.length || 0} questions · Passing score: {q.passing_score_percentage || 70}%
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditQuizForm(q)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-ink-700 hover:bg-sand-100 border border-sand-200 cursor-pointer"
+                            >
+                              <Edit3 size={12} />
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteQuiz(q)}
+                              className="p-1.5 rounded-lg text-ink-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                              title="Delete quiz"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 2: READING MATERIALS & LESSON HANDOUTS */}
+              {activeTab === 'reading' && (
+                <div className="space-y-6">
+                  {/* Section A: Attach Handout to Existing Lesson */}
+                  <form
+                    onSubmit={handleUploadLessonHandout}
+                    className="p-4 rounded-xl bg-sand-50 border border-sand-200 space-y-3"
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-ink-900">
+                      <Paperclip size={14} className="text-primary-700" />
+                      <span>Attach Downloadable Handout to a Lesson</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-ink-600 mb-1">Lesson</label>
+                        <select
+                          required
+                          value={handoutLessonId}
+                          onChange={(e) => setHandoutLessonId(e.target.value)}
+                          className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
+                        >
+                          <option value="">Select Lesson</option>
+                          {allLessons.map((l) => (
+                            <option key={l.id} value={l.id}>
+                              {l.moduleTitle} — {l.title}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-ink-600 mb-1">Handout Title (Optional)</label>
+                        <input
+                          type="text"
+                          value={handoutTitle}
+                          onChange={(e) => setHandoutTitle(e.target.value)}
+                          className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <input
+                        type="file"
+                        accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.png,.jpg,.jpeg"
+                        onChange={(e) => setHandoutFile(e.target.files?.[0] || null)}
+                        className="text-xs text-ink-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-white file:text-primary-900 hover:file:bg-sand-100"
+                      />
+                      <button
+                        type="submit"
+                        disabled={uploadingHandout || !handoutLessonId || !handoutFile}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold cursor-pointer disabled:opacity-45 shrink-0"
+                      >
+                        {uploadingHandout ? <Loader2 size={13} className="animate-spin" /> : <UploadCloud size={14} />}
+                        <span>{uploadingHandout ? 'Uploading...' : 'Upload Handout'}</span>
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* Section B: Add Reading Material Lesson */}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-bold text-ink-900">Reading Material Lessons</h3>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReadingModuleId(selectedCourse?.modules?.[0]?.id || '');
+                          setReadingFormOpen((prev) => !prev);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-sand-50 border border-sand-300 text-xs font-bold text-primary-900 cursor-pointer"
+                      >
+                        <Plus size={13} />
+                        <span>New Reading Lesson</span>
+                      </button>
+                    </div>
+
+                    {readingFormOpen && (
+                      <form
+                        onSubmit={handleSaveReadingLesson}
+                        className="p-4 rounded-xl bg-emerald-50/50 border border-emerald-200 space-y-3"
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-ink-700 mb-1">Module</label>
+                            <select
+                              value={readingModuleId}
+                              onChange={(e) => setReadingModuleId(e.target.value)}
+                              className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
+                            >
+                              {(selectedCourse?.modules || []).map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.title}
+                                </option>
+                              ))}
+                              {(selectedCourse?.modules || []).length === 0 && (
+                                <option value="">Module 1 (Auto-created)</option>
+                              )}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-ink-700 mb-1">Reading Title</label>
+                            <input
+                              type="text"
+                              required
+                              value={readingTitle}
+                              onChange={(e) => setReadingTitle(e.target.value)}
+                              className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-ink-700 mb-1">Reading Text / Notes</label>
+                          <textarea
+                            rows={4}
+                            value={readingNotes}
+                            onChange={(e) => setReadingNotes(e.target.value)}
+                            className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
+                          />
+                        </div>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <input
+                            type="file"
+                            accept=".pdf,.doc,.docx,.ppt,.pptx"
+                            onChange={(e) => setReadingFile(e.target.files?.[0] || null)}
+                            className="text-xs text-ink-600"
+                          />
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setReadingFormOpen(false)}
+                              className="px-3 py-1.5 text-xs font-semibold text-ink-600 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={savingReading}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                            >
+                              {savingReading ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+                              <span>Publish Reading</span>
+                            </button>
+                          </div>
+                        </div>
+                      </form>
+                    )}
+
+                    {/* Existing Lesson Handouts List */}
+                    {lessonHandouts.length === 0 ? (
+                      <div className="p-6 rounded-xl border border-dashed border-sand-300 text-center text-xs text-ink-500">
+                        No lesson-specific handouts uploaded yet.
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {lessonHandouts.map((h) => {
+                          const les = allLessons.find((l) => l.id === h.lesson_id);
+                          return (
+                            <div
+                              key={h.id}
+                              className="p-3 rounded-xl border border-sand-200 bg-white flex items-center justify-between gap-3"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <File size={15} className="text-primary-700 shrink-0" />
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold text-ink-900 truncate">{h.title}</div>
+                                  <div className="text-[11px] text-ink-500 truncate">
+                                    Lesson: {les?.title || 'Lesson'} {h.file_size_bytes ? `· ${formatBytes(h.file_size_bytes)}` : ''}
+                                  </div>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteResource(h)}
+                                className="p-1.5 rounded-lg text-ink-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                                title="Delete handout"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 3: COURSE-WIDE RESOURCES */}
+              {activeTab === 'resources' && (
+                <div className="space-y-4">
+                  <form
+                    onSubmit={handleUploadCourseResource}
+                    className="p-4 rounded-xl bg-sand-50 border border-sand-200 space-y-3"
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-ink-900">
+                      <UploadCloud size={14} className="text-primary-700" />
+                      <span>Upload General Course Resource (Visible in Student Resources Tab)</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                      <input
+                        type="text"
+                        placeholder="Resource title (optional — defaults to file name)"
+                        value={resourceTitle}
+                        onChange={(e) => setResourceTitle(e.target.value)}
+                        className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
+                      />
+                      <input
+                        type="file"
+                        accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.png,.jpg,.jpeg"
+                        onChange={(e) => setResourceFile(e.target.files?.[0] || null)}
+                        className="text-xs text-ink-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-white file:text-primary-900 hover:file:bg-sand-100"
+                      />
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={uploadingResource || !resourceFile}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold cursor-pointer disabled:opacity-45"
+                      >
+                        {uploadingResource ? <Loader2 size={13} className="animate-spin" /> : <UploadCloud size={14} />}
+                        <span>{uploadingResource ? 'Uploading...' : 'Publish Course Resource'}</span>
+                      </button>
+                    </div>
+                  </form>
+
+                  {courseResources.length === 0 ? (
+                    <div className="p-8 rounded-xl border border-dashed border-sand-300 text-center text-xs text-ink-500">
+                      No general course resources uploaded yet.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {courseResources.map((r) => (
+                        <div
+                          key={r.id}
+                          className="p-3.5 rounded-xl border border-sand-200 bg-white flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <FileText size={15} className="text-primary-700 shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-ink-900 truncate">{r.title}</div>
+                              <div className="text-[11px] text-ink-500">
+                                {(r.file_type || 'file').toUpperCase()} {r.file_size_bytes ? `· ${formatBytes(r.file_size_bytes)}` : ''}
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteResource(r)}
+                            className="p-1.5 rounded-lg text-ink-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                            title="Delete course resource"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
