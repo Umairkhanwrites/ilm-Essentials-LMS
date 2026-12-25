@@ -77,6 +77,7 @@ import {
   useSupabasePathways,
   useSupabaseInstructors,
 } from '../hooks/useSupabaseData';
+import { supabase, isSupabaseConfigured } from '../services/supabase';
 import { DEFAULT_BUNNY_VIDEO_URL } from '../data/mockData';
 import logoWhite from '../assets/logo-white.png';
 
@@ -386,30 +387,89 @@ export default function CreateCourse() {
 
   const [formErrors, setFormErrors] = useState({});
 
-  // Load existing course from PostgreSQL (falling back to local cache) if in EDIT mode
+  // Load existing course from PostgreSQL (including real schedule_slots & courseResources) if in EDIT mode
   useEffect(() => {
     if (!isEditMode || !id || hasInitializedEditCourse) return;
-    if (!sbCoursesLoaded) return;
+    if (!sbCoursesLoaded || !sbInstructorsLoaded) return;
 
-    const sbMatch = Array.isArray(sbCourses) ? sbCourses.find((c) => c.id === id) : null;
-    const localExisting = getCourseDetailById(id);
-    const existing = sbMatch
-      ? {
-          ...(localExisting || {}),
-          ...sbMatch,
-          instructor: sbMatch.instructorObj || {
-            id: sbMatch.instructor_id,
-            name: sbMatch.instructor,
-            title: localExisting?.instructor?.title || 'Instructor of Islamic Sciences',
-            bio: localExisting?.instructor?.bio || '',
-          },
-          modules: Array.isArray(sbMatch.modules) && sbMatch.modules.length > 0
-            ? sbMatch.modules
-            : (localExisting?.modules || []),
-        }
-      : localExisting;
+    let cancelled = false;
 
-    if (existing) {
+    const hydrateEditCourse = async () => {
+      const sbMatch = Array.isArray(sbCourses) ? sbCourses.find((c) => c.id === id) : null;
+      const localExisting = getCourseDetailById(id);
+
+      // Fetch real schedule slots for this course from PostgreSQL so days, times, Meet link & room are exact
+      let dbSlots = [];
+      if (isSupabaseConfigured) {
+        try {
+          const { data: slotRows } = await supabase
+            .from('schedule_slots')
+            .select('*')
+            .eq('course_id', id);
+          if (Array.isArray(slotRows)) dbSlots = slotRows;
+        } catch (_) {}
+      }
+
+      if (cancelled) return;
+
+      const DAY_SHORT_MAP = {
+        monday: 'Mon', mon: 'Mon',
+        tuesday: 'Tue', tue: 'Tue',
+        wednesday: 'Wed', wed: 'Wed',
+        thursday: 'Thu', thu: 'Thu',
+        friday: 'Fri', fri: 'Fri',
+        saturday: 'Sat', sat: 'Sat',
+        sunday: 'Sun', sun: 'Sun',
+      };
+
+      const to12Hour = (t) => {
+        if (!t) return '';
+        const str = String(t).trim();
+        if (/am|pm/i.test(str)) return str;
+        const m = str.match(/^(\d{1,2}):(\d{2})/);
+        if (!m) return str;
+        let h = parseInt(m[1], 10);
+        const min = m[2];
+        const ampm = h >= 12 ? 'PM' : 'AM';
+        h = h % 12 || 12;
+        return `${String(h).padStart(2, '0')}:${min} ${ampm}`;
+      };
+
+      const dbDays = Array.from(
+        new Set(
+          dbSlots
+            .map((s) => DAY_SHORT_MAP[String(s.day_of_week || '').trim().toLowerCase()])
+            .filter(Boolean)
+        )
+      );
+      const firstSlot = dbSlots[0] || null;
+      const dbStartTime = firstSlot?.start_time ? to12Hour(firstSlot.start_time) : '';
+      const dbEndTime = firstSlot?.end_time ? to12Hour(firstSlot.end_time) : '';
+      const dbMeetLink = dbSlots.find((s) => s.meet_link)?.meet_link || '';
+      const dbCampusRoom = dbSlots.find((s) => s.campus_room)?.campus_room || '';
+
+      const existing = sbMatch
+        ? {
+            ...(localExisting || {}),
+            ...sbMatch,
+            instructor: sbMatch.instructorObj || {
+              id: sbMatch.instructor_id,
+              name: sbMatch.instructor,
+              title: localExisting?.instructor?.title || 'Instructor of Islamic Sciences',
+              bio: localExisting?.instructor?.bio || '',
+            },
+            modules:
+              Array.isArray(sbMatch.modules) && sbMatch.modules.length > 0
+                ? sbMatch.modules
+                : (localExisting?.modules || []),
+          }
+        : localExisting;
+
+      if (!existing) {
+        setHasInitializedEditCourse(true);
+        return;
+      }
+
       const isFoundations = existing.category === 'foundations';
       const existingClassCat =
         existing.classCategory ||
@@ -419,57 +479,132 @@ export default function CreateCourse() {
           ? 'hybrid'
           : 'online');
 
-      const instName = existing.instructor?.name || (typeof existing.instructor === 'string' ? existing.instructor : '');
+      const instName =
+        existing.instructor?.name ||
+        (typeof existing.instructor === 'string' ? existing.instructor : '');
       const matchesFacultyList = facultyChoices.some((i) => i.name === instName);
+
+      // Hydrate real course-wide resources from PostgreSQL (lesson_resources where lesson_id IS NULL)
+      const dbResources = Array.isArray(sbMatch?.courseResources)
+        ? sbMatch.courseResources.map((r) => ({
+            id: r.id,
+            title: r.title,
+            type: r.fileType || 'pdf',
+            size: r.fileSizeBytes
+              ? r.fileSizeBytes >= 1024 * 1024
+                ? `${(r.fileSizeBytes / (1024 * 1024)).toFixed(1)} MB`
+                : `${Math.max(1, Math.round(r.fileSizeBytes / 1024))} KB`
+              : '',
+            storagePath: r.storagePath,
+            downloadUrl: r.storagePath || '',
+            description: '',
+          }))
+        : [];
+
+      const mergedResources =
+        dbResources.length > 0
+          ? dbResources
+          : Array.isArray(localExisting?.resources)
+          ? localExisting.resources
+          : [];
+
+      const resolvedDays =
+        dbDays.length > 0
+          ? dbDays
+          : Array.isArray(localExisting?.selectedDays)
+          ? localExisting.selectedDays
+          : [];
+
+      const resolvedStartTime = dbStartTime || localExisting?.startTime || '';
+      const resolvedEndTime = dbEndTime || localExisting?.endTime || '';
+      const resolvedScheduleNotes =
+        resolvedDays.length > 0 && resolvedStartTime && resolvedEndTime
+          ? `${resolvedDays.join(' & ')}, ${resolvedStartTime} – ${resolvedEndTime} PKT`
+          : (localExisting?.schedule || existing.schedule || '');
+
+      const resolvedFee = isFoundations
+        ? 'Ilm Foundations'
+        : Number(existing.tuition_fee) > 0
+        ? `PKR ${Number(existing.tuition_fee).toLocaleString()}`
+        : (localExisting?.fee || '');
 
       setFormData({
         title: existing.title || '',
-        subtitle: existing.subtitle || '',
+        subtitle: localExisting?.subtitle || (existing.subtitle && existing.subtitle !== existing.description ? existing.subtitle : ''),
         category: existing.category || 'foundations',
-        semester: existing.semester ? (typeof existing.semester === 'number' ? `Semester ${existing.semester}` : existing.semester) : 'Semester 1',
-        academic_year: Number(existing.academic_year || existing.year || 2026),
-        format: existing.format || (existingClassCat === 'onsite' ? 'on-site' : (existingClassCat === 'hybrid' ? 'hybrid' : 'live-online')),
+        semester: existing.semester
+          ? typeof existing.semester === 'number'
+            ? `Semester ${existing.semester}`
+            : existing.semester
+          : 'Semester 1',
+        academic_year: Number(existing.academic_year || existing.academicYear || existing.year || 2026),
+        format:
+          existing.format ||
+          (existingClassCat === 'onsite'
+            ? 'on-site'
+            : existingClassCat === 'hybrid'
+            ? 'hybrid'
+            : 'live-online'),
         classCategory: existingClassCat,
         level: existing.level || 'Beginner',
         description: existing.description || '',
-        color: existing.color || '#0B4A3F',
+        color: localExisting?.color || existing.color || '#0B4A3F',
         instructorType: matchesFacultyList ? 'preset' : 'custom',
-        selectedPresetInstructor: matchesFacultyList ? instName : (facultyChoices[0]?.name || PRESET_INSTRUCTORS[0].name),
+        selectedPresetInstructor: matchesFacultyList
+          ? instName
+          : (facultyChoices[0]?.name || ''),
         customInstructorName: instName,
         customInstructorTitle: existing.instructor?.title || '',
         customInstructorBio: existing.instructor?.bio || '',
-        startDate: existing.startDate || todayStr,
-        endDate: existing.endDate || defaultEndStr,
-        duration: existing.duration || '8 Weeks',
-        selectedDays: ['Tue', 'Thu'],
-        startTime: '06:00 PM',
-        endTime: '08:30 PM',
-        scheduleNotes: existing.schedule || 'Tuesdays & Thursdays, 6:00 PM – 8:30 PM PKT',
-        meetingLink: existing.meetingLink || 'https://meet.google.com/ilm-foundations-live',
-        meetingPlatform: existing.meetingPlatform || 'Google Meet',
-        meetingPasscode: existing.meetingPasscode || '',
-        meetingInstructions: existing.meetingInstructions || 'Meeting link activates 10 minutes prior to scheduled session.',
-        campusLocation: existing.campusLocation || 'Ilm Essentials Lahore Campus, DHA Phase 6, Lahore',
-        campusRoom: existing.campusRoom || 'Executive Lecture Hall 3 (2nd Floor)',
-        venue: existing.venue || (existingClassCat === 'online' ? 'Live Online via Google Meet' : 'DHA Phase 6 Campus, Lahore'),
-        fee: isFoundations ? 'Ilm Foundations' : (existing.fee || 'PKR 30,000'),
+        startDate: localExisting?.startDate || existing.startDate || todayStr,
+        endDate: localExisting?.endDate || existing.endDate || defaultEndStr,
+        duration: localExisting?.duration || existing.duration || '',
+        selectedDays: resolvedDays,
+        startTime: resolvedStartTime,
+        endTime: resolvedEndTime,
+        scheduleNotes: resolvedScheduleNotes,
+        meetingLink: dbMeetLink || localExisting?.meetingLink || '',
+        meetingPlatform: localExisting?.meetingPlatform || existing.meetingPlatform || 'Google Meet',
+        meetingPasscode: localExisting?.meetingPasscode || existing.meetingPasscode || '',
+        meetingInstructions: localExisting?.meetingInstructions || existing.meetingInstructions || '',
+        campusLocation: localExisting?.campusLocation || existing.campusLocation || '',
+        campusRoom: dbCampusRoom || localExisting?.campusRoom || '',
+        venue: localExisting?.venue || existing.venue || '',
+        fee: resolvedFee,
         capacity: existing.capacity || (isFoundations ? 150 : 100),
         status: existing.status || 'Active',
-        learningObjectives: Array.isArray(existing.learningObjectives) && existing.learningObjectives.length > 0
-          ? existing.learningObjectives
-          : Array.isArray(existing.learning_objectives)
-          ? existing.learning_objectives
-          : [],
-        resources: existing.resources || [],
+        learningObjectives:
+          Array.isArray(existing.learningObjectives) && existing.learningObjectives.length > 0
+            ? existing.learningObjectives
+            : Array.isArray(existing.learning_objectives)
+            ? existing.learning_objectives
+            : [],
+        resources: mergedResources,
         modules: existing.modules || [],
       });
 
       setHasInitializedEditCourse(true);
-    }
-  }, [isEditMode, id, sbCourses, sbCoursesLoaded, facultyChoices, hasInitializedEditCourse, todayStr, defaultEndStr]);
+    };
 
-  // Adjust tuition & capacity automatically based on Pathway
+    hydrateEditCourse();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isEditMode,
+    id,
+    sbCourses,
+    sbCoursesLoaded,
+    sbInstructorsLoaded,
+    facultyChoices,
+    hasInitializedEditCourse,
+    todayStr,
+    defaultEndStr,
+  ]);
+
+  // Adjust tuition & capacity automatically based on Pathway (only for bundled multi-semester pathways; never overwrite saved fees in Edit mode)
   useEffect(() => {
+    if (isEditMode) return;
     const selectedPathway = pathways.find((p) => (p.slug || p.id) === formData.category);
     if (!selectedPathway) return;
 
@@ -485,16 +620,9 @@ export default function CreateCourse() {
           capacity: prev.capacity || 150,
         };
       }
-      const cleanFee = prev.fee && !prev.fee.startsWith('Included in') && prev.fee !== 'Ilm Foundations'
-        ? prev.fee
-        : (selectedPathway.defaultTuitionFee ? `PKR ${selectedPathway.defaultTuitionFee.toLocaleString()}` : 'PKR 12,000');
-      return {
-        ...prev,
-        fee: cleanFee,
-        capacity: prev.capacity || 100,
-      };
+      return prev;
     });
-  }, [formData.category, pathways]);
+  }, [formData.category, pathways, isEditMode]);
 
   // Warn on browser tab close when dirty
   useEffect(() => {
