@@ -66,7 +66,7 @@ function ModuleAccordion({
   onLockedLessonClick,
   isAdmin = false,
 }) {
-  const isExpanded = expandedMap[module.id] ?? module.expanded ?? false;
+  const isExpanded = expandedMap[module.id] ?? true;
   const completedCount = module.lessons.filter((l) => l.completed).length;
   const totalCount = module.lessons.length;
   const allComplete = completedCount === totalCount;
@@ -89,7 +89,9 @@ function ModuleAccordion({
             <ChevronDown size={16} />
           </motion.span>
           <span className="text-sm font-semibold text-ink-800 truncate">
-            Module {index + 1}: {module.title}
+            {/^module\s+\d+/i.test(String(module.title || '').trim())
+              ? module.title
+              : `Module ${index + 1}: ${module.title}`}
           </span>
         </div>
         <span
@@ -252,17 +254,17 @@ export default function CurriculumSidebar({
   onLockedLessonClick,
   isAdmin = false,
 }) {
-  /* Track which modules are expanded */
+  /* Track which modules are expanded — all modules open by default */
   const [expandedMap, setExpandedMap] = useState(() => {
     const map = {};
     modules.forEach((mod) => {
-      map[mod.id] = mod.expanded ?? false;
+      map[mod.id] = true;
     });
     return map;
   });
 
   const toggleExpand = useCallback((moduleId) => {
-    setExpandedMap((prev) => ({ ...prev, [moduleId]: !prev[moduleId] }));
+    setExpandedMap((prev) => ({ ...prev, [moduleId]: !(prev[moduleId] ?? true) }));
   }, []);
 
   /** Sidebar inner content */
