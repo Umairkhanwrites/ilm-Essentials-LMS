@@ -94,6 +94,8 @@ export function normalizeSupabaseCourse(c) {
             lectureNotes: les.reading_notes || '',
             content: inferredType === 'reading' ? (les.reading_notes || '') : '',
             passingScore: quizRow?.passing_score_percentage ? `${quizRow.passing_score_percentage}%` : '70%',
+            passingScoreNum: Number(quizRow?.passing_score_percentage) || 70,
+            quizId: quizRow?.id || null,
             quizQuestions,
             assignmentId: assignmentRow?.id || null,
             assignmentDueDate: assignmentRow?.due_date ? String(assignmentRow.due_date).slice(0, 10) : '',

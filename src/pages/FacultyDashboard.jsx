@@ -1029,42 +1029,76 @@ export default function FacultyDashboard() {
                               }}
                               className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl"
                             />
+                            <div className="flex items-center justify-between pt-0.5">
+                              <span className="text-[11px] font-semibold text-ink-500">
+                                Answer Options — select the circle next to the <strong className="text-emerald-800">Correct Answer</strong>
+                              </span>
+                            </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              {q.options.map((opt, oIdx) => (
-                                <div key={oIdx} className="flex items-center gap-2">
-                                  <input
-                                    type="radio"
-                                    name={`correct_${qIdx}`}
-                                    checked={q.correct_option_index === oIdx}
-                                    onChange={() =>
-                                      setQuizQuestions((prev) =>
-                                        prev.map((item, i) =>
-                                          i === qIdx ? { ...item, correct_option_index: oIdx } : item
+                              {q.options.map((opt, oIdx) => {
+                                const isCorrect = q.correct_option_index === oIdx;
+                                return (
+                                  <div
+                                    key={oIdx}
+                                    className={`flex items-center gap-2 p-1.5 rounded-xl border transition-colors ${
+                                      isCorrect
+                                        ? 'bg-emerald-50/80 border-emerald-300'
+                                        : 'bg-white border-sand-200'
+                                    }`}
+                                  >
+                                    <input
+                                      type="radio"
+                                      name={`correct_${qIdx}`}
+                                      checked={isCorrect}
+                                      onChange={() =>
+                                        setQuizQuestions((prev) =>
+                                          prev.map((item, i) =>
+                                            i === qIdx ? { ...item, correct_option_index: oIdx } : item
+                                          )
                                         )
-                                      )
-                                    }
-                                    title="Mark as correct answer"
-                                    className="accent-primary-900 cursor-pointer"
-                                  />
-                                  <input
-                                    type="text"
-                                    placeholder={`Option ${String.fromCharCode(65 + oIdx)}`}
-                                    value={opt}
-                                    onChange={(e) => {
-                                      const val = e.target.value;
-                                      setQuizQuestions((prev) =>
-                                        prev.map((item, i) => {
-                                          if (i !== qIdx) return item;
-                                          const nextOpts = [...item.options];
-                                          nextOpts[oIdx] = val;
-                                          return { ...item, options: nextOpts };
-                                        })
-                                      );
-                                    }}
-                                    className="flex-1 px-2.5 py-1.5 text-xs border border-sand-300 rounded-lg"
-                                  />
-                                </div>
-                              ))}
+                                      }
+                                      title="Mark as correct answer"
+                                      className="ml-1 accent-emerald-700 cursor-pointer shrink-0"
+                                    />
+                                    <input
+                                      type="text"
+                                      placeholder={`Option ${String.fromCharCode(65 + oIdx)}`}
+                                      value={opt}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setQuizQuestions((prev) =>
+                                          prev.map((item, i) => {
+                                            if (i !== qIdx) return item;
+                                            const nextOpts = [...item.options];
+                                            nextOpts[oIdx] = val;
+                                            return { ...item, options: nextOpts };
+                                          })
+                                        );
+                                      }}
+                                      className="flex-1 px-2 py-1 text-xs bg-transparent focus:outline-none min-w-0"
+                                    />
+                                    {isCorrect && (
+                                      <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded-md whitespace-nowrap shrink-0">
+                                        ✓ Correct
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                            <div>
+                              <input
+                                type="text"
+                                placeholder="Answer explanation (optional — shown to students after submitting)"
+                                value={q.explanation}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setQuizQuestions((prev) =>
+                                    prev.map((item, i) => (i === qIdx ? { ...item, explanation: val } : item))
+                                  );
+                                }}
+                                className="w-full px-3 py-1.5 text-xs border border-sand-200 rounded-lg bg-sand-50/50 text-ink-700"
+                              />
                             </div>
                           </div>
                         ))}

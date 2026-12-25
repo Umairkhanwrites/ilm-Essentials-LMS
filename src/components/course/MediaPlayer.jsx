@@ -44,6 +44,7 @@ import {
   resolveAssignmentFileUrl,
 } from '../../hooks/useSupabaseData';
 import VideoWatermark from './VideoWatermark';
+import StudentQuizPlayer from './StudentQuizPlayer';
 import { SHOW_STUDENT_ACCOUNTS } from '../../config/featureFlags';
 
 export default function MediaPlayer({
@@ -510,42 +511,11 @@ export default function MediaPlayer({
   // ---- 2. ASSESSMENT / QUIZ LESSON CANVAS ----
   if (lessonType === 'assessment') {
     return (
-      <div className="relative w-full bg-gradient-to-br from-[#122B20] via-[#0B3324] to-[#071C14] rounded-xl overflow-hidden shadow-elevated select-none text-white">
-        <div className="relative w-full" style={{ paddingBottom: '45%' }}>
-          <div className="absolute inset-0 p-6 sm:p-10 flex flex-col justify-between">
-            {/* Top Bar */}
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 bg-amber-400 text-ink-900 text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full">
-                  <FileCheck size={13} />
-                  <span>Interactive Assessment</span>
-                </span>
-                <span className="text-xs text-sand-200">
-                  • {currentLesson?.duration || '25 min'}
-                </span>
-              </div>
-            </div>
-
-            {/* Center Content */}
-            <div className="max-w-2xl my-auto space-y-3">
-              <h2 className="font-heading text-xl sm:text-2xl font-bold text-white leading-snug">
-                {currentLesson?.title || 'Module Comprehension Assessment'}
-              </h2>
-              <p className="text-sm text-sand-200 leading-relaxed">
-                Test your understanding of the core concepts, vocabulary, and rulings covered in this section. Passing requirement is 70% to mark this module completed.
-              </p>
-            </div>
-
-            {/* Bottom Meta */}
-            <div className="flex items-center justify-between border-t border-white/10 pt-4 text-xs text-sand-300">
-              <span className="flex items-center gap-1.5">
-                <Clock size={14} className="text-amber-400" />
-                Timed quiz • Instant grading &amp; feedback
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
+      <StudentQuizPlayer
+        currentLesson={currentLesson}
+        courseId={courseId}
+        user={user}
+      />
     );
   }
 
