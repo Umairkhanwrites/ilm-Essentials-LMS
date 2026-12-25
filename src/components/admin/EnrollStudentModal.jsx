@@ -12,7 +12,6 @@ import {
   Square,
   AlertCircle,
   ChevronDown,
-  ArrowLeftRight,
   Layers,
 } from 'lucide-react';
 
@@ -30,7 +29,6 @@ export default function EnrollStudentModal({
 }) {
   const [studentSearch, setStudentSearch] = useState('');
   const [selectedStudentId, setSelectedStudentId] = useState(initialStudentId || '');
-  const [isChangingStudent, setIsChangingStudent] = useState(false);
 
   const [selectedYear, setSelectedYear] = useState('');
   const [selectedPathwayId, setSelectedPathwayId] = useState('');
@@ -49,7 +47,6 @@ export default function EnrollStudentModal({
     setErrorMsg('');
     setStudentSearch('');
     setSelectedStudentId(initialStudentId || '');
-    setIsChangingStudent(!initialStudentId);
     setSelectedYear('');
     setSelectedPathwayId('');
     setSelectedCohortId('');
@@ -252,22 +249,28 @@ export default function EnrollStudentModal({
     }
   };
 
-  const handleSwitchMode = async (enrollment) => {
-    if (!onUpdateDeliveryMode || !enrollment?.id) return;
-    const nextMode = enrollment.deliveryMode === 'onsite' ? 'online' : 'onsite';
-    setUpdatingEnrollmentId(enrollment.id);
+  const handleSwitchMode = async (item) => {
+    if (!onUpdateDeliveryMode || !item?.enrollmentIds?.length) return;
+    const nextMode = item.deliveryMode === 'onsite' ? 'online' : 'onsite';
+    setUpdatingEnrollmentId(item.key);
     try {
-      await onUpdateDeliveryMode(enrollment.id, nextMode);
+      await onUpdateDeliveryMode(item.enrollmentIds, nextMode);
     } finally {
       setUpdatingEnrollmentId(null);
     }
   };
 
-  const handleRemove = async (enrollment) => {
-    if (!onRemoveEnrollment || !enrollment?.id) return;
-    setUpdatingEnrollmentId(enrollment.id);
+  const handleRemove = async (item) => {
+    if (!onRemoveEnrollment || !item?.enrollmentIds?.length) return;
+    if (item.isCohortBundle && item.enrollmentIds.length > 1) {
+      const confirmed = window.confirm(
+        `Remove ${selectedStudent?.name || 'this student'} from ${item.label} (all ${item.enrollmentIds.length} courses)?`
+      );
+      if (!confirmed) return;
+    }
+    setUpdatingEnrollmentId(item.key);
     try {
-      await onRemoveEnrollment(enrollment.id);
+      await onRemoveEnrollment(item.enrollmentIds);
     } finally {
       setUpdatingEnrollmentId(null);
     }
@@ -281,6 +284,54 @@ export default function EnrollStudentModal({
   const currentEnrollments = Array.isArray(selectedStudent?.enrollments)
     ? selectedStudent.enrollments
     : [];
+
+  // Group cohort / semester-based programs into a single unified program item;
+  // keep modular / standalone courses as individual items.
+  const groupedEnrollments = (() => {
+    const items = [];
+    const cohortGroups = new Map();
+
+    for (const enr of currentEnrollments) {
+      const pth = pathways.find(
+        (p) => p.id === enr.pathwayId || p.slug === enr.pathwayId
+      );
+      const isCohort =
+        enr.pathwayType === 'cohort' ||
+        pth?.type === 'cohort' ||
+        pth?.programStructure === 'multi_semester' ||
+        enr.pathwayId === 'foundations';
+
+      if (isCohort) {
+        const semNum = Number(enr.semesterNumber) || 1;
+        const groupKey = `cohort_${enr.pathwayId || 'foundations'}_sem_${semNum}`;
+        if (!cohortGroups.has(groupKey)) {
+          const entry = {
+            key: groupKey,
+            isCohortBundle: true,
+            label: `${enr.pathwayName || pth?.name || 'Ilm Foundations'} · Semester ${semNum}`,
+            courseTitles: [],
+            enrollmentIds: [],
+            deliveryMode: enr.deliveryMode === 'onsite' ? 'onsite' : 'online',
+          };
+          cohortGroups.set(groupKey, entry);
+          items.push(entry);
+        }
+        const entry = cohortGroups.get(groupKey);
+        if (enr.id) entry.enrollmentIds.push(enr.id);
+        if (enr.courseTitle) entry.courseTitles.push(enr.courseTitle);
+      } else {
+        items.push({
+          key: enr.id || `${enr.courseId}-${enr.cohortId}`,
+          isCohortBundle: false,
+          label: enr.courseTitle || enr.courseId,
+          courseTitles: [enr.courseTitle || enr.courseId],
+          enrollmentIds: enr.id ? [enr.id] : [],
+          deliveryMode: enr.deliveryMode === 'onsite' ? 'onsite' : 'online',
+        });
+      }
+    }
+    return items;
+  })();
 
   const submitLabel = isSubmitting
     ? 'Enrolling...'
@@ -327,35 +378,25 @@ export default function EnrollStudentModal({
             </div>
           )}
 
-          {/* Student Summary Card OR Searchable Picker */}
-          {selectedStudent && !isChangingStudent ? (
-            <div className="p-3.5 rounded-xl bg-sand-50/90 border border-sand-200 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-full bg-primary-900/10 text-primary-900 font-bold text-xs flex items-center justify-center shrink-0">
-                  {(selectedStudent.name || 'S').charAt(0).toUpperCase()}
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-bold text-ink-900 truncate">
-                      {selectedStudent.name}
-                    </span>
-                    {selectedStudent.rollNumber && (
-                      <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-white text-ink-700 border border-sand-200">
-                        {selectedStudent.rollNumber}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-ink-500 truncate mt-0.5">{selectedStudent.email}</p>
-                </div>
+          {/* Student Summary Card (when opened from a student row) OR Searchable Picker */}
+          {selectedStudent && initialStudentId ? (
+            <div className="p-3.5 rounded-xl bg-sand-50/90 border border-sand-200 flex items-center gap-3">
+              <div className="w-9 h-9 rounded-full bg-primary-900/10 text-primary-900 font-bold text-xs flex items-center justify-center shrink-0">
+                {(selectedStudent.name || 'S').charAt(0).toUpperCase()}
               </div>
-              <button
-                type="button"
-                onClick={() => setIsChangingStudent(true)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-ink-600 hover:text-primary-900 hover:bg-white border border-transparent hover:border-sand-200 transition-colors cursor-pointer shrink-0"
-              >
-                <ArrowLeftRight size={12} />
-                <span>Switch</span>
-              </button>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-bold text-ink-900 truncate">
+                    {selectedStudent.name}
+                  </span>
+                  {selectedStudent.rollNumber && (
+                    <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-white text-ink-700 border border-sand-200">
+                      {selectedStudent.rollNumber}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-ink-500 truncate mt-0.5">{selectedStudent.email}</p>
+              </div>
             </div>
           ) : (
             <div className="space-y-2">
@@ -374,10 +415,7 @@ export default function EnrollStudentModal({
                 <select
                   required
                   value={selectedStudentId}
-                  onChange={(e) => {
-                    setSelectedStudentId(e.target.value);
-                    if (e.target.value) setIsChangingStudent(false);
-                  }}
+                  onChange={(e) => setSelectedStudentId(e.target.value)}
                   className="w-full appearance-none pl-3 pr-9 py-2.5 text-xs border border-sand-300 rounded-xl bg-white font-semibold text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-600 cursor-pointer"
                 >
                   <option value="">Choose an existing student</option>
@@ -393,30 +431,44 @@ export default function EnrollStudentModal({
             </div>
           )}
 
-          {/* Active Enrollments (if any) */}
-          {selectedStudent && currentEnrollments.length > 0 && (
+          {/* Active Enrollments (Cohort programs grouped as one program; Modular courses individual) */}
+          {selectedStudent && groupedEnrollments.length > 0 && (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-ink-500">
-                  Active Enrollments ({currentEnrollments.length})
+                  Active Enrollments ({groupedEnrollments.length})
                 </span>
                 <span className="text-[10px] text-ink-400">Click group pill to switch Online / On-site</span>
               </div>
               <div className="flex flex-wrap gap-2">
-                {currentEnrollments.map((enr) => {
-                  const isOnsite = enr.deliveryMode === 'onsite';
-                  const isBusy = updatingEnrollmentId === enr.id;
+                {groupedEnrollments.map((item) => {
+                  const isOnsite = item.deliveryMode === 'onsite';
+                  const isBusy = updatingEnrollmentId === item.key;
                   return (
                     <div
-                      key={enr.id || `${enr.courseId}-${enr.cohortId}`}
+                      key={item.key}
+                      title={
+                        item.isCohortBundle
+                          ? `Includes: ${item.courseTitles.join(', ')}`
+                          : item.label
+                      }
                       className="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1.5 rounded-xl bg-white border border-sand-200 text-xs shadow-2xs"
                     >
-                      <span className="font-semibold text-ink-800">{enr.courseTitle || enr.courseId}</span>
+                      <span className="font-semibold text-ink-800">{item.label}</span>
+                      {item.isCohortBundle && (
+                        <span className="text-[10px] font-semibold text-ink-400">
+                          ({item.enrollmentIds.length} {item.enrollmentIds.length === 1 ? 'course' : 'courses'})
+                        </span>
+                      )}
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={() => handleSwitchMode(enr)}
-                        title="Switch between Online and On-site"
+                        onClick={() => handleSwitchMode(item)}
+                        title={
+                          item.isCohortBundle
+                            ? `Switch all ${item.enrollmentIds.length} courses between Online and On-site`
+                            : 'Switch between Online and On-site'
+                        }
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
                           isOnsite
                             ? 'bg-amber-100 text-amber-900 hover:bg-amber-200'
@@ -429,8 +481,12 @@ export default function EnrollStudentModal({
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={() => handleRemove(enr)}
-                        title="Remove enrollment"
+                        onClick={() => handleRemove(item)}
+                        title={
+                          item.isCohortBundle
+                            ? `Remove entire ${item.label} program enrollment`
+                            : 'Remove enrollment'
+                        }
                         className="p-1 rounded-md text-ink-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                       >
                         <Trash2 size={12} />

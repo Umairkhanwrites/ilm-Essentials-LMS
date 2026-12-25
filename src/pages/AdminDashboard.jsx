@@ -561,26 +561,36 @@ export default function AdminDashboard() {
     return res;
   };
 
-  const handleUpdateEnrollmentMode = async (enrollmentId, nextMode) => {
-    const res = await updateEnrollmentDeliveryModeSupabase(enrollmentId, nextMode);
-    if (res.success) {
+  const handleUpdateEnrollmentMode = async (enrollmentIdOrIds, nextMode) => {
+    const ids = Array.isArray(enrollmentIdOrIds) ? enrollmentIdOrIds.filter(Boolean) : [enrollmentIdOrIds].filter(Boolean);
+    if (ids.length === 0) return { success: false };
+    const results = await Promise.all(
+      ids.map((eid) => updateEnrollmentDeliveryModeSupabase(eid, nextMode))
+    );
+    const anySuccess = results.some((r) => r?.success);
+    if (anySuccess) {
       await Promise.all([
         refetchSbStudents ? refetchSbStudents() : Promise.resolve(),
         refetchSbCourses ? refetchSbCourses() : Promise.resolve(),
       ]);
     }
-    return res;
+    return { success: anySuccess };
   };
 
-  const handleRemoveStudentEnrollment = async (enrollmentId) => {
-    const res = await removeEnrollmentSupabase(enrollmentId);
-    if (res.success) {
+  const handleRemoveStudentEnrollment = async (enrollmentIdOrIds) => {
+    const ids = Array.isArray(enrollmentIdOrIds) ? enrollmentIdOrIds.filter(Boolean) : [enrollmentIdOrIds].filter(Boolean);
+    if (ids.length === 0) return { success: false };
+    const results = await Promise.all(
+      ids.map((eid) => removeEnrollmentSupabase(eid))
+    );
+    const anySuccess = results.some((r) => r?.success);
+    if (anySuccess) {
       await Promise.all([
         refetchSbStudents ? refetchSbStudents() : Promise.resolve(),
         refetchSbCourses ? refetchSbCourses() : Promise.resolve(),
       ]);
     }
-    return res;
+    return { success: anySuccess };
   };
 
   // Student Account Modal State & Handlers (Identity-Only)
