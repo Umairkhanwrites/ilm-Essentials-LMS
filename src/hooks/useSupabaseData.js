@@ -1073,9 +1073,36 @@ export async function saveAttendanceSessionSupabase({
       delivery_mode: deliveryMode,
     };
 
-    // If updating an existing session that already has a UUID
+    // If updating an existing session that already has a UUID, reuse it.
+    // Otherwise check if a session already exists for this course+lesson (or course+date+topic)
+    // so repeated saves update the existing record instead of creating duplicates.
     if (id && UUID_REGEX.test(id)) {
       sessionPayload.id = id;
+    } else if (effectiveLessonId) {
+      const { data: existingSess } = await supabase
+        .from('attendance_sessions')
+        .select('id')
+        .eq('course_id', courseId)
+        .eq('lesson_id', effectiveLessonId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (existingSess?.id) {
+        sessionPayload.id = existingSess.id;
+      }
+    } else {
+      const { data: existingSess } = await supabase
+        .from('attendance_sessions')
+        .select('id')
+        .eq('course_id', courseId)
+        .eq('session_date', finalDate)
+        .eq('topic', sessionPayload.topic)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (existingSess?.id) {
+        sessionPayload.id = existingSess.id;
+      }
     }
 
     const { data: sessionData, error: sessErr } = await supabase
