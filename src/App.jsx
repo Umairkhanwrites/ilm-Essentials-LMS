@@ -25,6 +25,7 @@ import AdminDashboard from './pages/AdminDashboard';
 import CreateCourse from './pages/CreateCourse';
 import Login from './pages/Login';
 import AdminLogin from './pages/AdminLogin';
+import ResetPassword from './pages/ResetPassword';
 import Signup from './pages/Signup';
 import NotFound from './pages/NotFound';
 import { SHOW_STUDENT_ACCOUNTS } from './config/featureFlags';
@@ -59,7 +60,8 @@ export default function App() {
           <Route path="/admin/login" element={<AdminLogin />} />
           <Route path="/signup" element={<Signup />} />
           <Route path="/apply" element={<Signup />} />
-          <Route path="/forgot-password" element={<Navigate to="/login" replace />} />
+          <Route path="/forgot-password" element={<Navigate to="/login?forgot=1" replace />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
 
           {/* Protected Student Routes */}
           <Route

@@ -8,13 +8,15 @@
  * - /library
  */
 
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Mail, Lock, Eye, EyeOff, LogIn, Loader2, Info, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Mail, Lock, Eye, EyeOff, LogIn, Loader2, CheckCircle2, ArrowLeft, ShieldAlert, KeyRound } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { supabase, isSupabaseConfigured } from '../../services/supabase';
 
 export default function LoginForm() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { login } = useAuth();
 
   const [formData, setFormData] = useState({
@@ -26,7 +28,71 @@ export default function LoginForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-  const [showForgotNotice, setShowForgotNotice] = useState(false);
+  const [sessionNotice, setSessionNotice] = useState('');
+
+  // Self-service Forgot Password state
+  const [showForgotForm, setShowForgotForm] = useState(() => searchParams.get('forgot') === '1');
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetLoading, setResetLoading] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
+  const [resetError, setResetError] = useState('');
+
+  useEffect(() => {
+    try {
+      const kickedReason = sessionStorage.getItem('ilm_session_kicked_reason');
+      if (kickedReason) {
+        setSessionNotice(kickedReason);
+        sessionStorage.removeItem('ilm_session_kicked_reason');
+      }
+    } catch (_) {}
+  }, []);
+
+  const openForgotForm = () => {
+    setResetEmail(formData.email || '');
+    setResetSent(false);
+    setResetError('');
+    setShowForgotForm(true);
+  };
+
+  const closeForgotForm = () => {
+    setShowForgotForm(false);
+    setResetSent(false);
+    setResetError('');
+    if (searchParams.get('forgot')) {
+      searchParams.delete('forgot');
+      setSearchParams(searchParams, { replace: true });
+    }
+  };
+
+  const handleSendResetLink = async (e) => {
+    e.preventDefault();
+    setResetError('');
+    const cleanEmail = (resetEmail || '').trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setResetError('Please enter your registered student email address.');
+      return;
+    }
+    if (!isSupabaseConfigured) {
+      setResetError('Password reset service is currently unavailable.');
+      return;
+    }
+
+    setResetLoading(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
+      if (error) {
+        setResetError(error.message || 'Could not send reset email. Please try again in a moment.');
+      } else {
+        setResetSent(true);
+      }
+    } catch (err) {
+      setResetError(err?.message || 'An unexpected error occurred. Please try again.');
+    } finally {
+      setResetLoading(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -47,36 +113,106 @@ export default function LoginForm() {
     }
   };
 
+  if (showForgotForm) {
+    return (
+      <div className="space-y-4">
+        <button
+          type="button"
+          onClick={closeForgotForm}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-500 hover:text-primary-800 transition-colors cursor-pointer"
+        >
+          <ArrowLeft size={14} />
+          <span>Back to Sign In</span>
+        </button>
+
+        {resetSent ? (
+          <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-2">
+            <div className="flex items-center gap-2 font-bold text-xs">
+              <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+              <span>Password Reset Link Sent</span>
+            </div>
+            <p className="text-xs leading-relaxed text-emerald-800">
+              If an account exists for <span className="font-semibold">{resetEmail}</span>, we have emailed a secure one-time link from{' '}
+              <span className="font-semibold">admin@ilmessentials.pk</span>. Please check your inbox and spam folder.
+            </p>
+            <button
+              type="button"
+              onClick={closeForgotForm}
+              className="mt-2 inline-flex items-center gap-1.5 text-xs font-bold text-primary-900 underline hover:text-primary-700 cursor-pointer"
+            >
+              Return to Sign In
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleSendResetLink} className="space-y-4" noValidate>
+            <div className="space-y-1">
+              <h3 className="font-heading font-bold text-sm text-ink-900">Reset Your Password</h3>
+              <p className="text-xs text-ink-500 leading-relaxed">
+                Enter your registered student email and we will send you a secure one-time link to set a new password.
+              </p>
+            </div>
+
+            {resetError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
+                {resetError}
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="reset-email" className="block text-xs font-semibold text-ink-700 mb-1.5">
+                Student Email
+              </label>
+              <div className="relative">
+                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-400" />
+                <input
+                  id="reset-email"
+                  type="email"
+                  required
+                  value={resetEmail}
+                  onChange={(e) => setResetEmail(e.target.value)}
+                  placeholder=""
+                  className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-sand-200 bg-white text-ink-900 placeholder:text-ink-400 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={resetLoading}
+              className="w-full py-3 px-6 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 bg-primary-900 hover:bg-primary-800 active:bg-primary-950 text-white transition-all shadow-sm cursor-pointer disabled:opacity-70"
+            >
+              {resetLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Sending reset link...
+                </>
+              ) : (
+                <>
+                  <KeyRound className="w-4 h-4" />
+                  Send Password Reset Link
+                </>
+              )}
+            </button>
+          </form>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
+      {/* ── Single-Device Kick Notice ── */}
+      {sessionNotice && (
+        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium flex items-start gap-2">
+          <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <p className="leading-snug">{sessionNotice}</p>
+        </div>
+      )}
+
       {/* ── Error Banner ── */}
       {errorMessage && (
         <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
           {errorMessage}
-        </div>
-      )}
-
-      {/* ── Forgot Password Notice ── */}
-      {showForgotNotice && (
-        <div className="p-3 rounded-xl bg-amber-50/90 border border-amber-200/80 text-amber-900 text-xs flex items-center justify-between gap-2.5 animate-fade-in shadow-xs">
-          <div className="flex items-center gap-2">
-            <Info className="w-4 h-4 text-amber-600 shrink-0" />
-            <p className="leading-snug">
-              Please contact your class administrator or email{' '}
-              <a href="mailto:contact@ilmessentials.pk" className="font-semibold underline hover:text-amber-950">
-                contact@ilmessentials.pk
-              </a>{' '}
-              to reset your password.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowForgotNotice(false)}
-            className="text-amber-500 hover:text-amber-800 p-1 rounded-md hover:bg-amber-100/60 transition-colors cursor-pointer shrink-0"
-            aria-label="Close"
-          >
-            <X size={14} />
-          </button>
         </div>
       )}
 
@@ -107,7 +243,7 @@ export default function LoginForm() {
             </label>
             <button
               type="button"
-              onClick={() => setShowForgotNotice(true)}
+              onClick={openForgotForm}
               className="text-xs text-primary-700 hover:text-primary-900 font-medium cursor-pointer"
             >
               Forgot password?

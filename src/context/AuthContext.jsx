@@ -17,7 +17,32 @@ const AuthContext = createContext(null);
 
 const STORAGE_KEY_USER = 'ilm_lms_user';
 const STORAGE_KEY_SESSION_META = 'ilm_lms_session_meta';
+const STORAGE_KEY_DEVICE_SESSION = 'ilm_lms_device_session_id';
+const SESSION_KICKED_KEY = 'ilm_session_kicked_reason';
 const SESSION_DURATION_MS = 12 * 60 * 60 * 1000; // 12 hours silent auto-logout window
+
+function generateDeviceSessionId() {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+  } catch (_) {}
+  return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+}
+
+function readDeviceSessionId() {
+  try {
+    return localStorage.getItem(STORAGE_KEY_DEVICE_SESSION) || '';
+  } catch (_) {
+    return '';
+  }
+}
+
+function writeDeviceSessionId(token) {
+  try {
+    if (token) localStorage.setItem(STORAGE_KEY_DEVICE_SESSION, token);
+  } catch (_) {}
+}
 
 function readSessionMeta() {
   try {
@@ -41,6 +66,7 @@ function clearStoredAuth() {
   try {
     localStorage.removeItem(STORAGE_KEY_USER);
     localStorage.removeItem(STORAGE_KEY_SESSION_META);
+    localStorage.removeItem(STORAGE_KEY_DEVICE_SESSION);
   } catch (_) {}
 }
 
@@ -95,11 +121,24 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     try {
       if (isSupabaseConfigured) {
-        await supabase.auth.signOut();
+        await supabase.auth.signOut({ scope: 'local' });
       }
     } catch (e) {
       console.warn('Supabase signout note:', e);
     }
+    clearStoredAuth();
+    setUser(null);
+  }, []);
+
+  const forceLocalSignOut = useCallback(async (reason) => {
+    try {
+      if (reason) sessionStorage.setItem(SESSION_KICKED_KEY, reason);
+    } catch (_) {}
+    try {
+      if (isSupabaseConfigured) {
+        await supabase.auth.signOut({ scope: 'local' });
+      }
+    } catch (_) {}
     clearStoredAuth();
     setUser(null);
   }, []);
@@ -144,6 +183,28 @@ export function AuthProvider({ children }) {
           .maybeSingle();
 
         const verifiedUser = buildAuthenticatedUser(session.user, profile, meta);
+
+        // Single-device enforcement for student accounts
+        if (verifiedUser.role === 'student') {
+          const dbActiveSession = profile?.active_session_id || '';
+          const localDeviceSession = readDeviceSessionId();
+
+          if (dbActiveSession && dbActiveSession !== localDeviceSession) {
+            await forceLocalSignOut(
+              'You were signed out because your account was logged in from another device or browser.'
+            );
+            if (isMounted) setAuthLoading(false);
+            return;
+          }
+
+          // Smooth migration for already-logged-in students before this feature existed
+          if (!dbActiveSession) {
+            const token = localDeviceSession || generateDeviceSessionId();
+            writeDeviceSessionId(token);
+            supabase.rpc('set_my_active_session', { p_session_id: token }).catch(() => {});
+          }
+        }
+
         writeSessionMeta(meta);
         try {
           localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(verifiedUser));
@@ -183,18 +244,38 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
-  // Active session monitor: silently logs out after 12 hours
+  // Active session monitor: enforces 12-hour expiry + 1 active device per student account
   useEffect(() => {
     if (!user) return;
 
-    const checkSession = () => {
+    let checking = false;
+
+    const checkSession = async () => {
       if (user.sessionExpiresAt && Date.now() >= user.sessionExpiresAt) {
         logout();
+        return;
+      }
+
+      if (user.role === 'student' && isSupabaseConfigured && !checking) {
+        checking = true;
+        try {
+          const localToken = readDeviceSessionId();
+          const { data: activeId, error } = await supabase.rpc('get_my_active_session');
+          if (!error && activeId && activeId !== localToken) {
+            await forceLocalSignOut(
+              'You were signed out because your account was logged in from another device or browser.'
+            );
+          }
+        } catch (_) {
+          // Ignore transient network errors
+        } finally {
+          checking = false;
+        }
       }
     };
 
     checkSession();
-    const interval = setInterval(checkSession, 30000);
+    const interval = setInterval(checkSession, 25000);
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
@@ -210,7 +291,7 @@ export function AuthProvider({ children }) {
       window.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', checkSession);
     };
-  }, [user, logout]);
+  }, [user, logout, forceLocalSignOut]);
 
   /**
    * Authenticate against Supabase Auth and enforce strict portal role separation.
@@ -285,6 +366,16 @@ export function AuthProvider({ children }) {
         sessionExpiresAt: now + SESSION_DURATION_MS,
       };
       writeSessionMeta(sessionMeta);
+
+      // Single-session protection for students: register this device and revoke other sessions
+      if (detectedRole === 'student') {
+        const deviceSessionId = generateDeviceSessionId();
+        writeDeviceSessionId(deviceSessionId);
+        try {
+          await supabase.rpc('set_my_active_session', { p_session_id: deviceSessionId });
+        } catch (_) {}
+        supabase.auth.signOut({ scope: 'others' }).catch(() => {});
+      }
 
       const authenticatedUser = buildAuthenticatedUser(sbUser, profile, sessionMeta);
       try {
