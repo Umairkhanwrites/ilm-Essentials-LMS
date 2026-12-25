@@ -85,6 +85,7 @@ import {
   Star,
   UploadCloud,
   ClipboardCheck,
+  Award,
   History,
   UserCog,
 } from 'lucide-react';
@@ -105,6 +106,7 @@ import PaginationBar from '../components/admin/PaginationBar';
 import AdminHistoryTab from '../components/admin/AdminHistoryTab';
 import AdminTeamTab from '../components/admin/AdminTeamTab';
 import AdminCommunicationsTab from '../components/admin/AdminCommunicationsTab';
+import AdminExamResultsTab from '../components/admin/AdminExamResultsTab';
 import FacultyPortalAccessModal from '../components/admin/FacultyPortalAccessModal';
 import { sendLmsEmail } from '../services/messageTemplates';
 import { resolveTimezoneFromLocation } from '../utils/timezoneResolver';
@@ -3377,6 +3379,7 @@ export default function AdminDashboard() {
                         attentionCount: pendingAttendanceCount,
                         attentionTitle: `${pendingAttendanceCount} lesson(s) pending attendance`,
                       },
+                      { id: 'exam_results', label: 'Exam Results', icon: Award },
                       {
                         id: 'fees',
                         label: 'Accounts',
@@ -8491,6 +8494,11 @@ export default function AdminDashboard() {
                 })()}
               </div>
             </div>
+          )}
+
+          {/* Tab: Exam & Quiz Results */}
+          {activeTab === 'exam_results' && isTabAllowed('exam_results') && (
+            <AdminExamResultsTab courses={courses} pathways={pathways} />
           )}
 
           {/* Tab: Communications & Templates (Emails + Student Notifications) */}

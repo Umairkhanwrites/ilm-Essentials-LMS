@@ -29,6 +29,7 @@ const ADMIN_TABS_CATALOG = [
   { id: 'students', label: 'Students', group: 'Operations' },
   { id: 'access', label: 'Lecture Access', group: 'Operations' },
   { id: 'attendance', label: 'Attendance', group: 'Operations' },
+  { id: 'exam_results', label: 'Exam Results', group: 'Academics' },
   { id: 'fees', label: 'Accounts', group: 'Finance' },
   { id: 'schedules', label: 'Schedule', group: 'Operations' },
   { id: 'instructors', label: 'Faculty', group: 'Operations' },

@@ -32,6 +32,9 @@ import {
   EyeOff,
   File,
   Paperclip,
+  Award,
+  Download,
+  Clock,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../services/supabase';
@@ -62,9 +65,15 @@ export default function FacultyDashboard() {
 
   const [courses, setCourses] = useState([]);
   const [selectedCourseId, setSelectedCourseId] = useState('');
-  const [activeTab, setActiveTab] = useState('quizzes'); // 'quizzes' | 'reading' | 'resources'
+  const [activeTab, setActiveTab] = useState('quizzes'); // 'quizzes' | 'reading' | 'resources' | 'results'
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState(null);
+
+  // Exam results tab state
+  const [examResults, setExamResults] = useState([]);
+  const [loadingResults, setLoadingResults] = useState(false);
+  const [resultsTypeFilter, setResultsTypeFilter] = useState('all'); // 'all' | 'quiz' | 'midterm' | 'final'
+  const [resultsLessonFilter, setResultsLessonFilter] = useState('all');
 
   // First-login password setup state
   const [newPass, setNewPass] = useState('');
@@ -73,11 +82,15 @@ export default function FacultyDashboard() {
   const [savingPass, setSavingPass] = useState(false);
   const [passError, setPassError] = useState('');
 
-  // Quiz builder state (creates a dedicated Quiz lesson placed at the exact chosen position)
+  // Quiz / Midterm / Final Exam builder state
   const [quizFormOpen, setQuizFormOpen] = useState(false);
   const [editingQuizId, setEditingQuizId] = useState(null);
   const [editingQuizLessonId, setEditingQuizLessonId] = useState(null);
   const [quizTitle, setQuizTitle] = useState('');
+  const [quizAssessmentType, setQuizAssessmentType] = useState('quiz'); // 'quiz' | 'midterm' | 'final'
+  const [quizMaxAttempts, setQuizMaxAttempts] = useState(''); // '' = unlimited, or '1', '2', '3'...
+  const [quizTimeLimit, setQuizTimeLimit] = useState(''); // '' = untimed, or minutes
+  const [quizExamDate, setQuizExamDate] = useState('');
   const [quizModuleId, setQuizModuleId] = useState('');
   const [quizAfterLessonId, setQuizAfterLessonId] = useState('__END__'); // '__START__' | '__END__' | lesson UUID
   const [quizPassingScore, setQuizPassingScore] = useState(70);
@@ -142,6 +155,10 @@ export default function FacultyDashboard() {
                 id,
                 lesson_id,
                 passing_score_percentage,
+                assessment_type,
+                max_attempts,
+                time_limit_minutes,
+                exam_date,
                 questions:quiz_questions(
                   id,
                   quiz_id,
@@ -216,6 +233,33 @@ export default function FacultyDashboard() {
   useEffect(() => {
     fetchAssignedCourses();
   }, [fetchAssignedCourses]);
+
+  // Fetch exam results for the selected course when Results tab is active
+  const fetchCourseExamResults = useCallback(async () => {
+    if (!selectedCourseId) {
+      setExamResults([]);
+      return;
+    }
+    setLoadingResults(true);
+    try {
+      const { data, error } = await supabase.rpc('get_course_exam_results', {
+        p_course_id: selectedCourseId,
+      });
+      if (error) throw error;
+      setExamResults(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.warn('Exam results load note:', err?.message);
+      setExamResults([]);
+    } finally {
+      setLoadingResults(false);
+    }
+  }, [selectedCourseId]);
+
+  useEffect(() => {
+    if (activeTab === 'results') {
+      fetchCourseExamResults();
+    }
+  }, [activeTab, fetchCourseExamResults]);
 
   const selectedCourse = useMemo(
     () => courses.find((c) => c.id === selectedCourseId) || null,
@@ -333,11 +377,15 @@ export default function FacultyDashboard() {
     return createdLesson;
   };
 
-  // ---- Quiz Handlers ----
+  // ---- Quiz / Exam Handlers ----
   const openNewQuizForm = () => {
     setEditingQuizId(null);
     setEditingQuizLessonId(null);
     setQuizTitle('');
+    setQuizAssessmentType('quiz');
+    setQuizMaxAttempts('');
+    setQuizTimeLimit('');
+    setQuizExamDate('');
     setQuizModuleId(selectedCourse?.modules?.[0]?.id || '');
     setQuizAfterLessonId('__END__');
     setQuizPassingScore(70);
@@ -357,6 +405,10 @@ export default function FacultyDashboard() {
     setEditingQuizId(quiz.id);
     setEditingQuizLessonId(quiz.lesson_id);
     setQuizTitle(les?.title || '');
+    setQuizAssessmentType(quiz.assessment_type || 'quiz');
+    setQuizMaxAttempts(quiz.max_attempts ? String(quiz.max_attempts) : '');
+    setQuizTimeLimit(quiz.time_limit_minutes ? String(quiz.time_limit_minutes) : '');
+    setQuizExamDate(quiz.exam_date ? String(quiz.exam_date).slice(0, 10) : '');
     setQuizModuleId(les?.module_id || selectedCourse?.modules?.[0]?.id || '');
     setQuizAfterLessonId(prevLessonId);
     setQuizPassingScore(quiz.passing_score_percentage || 70);
@@ -443,22 +495,32 @@ export default function FacultyDashboard() {
           )
         );
 
+        const parsedAttempts = quizMaxAttempts && Number(quizMaxAttempts) > 0 ? Math.round(Number(quizMaxAttempts)) : null;
+        const parsedTimeLimit = quizTimeLimit && Number(quizTimeLimit) > 0 ? Math.round(Number(quizTimeLimit)) : null;
+
         const { error: updErr } = await supabase
           .from('lesson_quizzes')
           .update({
             passing_score_percentage: Number(quizPassingScore) || 70,
+            assessment_type: quizAssessmentType || 'quiz',
+            max_attempts: parsedAttempts,
+            time_limit_minutes: parsedTimeLimit,
+            exam_date: quizExamDate || null,
           })
           .eq('id', quizId);
         if (updErr) throw updErr;
 
         await supabase.from('quiz_questions').delete().eq('quiz_id', quizId);
       } else {
-        // Create a dedicated Quiz Lesson placed right after the chosen lesson in the series
+        const parsedAttempts = quizMaxAttempts && Number(quizMaxAttempts) > 0 ? Math.round(Number(quizMaxAttempts)) : null;
+        const parsedTimeLimit = quizTimeLimit && Number(quizTimeLimit) > 0 ? Math.round(Number(quizTimeLimit)) : null;
+
+        // Create a dedicated Quiz / Exam Lesson placed right after the chosen lesson in the series
         const createdLesson = await insertPositionedLesson({
           moduleId: targetModuleId,
           afterLessonId: quizAfterLessonId,
           title: quizTitle.trim(),
-          durationMinutes: Math.max(5, validQuestions.length * 2),
+          durationMinutes: parsedTimeLimit || Math.max(5, validQuestions.length * 2),
         });
         targetLessonId = createdLesson.id;
 
@@ -467,6 +529,10 @@ export default function FacultyDashboard() {
           .insert({
             lesson_id: targetLessonId,
             passing_score_percentage: Number(quizPassingScore) || 70,
+            assessment_type: quizAssessmentType || 'quiz',
+            max_attempts: parsedAttempts,
+            time_limit_minutes: parsedTimeLimit,
+            exam_date: quizExamDate || null,
           })
           .select()
           .single();
@@ -868,11 +934,12 @@ export default function FacultyDashboard() {
                   </p>
                 </div>
 
-                <div className="inline-flex bg-sand-100 p-1 rounded-xl border border-sand-200 self-start">
+                <div className="inline-flex flex-wrap bg-sand-100 p-1 rounded-xl border border-sand-200 self-start">
                   {[
-                    { id: 'quizzes', label: 'Quizzes', icon: HelpCircle, count: existingQuizzes.length },
+                    { id: 'quizzes', label: 'Quizzes & Exams', icon: HelpCircle, count: existingQuizzes.length },
                     { id: 'reading', label: 'Reading & Handouts', icon: FileText, count: lessonHandouts.length },
                     { id: 'resources', label: 'Course Resources', icon: FolderOpen, count: courseResources.length },
+                    { id: 'results', label: 'Exam Results', icon: Award, count: null },
                   ].map((tab) => {
                     const Icon = tab.icon;
                     const active = activeTab === tab.id;
@@ -889,9 +956,11 @@ export default function FacultyDashboard() {
                       >
                         <Icon size={13} />
                         <span>{tab.label}</span>
-                        <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-sand-100 text-ink-600">
-                          {tab.count}
-                        </span>
+                        {tab.count !== null && (
+                          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-sand-100 text-ink-600">
+                            {tab.count}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -902,7 +971,7 @@ export default function FacultyDashboard() {
               {activeTab === 'quizzes' && (
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-bold text-ink-900">Lesson Quizzes</h2>
+                    <h2 className="text-sm font-bold text-ink-900">Quizzes, Midterms &amp; Final Exams</h2>
                     {!quizFormOpen && (
                       <button
                         type="button"
@@ -910,7 +979,7 @@ export default function FacultyDashboard() {
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold cursor-pointer"
                       >
                         <Plus size={14} />
-                        <span>Add Quiz</span>
+                        <span>Add Quiz / Exam</span>
                       </button>
                     )}
                   </div>
@@ -919,7 +988,7 @@ export default function FacultyDashboard() {
                     <form onSubmit={handleSaveQuiz} className="p-4 rounded-xl bg-sand-50 border border-sand-200 space-y-4">
                       <div className="flex items-center justify-between">
                         <h3 className="text-xs font-bold text-ink-900">
-                          {editingQuizId ? 'Edit Quiz' : 'Create New Quiz'}
+                          {editingQuizId ? 'Edit Assessment' : 'Create New Quiz / Exam'}
                         </h3>
                         <button
                           type="button"
@@ -932,12 +1001,62 @@ export default function FacultyDashboard() {
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div className="sm:col-span-2">
-                          <label className="block text-xs font-semibold text-ink-700 mb-1">Quiz Title</label>
+                          <label className="block text-xs font-semibold text-ink-700 mb-1">Title</label>
                           <input
                             type="text"
                             required
                             value={quizTitle}
                             onChange={(e) => setQuizTitle(e.target.value)}
+                            className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-ink-700 mb-1">Assessment Type</label>
+                          <select
+                            value={quizAssessmentType}
+                            onChange={(e) => {
+                              const nextType = e.target.value;
+                              setQuizAssessmentType(nextType);
+                              if ((nextType === 'midterm' || nextType === 'final') && !editingQuizId) {
+                                if (!quizMaxAttempts) setQuizMaxAttempts('1');
+                                if (!quizTimeLimit) setQuizTimeLimit('60');
+                              }
+                            }}
+                            className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white font-semibold"
+                          >
+                            <option value="quiz">Quiz (Answers shown after submit)</option>
+                            <option value="midterm">Midterm Exam (Answers hidden)</option>
+                            <option value="final">Final Exam (Answers hidden)</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-ink-700 mb-1">Allowed Attempts</label>
+                          <select
+                            value={quizMaxAttempts}
+                            onChange={(e) => setQuizMaxAttempts(e.target.value)}
+                            className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
+                          >
+                            <option value="">Unlimited</option>
+                            <option value="1">1 Attempt</option>
+                            <option value="2">2 Attempts</option>
+                            <option value="3">3 Attempts</option>
+                            <option value="5">5 Attempts</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-ink-700 mb-1">
+                            Time Limit (Minutes)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={300}
+                            placeholder="Untimed"
+                            value={quizTimeLimit}
+                            onChange={(e) => setQuizTimeLimit(e.target.value)}
                             className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
                           />
                         </div>
@@ -952,7 +1071,22 @@ export default function FacultyDashboard() {
                             className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
                           />
                         </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-ink-700 mb-1">Exam Date (Optional)</label>
+                          <input
+                            type="date"
+                            value={quizExamDate}
+                            onChange={(e) => setQuizExamDate(e.target.value)}
+                            className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
+                          />
+                        </div>
                       </div>
+
+                      {(quizAssessmentType === 'midterm' || quizAssessmentType === 'final') && (
+                        <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                          <strong>Exam Integrity Mode:</strong> Correct answers will stay hidden from students after submission. Official grades appear automatically in your <strong>Exam Results</strong> tab and the Admin Portal.
+                        </div>
+                      )}
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
@@ -1145,9 +1279,34 @@ export default function FacultyDashboard() {
                           className="p-3.5 rounded-xl border border-sand-200 bg-white flex items-center justify-between gap-3"
                         >
                           <div>
-                            <div className="text-xs font-bold text-ink-900">{q.lessonTitle}</div>
-                            <div className="text-[11px] text-ink-500 mt-0.5">
-                              {q.questions?.length || 0} questions · Passing score: {q.passing_score_percentage || 70}%
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-xs font-bold text-ink-900">{q.lessonTitle}</span>
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${
+                                  q.assessment_type === 'final'
+                                    ? 'bg-red-50 text-red-700 border border-red-200'
+                                    : q.assessment_type === 'midterm'
+                                    ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                    : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                }`}
+                              >
+                                {q.assessment_type === 'final'
+                                  ? 'Final Exam'
+                                  : q.assessment_type === 'midterm'
+                                  ? 'Midterm Exam'
+                                  : 'Quiz'}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-ink-500 mt-0.5 flex items-center gap-2 flex-wrap">
+                              <span>{q.questions?.length || 0} questions</span>
+                              <span>· Passing: {q.passing_score_percentage || 70}%</span>
+                              <span>· {q.max_attempts ? `${q.max_attempts} attempt${q.max_attempts > 1 ? 's' : ''}` : 'Unlimited attempts'}</span>
+                              {q.time_limit_minutes && (
+                                <span className="inline-flex items-center gap-0.5">
+                                  · <Clock size={10} /> {q.time_limit_minutes} min
+                                </span>
+                              )}
+                              {q.exam_date && <span>· Date: {String(q.exam_date).slice(0, 10)}</span>}
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5">
@@ -1455,6 +1614,203 @@ export default function FacultyDashboard() {
                   )}
                 </div>
               )}
+
+              {/* TAB 4: EXAM & QUIZ RESULTS */}
+              {activeTab === 'results' && (() => {
+                const filteredRes = examResults.filter((r) => {
+                  if (resultsTypeFilter !== 'all' && (r.assessment_type || 'quiz') !== resultsTypeFilter) {
+                    return false;
+                  }
+                  if (resultsLessonFilter !== 'all' && r.lesson_id !== resultsLessonFilter) {
+                    return false;
+                  }
+                  return true;
+                });
+
+                const avgScore =
+                  filteredRes.length > 0
+                    ? Math.round(
+                        filteredRes.reduce((acc, r) => acc + (Number(r.score_percentage) || 0), 0) /
+                          filteredRes.length
+                      )
+                    : 0;
+                const passRate =
+                  filteredRes.length > 0
+                    ? Math.round(
+                        (filteredRes.filter((r) => r.passed).length / filteredRes.length) * 100
+                      )
+                    : 0;
+
+                const uniqueAssessments = Array.from(
+                  new Map(examResults.map((r) => [r.lesson_id, r.lesson_title])).entries()
+                );
+
+                const exportCsv = () => {
+                  const headers = [
+                    'Student Name',
+                    'Roll Number',
+                    'Email',
+                    'Assessment',
+                    'Type',
+                    'Correct',
+                    'Total',
+                    'Score %',
+                    'Status',
+                    'Submitted At',
+                  ];
+                  const rows = filteredRes.map((r) => [
+                    `"${String(r.student_name || '').replace(/"/g, '""')}"`,
+                    `"${String(r.roll_number || '').replace(/"/g, '""')}"`,
+                    `"${String(r.student_email || '').replace(/"/g, '""')}"`,
+                    `"${String(r.lesson_title || '').replace(/"/g, '""')}"`,
+                    r.assessment_type || 'quiz',
+                    r.correct_count,
+                    r.total_questions,
+                    `${r.score_percentage}%`,
+                    r.passed ? 'Passed' : 'Failed',
+                    r.created_at ? new Date(r.created_at).toLocaleString() : '',
+                  ]);
+                  const csv = [headers.join(','), ...rows.map((row) => row.join(','))].join('\n');
+                  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `${(selectedCourse?.title || 'course').replace(/[^a-z0-9]+/gi, '_')}_exam_results.csv`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                };
+
+                return (
+                  <div className="space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <select
+                          value={resultsTypeFilter}
+                          onChange={(e) => setResultsTypeFilter(e.target.value)}
+                          className="px-3 py-1.5 text-xs border border-sand-300 rounded-xl bg-white font-semibold"
+                        >
+                          <option value="all">All Types</option>
+                          <option value="quiz">Quizzes</option>
+                          <option value="midterm">Midterm Exams</option>
+                          <option value="final">Final Exams</option>
+                        </select>
+                        <select
+                          value={resultsLessonFilter}
+                          onChange={(e) => setResultsLessonFilter(e.target.value)}
+                          className="px-3 py-1.5 text-xs border border-sand-300 rounded-xl bg-white font-semibold"
+                        >
+                          <option value="all">All Assessments</option>
+                          {uniqueAssessments.map(([lid, ltitle]) => (
+                            <option key={lid} value={lid}>
+                              {ltitle}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={filteredRes.length === 0}
+                        onClick={exportCsv}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold cursor-pointer disabled:opacity-45 self-start sm:self-auto"
+                      >
+                        <Download size={13} />
+                        <span>Export CSV</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-3">
+                      <div className="p-3 rounded-xl bg-sand-50 border border-sand-200">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-ink-500">Submissions</div>
+                        <div className="text-lg font-extrabold text-ink-900 mt-0.5">{filteredRes.length}</div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-sand-50 border border-sand-200">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-ink-500">Average Score</div>
+                        <div className="text-lg font-extrabold text-primary-900 mt-0.5">{avgScore}%</div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-sand-50 border border-sand-200">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-ink-500">Pass Rate</div>
+                        <div className="text-lg font-extrabold text-emerald-700 mt-0.5">{passRate}%</div>
+                      </div>
+                    </div>
+
+                    {loadingResults ? (
+                      <div className="py-10 flex items-center justify-center gap-2 text-xs text-ink-500">
+                        <Loader2 size={15} className="animate-spin text-primary-700" />
+                        <span>Loading exam results...</span>
+                      </div>
+                    ) : filteredRes.length === 0 ? (
+                      <div className="p-8 rounded-xl border border-dashed border-sand-300 text-center text-xs text-ink-500">
+                        No student quiz or exam submissions recorded for this filter yet.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto rounded-xl border border-sand-200">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-sand-100/70 text-[11px] font-bold uppercase tracking-wider text-ink-600 border-b border-sand-200">
+                            <tr>
+                              <th className="py-2.5 px-3">Student</th>
+                              <th className="py-2.5 px-3">Assessment</th>
+                              <th className="py-2.5 px-3">Type</th>
+                              <th className="py-2.5 px-3">Score</th>
+                              <th className="py-2.5 px-3">Status</th>
+                              <th className="py-2.5 px-3">Submitted</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-sand-100">
+                            {filteredRes.map((r) => (
+                              <tr key={r.attempt_id} className="hover:bg-sand-50/70">
+                                <td className="py-2.5 px-3">
+                                  <div className="font-bold text-ink-900">{r.student_name}</div>
+                                  <div className="text-[10px] text-ink-500">
+                                    {r.roll_number ? `${r.roll_number} · ` : ''}{r.student_email}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3 font-semibold text-ink-800">{r.lesson_title}</td>
+                                <td className="py-2.5 px-3">
+                                  <span
+                                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${
+                                      r.assessment_type === 'final'
+                                        ? 'bg-red-50 text-red-700 border border-red-200'
+                                        : r.assessment_type === 'midterm'
+                                        ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                        : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                    }`}
+                                  >
+                                    {r.assessment_type === 'final'
+                                      ? 'Final'
+                                      : r.assessment_type === 'midterm'
+                                      ? 'Midterm'
+                                      : 'Quiz'}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 font-bold text-ink-900">
+                                  {r.score_percentage}%{' '}
+                                  <span className="font-normal text-ink-500">
+                                    ({r.correct_count}/{r.total_questions})
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <span
+                                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                      r.passed
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : 'bg-red-100 text-red-700'
+                                    }`}
+                                  >
+                                    {r.passed ? 'Passed' : 'Needs Review'}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 text-ink-500 whitespace-nowrap">
+                                  {r.created_at ? new Date(r.created_at).toLocaleString() : '—'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </section>
           </div>
         )}
