@@ -73,10 +73,13 @@ export default function FacultyDashboard() {
   const [savingPass, setSavingPass] = useState(false);
   const [passError, setPassError] = useState('');
 
-  // Quiz builder state
+  // Quiz builder state (creates a dedicated Quiz lesson placed at the exact chosen position)
   const [quizFormOpen, setQuizFormOpen] = useState(false);
   const [editingQuizId, setEditingQuizId] = useState(null);
-  const [quizLessonId, setQuizLessonId] = useState('');
+  const [editingQuizLessonId, setEditingQuizLessonId] = useState(null);
+  const [quizTitle, setQuizTitle] = useState('');
+  const [quizModuleId, setQuizModuleId] = useState('');
+  const [quizAfterLessonId, setQuizAfterLessonId] = useState('__END__'); // '__START__' | '__END__' | lesson UUID
   const [quizPassingScore, setQuizPassingScore] = useState(70);
   const [quizQuestions, setQuizQuestions] = useState([EMPTY_QUESTION()]);
   const [savingQuiz, setSavingQuiz] = useState(false);
@@ -84,6 +87,7 @@ export default function FacultyDashboard() {
   // Reading material lesson form state
   const [readingFormOpen, setReadingFormOpen] = useState(false);
   const [readingModuleId, setReadingModuleId] = useState('');
+  const [readingAfterLessonId, setReadingAfterLessonId] = useState('__END__');
   const [readingTitle, setReadingTitle] = useState('');
   const [readingNotes, setReadingNotes] = useState('');
   const [readingFile, setReadingFile] = useState(null);
@@ -280,18 +284,81 @@ export default function FacultyDashboard() {
     }
   };
 
+  // Helper: Insert a new lesson at a specific position inside a module and re-sequence display_order cleanly
+  const insertPositionedLesson = async ({
+    moduleId,
+    afterLessonId,
+    title,
+    durationMinutes = 15,
+    readingNotesText = null,
+  }) => {
+    const modObj = selectedCourse?.modules?.find((m) => m.id === moduleId);
+    const existingLessons = [...(modObj?.lessons || [])].sort(
+      (a, b) => (a.display_order || 0) - (b.display_order || 0)
+    );
+
+    let insertIndex = existingLessons.length;
+    if (afterLessonId === '__START__') {
+      insertIndex = 0;
+    } else if (afterLessonId && afterLessonId !== '__END__') {
+      const idx = existingLessons.findIndex((l) => l.id === afterLessonId);
+      if (idx >= 0) insertIndex = idx + 1;
+    }
+
+    const { data: createdLesson, error: lesErr } = await supabase
+      .from('lessons')
+      .insert({
+        module_id: moduleId,
+        title: title.trim(),
+        display_order: insertIndex + 1,
+        duration_minutes: durationMinutes,
+        reading_notes: readingNotesText,
+      })
+      .select()
+      .single();
+    if (lesErr) throw lesErr;
+
+    // Re-sequence all lessons in this module cleanly (1..N)
+    const reordered = [
+      ...existingLessons.slice(0, insertIndex),
+      createdLesson,
+      ...existingLessons.slice(insertIndex),
+    ];
+    await Promise.all(
+      reordered.map((l, i) =>
+        supabase.from('lessons').update({ display_order: i + 1 }).eq('id', l.id)
+      )
+    );
+
+    return createdLesson;
+  };
+
   // ---- Quiz Handlers ----
   const openNewQuizForm = () => {
     setEditingQuizId(null);
-    setQuizLessonId(allLessons[0]?.id || '');
+    setEditingQuizLessonId(null);
+    setQuizTitle('');
+    setQuizModuleId(selectedCourse?.modules?.[0]?.id || '');
+    setQuizAfterLessonId('__END__');
     setQuizPassingScore(70);
     setQuizQuestions([EMPTY_QUESTION()]);
     setQuizFormOpen(true);
   };
 
   const openEditQuizForm = (quiz) => {
+    const les = allLessons.find((l) => l.id === quiz.lesson_id);
+    const mod = selectedCourse?.modules?.find((m) => m.id === les?.module_id);
+    const siblings = [...(mod?.lessons || [])].sort(
+      (a, b) => (a.display_order || 0) - (b.display_order || 0)
+    );
+    const idx = siblings.findIndex((l) => l.id === quiz.lesson_id);
+    const prevLessonId = idx > 0 ? siblings[idx - 1].id : '__START__';
+
     setEditingQuizId(quiz.id);
-    setQuizLessonId(quiz.lesson_id);
+    setEditingQuizLessonId(quiz.lesson_id);
+    setQuizTitle(les?.title || '');
+    setQuizModuleId(les?.module_id || selectedCourse?.modules?.[0]?.id || '');
+    setQuizAfterLessonId(prevLessonId);
     setQuizPassingScore(quiz.passing_score_percentage || 70);
     const mappedQs = (quiz.questions || []).map((q) => ({
       question_text: q.question_text || '',
@@ -307,10 +374,12 @@ export default function FacultyDashboard() {
 
   const handleSaveQuiz = async (e) => {
     e.preventDefault();
-    if (!quizLessonId) {
-      showToast('Please select a lesson to attach this quiz to.', 'error');
+    if (!selectedCourse) return;
+    if (!quizTitle.trim()) {
+      showToast('Please enter a title for this quiz.', 'error');
       return;
     }
+
     const validQuestions = quizQuestions
       .map((q) => ({
         question_text: q.question_text.trim(),
@@ -327,12 +396,56 @@ export default function FacultyDashboard() {
 
     setSavingQuiz(true);
     try {
+      let targetModuleId = quizModuleId || selectedCourse.modules?.[0]?.id;
+      if (!targetModuleId) {
+        const { data: newMod, error: modErr } = await supabase
+          .from('modules')
+          .insert({
+            course_id: selectedCourse.id,
+            title: 'Module 1: Course Curriculum',
+            display_order: 1,
+          })
+          .select()
+          .single();
+        if (modErr) throw modErr;
+        targetModuleId = newMod.id;
+      }
+
+      let targetLessonId = editingQuizLessonId;
       let quizId = editingQuizId;
-      if (quizId) {
+
+      if (quizId && targetLessonId) {
+        // Update existing quiz lesson title & reposition inside the module
+        await supabase
+          .from('lessons')
+          .update({ title: quizTitle.trim(), module_id: targetModuleId })
+          .eq('id', targetLessonId);
+
+        const modObj = selectedCourse.modules?.find((m) => m.id === targetModuleId);
+        const others = [...(modObj?.lessons || [])]
+          .filter((l) => l.id !== targetLessonId)
+          .sort((a, b) => (a.display_order || 0) - (b.display_order || 0));
+
+        let insertIndex = others.length;
+        if (quizAfterLessonId === '__START__') insertIndex = 0;
+        else if (quizAfterLessonId && quizAfterLessonId !== '__END__') {
+          const idx = others.findIndex((l) => l.id === quizAfterLessonId);
+          if (idx >= 0) insertIndex = idx + 1;
+        }
+        const reorderedIds = [
+          ...others.slice(0, insertIndex).map((l) => l.id),
+          targetLessonId,
+          ...others.slice(insertIndex).map((l) => l.id),
+        ];
+        await Promise.all(
+          reorderedIds.map((lid, i) =>
+            supabase.from('lessons').update({ display_order: i + 1 }).eq('id', lid)
+          )
+        );
+
         const { error: updErr } = await supabase
           .from('lesson_quizzes')
           .update({
-            lesson_id: quizLessonId,
             passing_score_percentage: Number(quizPassingScore) || 70,
           })
           .eq('id', quizId);
@@ -340,43 +453,55 @@ export default function FacultyDashboard() {
 
         await supabase.from('quiz_questions').delete().eq('quiz_id', quizId);
       } else {
-        const { data: created, error: insErr } = await supabase
+        // Create a dedicated Quiz Lesson placed right after the chosen lesson in the series
+        const createdLesson = await insertPositionedLesson({
+          moduleId: targetModuleId,
+          afterLessonId: quizAfterLessonId,
+          title: quizTitle.trim(),
+          durationMinutes: Math.max(5, validQuestions.length * 2),
+        });
+        targetLessonId = createdLesson.id;
+
+        const { data: createdQuiz, error: insErr } = await supabase
           .from('lesson_quizzes')
           .insert({
-            lesson_id: quizLessonId,
+            lesson_id: targetLessonId,
             passing_score_percentage: Number(quizPassingScore) || 70,
           })
           .select()
           .single();
         if (insErr) throw insErr;
-        quizId = created.id;
+        quizId = createdQuiz.id;
       }
 
-      const qRows = validQuestions.map((q, idx) => ({
-        quiz_id: quizId,
-        question_text: q.question_text,
-        options: q.options.filter(Boolean),
-        correct_option_index: Math.min(q.correct_option_index, Math.max(0, q.options.filter(Boolean).length - 1)),
-        explanation: q.explanation,
-        display_order: idx + 1,
-      }));
+      const qRows = validQuestions.map((q, idx) => {
+        const cleanOpts = q.options.filter(Boolean);
+        return {
+          quiz_id: quizId,
+          question_text: q.question_text,
+          options: cleanOpts,
+          correct_option_index: Math.min(q.correct_option_index, Math.max(0, cleanOpts.length - 1)),
+          explanation: q.explanation,
+          display_order: idx + 1,
+        };
+      });
 
       const { error: qErr } = await supabase.from('quiz_questions').insert(qRows);
       if (qErr) throw qErr;
 
-      const targetLesson = allLessons.find((l) => l.id === quizLessonId);
       await logAdminActivity({
         category: 'lessons',
         actionType: editingQuizId ? 'update' : 'create',
         entityType: 'quiz',
         entityId: quizId,
-        summary: `Faculty (${user?.name}) ${editingQuizId ? 'updated' : 'published'} quiz (${qRows.length} questions) for "${targetLesson?.title || 'Lesson'}" in ${selectedCourse?.title}`,
+        summary: `Faculty (${user?.name}) ${editingQuizId ? 'updated' : 'published'} quiz "${quizTitle.trim()}" (${qRows.length} questions) in ${selectedCourse.title}`,
       });
 
       setQuizFormOpen(false);
       setEditingQuizId(null);
+      setEditingQuizLessonId(null);
       await fetchAssignedCourses();
-      showToast(`Quiz ${editingQuizId ? 'updated' : 'published live'} (${qRows.length} questions).`);
+      showToast(`Quiz "${quizTitle.trim()}" ${editingQuizId ? 'updated' : 'published live'} in the course sequence.`);
     } catch (err) {
       showToast(err?.message || 'Failed to save quiz.', 'error');
     } finally {
@@ -385,18 +510,24 @@ export default function FacultyDashboard() {
   };
 
   const handleDeleteQuiz = async (quiz) => {
-    if (!window.confirm(`Delete the quiz for "${quiz.lessonTitle}"?`)) return;
+    if (!window.confirm(`Delete the quiz "${quiz.lessonTitle}"?`)) return;
     try {
       await supabase.from('quiz_questions').delete().eq('quiz_id', quiz.id);
       const { error } = await supabase.from('lesson_quizzes').delete().eq('id', quiz.id);
       if (error) throw error;
+
+      // If this was a standalone Quiz Lesson (no video), remove the quiz lesson from the curriculum sequence too
+      const les = allLessons.find((l) => l.id === quiz.lesson_id);
+      if (les && !les.bunny_video_guid) {
+        await supabase.from('lessons').delete().eq('id', les.id);
+      }
 
       await logAdminActivity({
         category: 'lessons',
         actionType: 'delete',
         entityType: 'quiz',
         entityId: quiz.id,
-        summary: `Faculty (${user?.name}) deleted quiz for "${quiz.lessonTitle}" in ${selectedCourse?.title}`,
+        summary: `Faculty (${user?.name}) deleted quiz "${quiz.lessonTitle}" in ${selectedCourse?.title}`,
       });
 
       await fetchAssignedCourses();
@@ -431,21 +562,13 @@ export default function FacultyDashboard() {
         targetModuleId = newMod.id;
       }
 
-      const modObj = selectedCourse.modules?.find((m) => m.id === targetModuleId);
-      const nextOrder = (modObj?.lessons?.length || 0) + 1;
-
-      const { data: createdLesson, error: lesErr } = await supabase
-        .from('lessons')
-        .insert({
-          module_id: targetModuleId,
-          title: readingTitle.trim(),
-          display_order: nextOrder,
-          duration_minutes: 15,
-          reading_notes: readingNotes.trim() || null,
-        })
-        .select()
-        .single();
-      if (lesErr) throw lesErr;
+      const createdLesson = await insertPositionedLesson({
+        moduleId: targetModuleId,
+        afterLessonId: readingAfterLessonId,
+        title: readingTitle.trim(),
+        durationMinutes: 15,
+        readingNotesText: readingNotes.trim() || null,
+      });
 
       if (readingFile) {
         const up = await uploadLessonHandoutSupabase(readingFile, selectedCourse.id);
@@ -472,9 +595,10 @@ export default function FacultyDashboard() {
       setReadingTitle('');
       setReadingNotes('');
       setReadingFile(null);
+      setReadingAfterLessonId('__END__');
       setReadingFormOpen(false);
       await fetchAssignedCourses();
-      showToast('Reading material published live to enrolled students.');
+      showToast('Reading material published live in the course sequence.');
     } catch (err) {
       showToast(err?.message || 'Failed to publish reading material.', 'error');
     } finally {
@@ -718,7 +842,12 @@ export default function FacultyDashboard() {
                           isActive ? 'text-primary-200' : 'text-ink-400'
                         }`}
                       >
-                        {c.semester || 'Course'} · {lessonCount} {lessonCount === 1 ? 'lesson' : 'lessons'}
+                        {c.semester
+                          ? (typeof c.semester === 'number' || /^\d+$/.test(String(c.semester))
+                              ? `Semester ${c.semester}`
+                              : c.semester)
+                          : 'Course'}{' '}
+                        · {lessonCount} {lessonCount === 1 ? 'lesson' : 'lessons'}
                       </div>
                     </button>
                   );
@@ -752,7 +881,7 @@ export default function FacultyDashboard() {
                         key={tab.id}
                         type="button"
                         onClick={() => setActiveTab(tab.id)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
                           active
                             ? 'bg-white text-primary-900 shadow-2xs font-bold'
                             : 'text-ink-600 hover:text-ink-900'
@@ -778,8 +907,7 @@ export default function FacultyDashboard() {
                       <button
                         type="button"
                         onClick={openNewQuizForm}
-                        disabled={allLessons.length === 0}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold cursor-pointer disabled:opacity-45"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold cursor-pointer"
                       >
                         <Plus size={14} />
                         <span>Add Quiz</span>
@@ -804,20 +932,14 @@ export default function FacultyDashboard() {
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div className="sm:col-span-2">
-                          <label className="block text-xs font-semibold text-ink-700 mb-1">Attach to Lesson</label>
-                          <select
+                          <label className="block text-xs font-semibold text-ink-700 mb-1">Quiz Title</label>
+                          <input
+                            type="text"
                             required
-                            value={quizLessonId}
-                            onChange={(e) => setQuizLessonId(e.target.value)}
+                            value={quizTitle}
+                            onChange={(e) => setQuizTitle(e.target.value)}
                             className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
-                          >
-                            <option value="">Select Lesson</option>
-                            {allLessons.map((l) => (
-                              <option key={l.id} value={l.id}>
-                                {l.moduleTitle} — {l.title}
-                              </option>
-                            ))}
-                          </select>
+                          />
                         </div>
                         <div>
                           <label className="block text-xs font-semibold text-ink-700 mb-1">Passing Score (%)</label>
@@ -829,6 +951,51 @@ export default function FacultyDashboard() {
                             onChange={(e) => setQuizPassingScore(Number(e.target.value))}
                             className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
                           />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-ink-700 mb-1">Module</label>
+                          <select
+                            value={quizModuleId}
+                            onChange={(e) => {
+                              setQuizModuleId(e.target.value);
+                              setQuizAfterLessonId('__END__');
+                            }}
+                            className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
+                          >
+                            {(selectedCourse?.modules || []).map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.title}
+                              </option>
+                            ))}
+                            {(selectedCourse?.modules || []).length === 0 && (
+                              <option value="">Module 1 (Auto-created)</option>
+                            )}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-ink-700 mb-1">
+                            Position in Course Series
+                          </label>
+                          <select
+                            value={quizAfterLessonId}
+                            onChange={(e) => setQuizAfterLessonId(e.target.value)}
+                            className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
+                          >
+                            <option value="__START__">At the start of this module</option>
+                            {(
+                              selectedCourse?.modules?.find((m) => m.id === quizModuleId)?.lessons || []
+                            )
+                              .filter((l) => l.id !== editingQuizLessonId)
+                              .map((l, idx) => (
+                                <option key={l.id} value={l.id}>
+                                  After Lesson {idx + 1}: {l.title}
+                                </option>
+                              ))}
+                            <option value="__END__">At the end of this module</option>
+                          </select>
                         </div>
                       </div>
 
@@ -1053,12 +1220,15 @@ export default function FacultyDashboard() {
                         onSubmit={handleSaveReadingLesson}
                         className="p-4 rounded-xl bg-emerald-50/50 border border-emerald-200 space-y-3"
                       >
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                           <div>
                             <label className="block text-[11px] font-semibold text-ink-700 mb-1">Module</label>
                             <select
                               value={readingModuleId}
-                              onChange={(e) => setReadingModuleId(e.target.value)}
+                              onChange={(e) => {
+                                setReadingModuleId(e.target.value);
+                                setReadingAfterLessonId('__END__');
+                              }}
                               className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
                             >
                               {(selectedCourse?.modules || []).map((m) => (
@@ -1069,6 +1239,26 @@ export default function FacultyDashboard() {
                               {(selectedCourse?.modules || []).length === 0 && (
                                 <option value="">Module 1 (Auto-created)</option>
                               )}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-ink-700 mb-1">
+                              Position in Course Series
+                            </label>
+                            <select
+                              value={readingAfterLessonId}
+                              onChange={(e) => setReadingAfterLessonId(e.target.value)}
+                              className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
+                            >
+                              <option value="__START__">At the start of this module</option>
+                              {(
+                                selectedCourse?.modules?.find((m) => m.id === readingModuleId)?.lessons || []
+                              ).map((l, idx) => (
+                                <option key={l.id} value={l.id}>
+                                  After Lesson {idx + 1}: {l.title}
+                                </option>
+                              ))}
+                              <option value="__END__">At the end of this module</option>
                             </select>
                           </div>
                           <div>
