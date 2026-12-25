@@ -24,6 +24,7 @@ import {
 import { generateTemporaryPassword, saveStudent } from '../../services/courseStorage';
 import { logAdminActivity } from '../../services/activityHistory';
 import { sendLmsEmail } from '../../services/messageTemplates';
+import { resolveTimezoneFromLocation } from '../../utils/timezoneResolver';
 
 const TEMPLATE_HEADERS = [
   'full_name',
@@ -352,7 +353,9 @@ function buildRowsFromMapping(rawHeaders, dataRows, mapping, existingStudentByEm
       gender: normalizeGenderValue(obj.gender),
       city: String(obj.city || '').trim(),
       country: String(obj.country || '').trim(),
-      timezone: String(obj.timezone || '').trim(),
+      timezone:
+        String(obj.timezone || '').trim() ||
+        resolveTimezoneFromLocation(obj.city, obj.country),
       age: parsedAge,
       dateOfBirth: validDob,
       cnic: String(obj.cnic || '').trim(),
@@ -836,7 +839,10 @@ export default function BulkUploadStudentsModal({
                 gender: row.gender || null,
                 city: row.city || null,
                 country: row.country || null,
-                timezone: row.timezone || null,
+                timezone:
+                  row.timezone ||
+                  resolveTimezoneFromLocation(row.city, row.country) ||
+                  null,
                 age: row.age ?? null,
                 date_of_birth: row.dateOfBirth || null,
                 cnic: row.cnic || null,

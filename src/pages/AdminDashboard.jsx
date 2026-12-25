@@ -106,6 +106,7 @@ import AdminHistoryTab from '../components/admin/AdminHistoryTab';
 import AdminTeamTab from '../components/admin/AdminTeamTab';
 import AdminCommunicationsTab from '../components/admin/AdminCommunicationsTab';
 import { sendLmsEmail } from '../services/messageTemplates';
+import { resolveTimezoneFromLocation } from '../utils/timezoneResolver';
 import {
   useSupabaseCourses,
   deleteCourseSupabase,
@@ -585,6 +586,7 @@ export default function AdminDashboard() {
   // Student Account Modal State & Handlers (Identity-Only)
   const [isStudentModalOpen, setIsStudentModalOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState(null);
+  const [timezoneManuallyEdited, setTimezoneManuallyEdited] = useState(false);
   const [showStudentPassword, setShowStudentPassword] = useState(false);
   const [createdCredentialsModal, setCreatedCredentialsModal] = useState(null);
   const [copiedCredentials, setCopiedCredentials] = useState(false);
@@ -612,6 +614,7 @@ export default function AdminDashboard() {
 
   const handleOpenAddStudent = () => {
     setEditingStudent(null);
+    setTimezoneManuallyEdited(false);
     setShowStudentPassword(true);
     setStudentFormData({
       name: '',
@@ -638,6 +641,7 @@ export default function AdminDashboard() {
 
   const handleOpenEditStudent = (student) => {
     setEditingStudent(student);
+    setTimezoneManuallyEdited(Boolean(student.timezone));
     setShowStudentPassword(false);
 
     // Auto-calculate telemetry from real logs
@@ -701,7 +705,10 @@ export default function AdminDashboard() {
       gender: studentFormData.gender || null,
       city: studentFormData.city.trim() || null,
       country: studentFormData.country.trim() || null,
-      timezone: studentFormData.timezone.trim() || null,
+      timezone:
+        studentFormData.timezone.trim() ||
+        resolveTimezoneFromLocation(studentFormData.city, studentFormData.country) ||
+        null,
       age:
         studentFormData.age !== '' && !isNaN(Number(studentFormData.age))
           ? Math.max(1, Math.min(120, Math.round(Number(studentFormData.age))))
@@ -8625,7 +8632,15 @@ export default function AdminDashboard() {
                       <input
                         type="text"
                         value={studentFormData.city}
-                        onChange={(e) => setStudentFormData({ ...studentFormData, city: e.target.value })}
+                        onChange={(e) => {
+                          const nextCity = e.target.value;
+                          const detectedTz = resolveTimezoneFromLocation(nextCity, studentFormData.country);
+                          setStudentFormData((prev) => ({
+                            ...prev,
+                            city: nextCity,
+                            timezone: !timezoneManuallyEdited && detectedTz ? detectedTz : prev.timezone,
+                          }));
+                        }}
                         className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                       />
                     </div>
@@ -8634,16 +8649,35 @@ export default function AdminDashboard() {
                       <input
                         type="text"
                         value={studentFormData.country}
-                        onChange={(e) => setStudentFormData({ ...studentFormData, country: e.target.value })}
+                        onChange={(e) => {
+                          const nextCountry = e.target.value;
+                          const detectedTz = resolveTimezoneFromLocation(studentFormData.city, nextCountry);
+                          setStudentFormData((prev) => ({
+                            ...prev,
+                            country: nextCountry,
+                            timezone: !timezoneManuallyEdited && detectedTz ? detectedTz : prev.timezone,
+                          }));
+                        }}
                         className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                       />
                     </div>
                     <div>
-                      <label className="text-xs font-semibold text-ink-700 block mb-1">Timezone</label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-xs font-semibold text-ink-700 block">Timezone</label>
+                        {!timezoneManuallyEdited && studentFormData.timezone && (
+                          <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-full">
+                            Auto
+                          </span>
+                        )}
+                      </div>
                       <input
                         type="text"
                         value={studentFormData.timezone}
-                        onChange={(e) => setStudentFormData({ ...studentFormData, timezone: e.target.value })}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setTimezoneManuallyEdited(val.trim().length > 0);
+                          setStudentFormData({ ...studentFormData, timezone: val });
+                        }}
                         className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                       />
                     </div>
