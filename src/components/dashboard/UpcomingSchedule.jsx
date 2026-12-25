@@ -275,7 +275,7 @@ export default function UpcomingSchedule() {
         <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
           {primarySession.isOnline && (hasLiveToday || primaryIsLiveNow) && (
             <a
-              href={primarySession.meetingLink}
+              href={/^https?:\/\//i.test(primarySession.meetingLink) ? primarySession.meetingLink : `https://${primarySession.meetingLink}`}
               target="_blank"
               rel="noopener noreferrer"
               className={clsx(
@@ -379,7 +379,7 @@ export default function UpcomingSchedule() {
 
                     {session.isOnline && session.isLiveNow && (
                       <a
-                        href={session.meetingLink}
+                        href={/^https?:\/\//i.test(session.meetingLink) ? session.meetingLink : `https://${session.meetingLink}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-0.5 font-bold text-emerald-800 hover:text-emerald-950 underline text-[10px] shrink-0"

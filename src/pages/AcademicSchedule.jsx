@@ -125,7 +125,7 @@ export default function AcademicSchedule() {
         )}
         {isOnline ? (
           <a
-            href={meetUrl}
+            href={/^https?:\/\//i.test(meetUrl) ? meetUrl : `https://${meetUrl}`}
             target="_blank"
             rel="noopener noreferrer"
             className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 hover:text-emerald-950 underline underline-offset-2"
@@ -494,7 +494,7 @@ export default function AcademicSchedule() {
                                 <td className="py-2.5 px-3 text-right">
                                   {isOnline && slot.meetLink ? (
                                     <a
-                                      href={slot.meetLink}
+                                      href={/^https?:\/\//i.test(slot.meetLink) ? slot.meetLink : `https://${slot.meetLink}`}
                                       target="_blank"
                                       rel="noopener noreferrer"
                                       className="text-emerald-800 hover:text-emerald-950 font-bold underline inline-flex items-center gap-1"
@@ -701,7 +701,7 @@ export default function AcademicSchedule() {
                             </span>
                             {isOnline && (
                               <a
-                                href={meetUrl}
+                                href={/^https?:\/\//i.test(meetUrl) ? meetUrl : `https://${meetUrl}`}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 hover:text-emerald-950 underline underline-offset-2 shrink-0 ml-2"

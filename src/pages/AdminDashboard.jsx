@@ -7622,7 +7622,7 @@ export default function AdminDashboard() {
                                           <>
                                             <span>•</span>
                                             <a
-                                              href={slot.meetLink}
+                                              href={/^https?:\/\//i.test(slot.meetLink) ? slot.meetLink : `https://${slot.meetLink}`}
                                               target="_blank"
                                               rel="noopener noreferrer"
                                               className="text-primary-900 font-semibold hover:underline inline-flex items-center gap-0.5"
