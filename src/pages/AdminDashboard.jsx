@@ -86,6 +86,7 @@ import {
   UploadCloud,
   ClipboardCheck,
   Award,
+  ArrowLeftRight,
   History,
   UserCog,
 } from 'lucide-react';
@@ -108,12 +109,15 @@ import AdminTeamTab from '../components/admin/AdminTeamTab';
 import AdminCommunicationsTab from '../components/admin/AdminCommunicationsTab';
 import AdminExamResultsTab from '../components/admin/AdminExamResultsTab';
 import FacultyPortalAccessModal from '../components/admin/FacultyPortalAccessModal';
+import CourseMoveDuplicateModal from '../components/admin/CourseMoveDuplicateModal';
 import { sendLmsEmail } from '../services/messageTemplates';
 import { resolveTimezoneFromLocation } from '../utils/timezoneResolver';
 import {
   useSupabaseCourses,
   deleteCourseSupabase,
   updateCourseStatusSupabase,
+  moveCoursePathwaySupabase,
+  duplicateCourseSupabase,
   useSupabaseStudents,
   deleteStudentSupabase,
   setStudentVideoRestrictionSupabase,
@@ -1156,6 +1160,48 @@ export default function AdminDashboard() {
   const [isInstructorModalOpen, setIsInstructorModalOpen] = useState(false);
   const [editingInstructor, setEditingInstructor] = useState(null);
   const [facultyPortalModalInst, setFacultyPortalModalInst] = useState(null);
+  const [courseActionModal, setCourseActionModal] = useState({ open: false, mode: 'duplicate', course: null });
+
+  const handleConfirmCourseMoveOrDuplicate = async ({
+    mode,
+    courseId,
+    newTitle,
+    targetPathwayId,
+    targetSemester,
+    targetStatus,
+  }) => {
+    const res =
+      mode === 'duplicate'
+        ? await duplicateCourseSupabase({
+            sourceCourseId: courseId,
+            newTitle,
+            targetPathwayId,
+            targetSemester,
+            targetStatus,
+          })
+        : await moveCoursePathwaySupabase({
+            courseId,
+            targetPathwayId,
+            targetSemester,
+          });
+
+    if (res?.success) {
+      await Promise.all([
+        refetchSbCourses ? refetchSbCourses() : Promise.resolve(),
+        refetchSbStudents ? refetchSbStudents() : Promise.resolve(),
+        refetchSbSchedule ? refetchSbSchedule() : Promise.resolve(),
+      ]);
+      setAccessToast({
+        type: 'success',
+        message:
+          mode === 'duplicate'
+            ? `Duplicated "${newTitle}" (${res.clonedLessonsCount || 0} lessons, ${res.clonedQuizzesCount || 0} quizzes/exams, 0 student data).`
+            : `Course moved to the selected Academic Pathway.`,
+      });
+      setTimeout(() => setAccessToast(null), 4500);
+    }
+    return res;
+  };
   const [isUploadingFacultyPhoto, setIsUploadingFacultyPhoto] = useState(false);
   const [facultyPhotoError, setFacultyPhotoError] = useState('');
   const [instructorFormData, setInstructorFormData] = useState({
@@ -3731,6 +3777,22 @@ export default function AdminDashboard() {
                               >
                                 <Eye size={14} />
                               </Link>
+                              <button
+                                type="button"
+                                onClick={() => setCourseActionModal({ open: true, mode: 'duplicate', course: c })}
+                                className="p-1.5 rounded-lg text-ink-500 hover:text-primary-800 hover:bg-sand-100 transition-colors cursor-pointer"
+                                title="Duplicate course content (no student data)"
+                              >
+                                <Copy size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setCourseActionModal({ open: true, mode: 'move', course: c })}
+                                className="p-1.5 rounded-lg text-ink-500 hover:text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
+                                title="Move course to another Academic Pathway"
+                              >
+                                <ArrowLeftRight size={14} />
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => handleDeleteCourse(c.id, c.title)}
@@ -8557,6 +8619,15 @@ export default function AdminDashboard() {
           onUpdated={async () => {
             if (refetchSbInstructors) await refetchSbInstructors();
           }}
+        />
+
+        <CourseMoveDuplicateModal
+          isOpen={courseActionModal.open}
+          mode={courseActionModal.mode}
+          course={courseActionModal.course}
+          pathways={pathways}
+          onClose={() => setCourseActionModal({ open: false, mode: 'duplicate', course: null })}
+          onConfirm={handleConfirmCourseMoveOrDuplicate}
         />
 
         <EnrollStudentModal

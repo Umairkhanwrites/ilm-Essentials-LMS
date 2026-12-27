@@ -2304,9 +2304,24 @@ export async function savePathwaySupabase(pathwayData) {
     if (!rawName) throw new Error('Pathway name is required.');
 
     const rawSlug = (pathwayData.slug || rawName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')).trim();
+    const targetYear = Number(pathwayData.academic_year ?? pathwayData.academicYear ?? 2026);
     const fallbackId = `pathway_${Date.now()}`;
-    const cleanSlug = rawSlug || fallbackId;
-    const cleanId = (pathwayData.id || cleanSlug || fallbackId).trim() || fallbackId;
+    let cleanSlug = rawSlug || fallbackId;
+    let cleanId = (pathwayData.id || cleanSlug || fallbackId).trim() || fallbackId;
+
+    // Prevent cross-year slug/ID collision when creating a new pathway for a different academic year (e.g. 2027)
+    if (!pathwayData.id) {
+      const { data: slugConflict } = await supabase
+        .from('pathways')
+        .select('id, academic_year')
+        .eq('slug', cleanSlug)
+        .maybeSingle();
+      if (slugConflict?.id && Number(slugConflict.academic_year) !== targetYear) {
+        cleanSlug = `${cleanSlug}-${targetYear}`;
+        cleanId = cleanSlug;
+      }
+    }
+
     const beforePathway = await captureRowSnapshot('pathways', cleanId);
 
     const isCohort = pathwayData.type === 'cohort' || pathwayData.programStructure === 'multi_semester';
@@ -2324,7 +2339,7 @@ export async function savePathwaySupabase(pathwayData) {
       semesters,
       tuition_model: tuitionModel === 'bundled' ? 'bundled' : 'per_course',
       default_tuition_fee: Number(pathwayData.default_tuition_fee ?? pathwayData.defaultTuitionFee) || 0,
-      academic_year: Number(pathwayData.academic_year ?? pathwayData.academicYear ?? 2026),
+      academic_year: targetYear,
       color: pathwayData.color || 'emerald',
       icon: pathwayData.icon || 'GraduationCap',
     };
@@ -5186,4 +5201,327 @@ export function detectVideoDurationMinutes(rawUrl) {
 
     resolve(0);
   });
+}
+
+/**
+ * Mutation: Move an existing course from one Academic Pathway to another
+ * Updates courses.pathway_id + semester, and cleanly syncs existing enrollments & schedule_slots.
+ */
+export async function moveCoursePathwaySupabase({
+  courseId,
+  targetPathwayId,
+  targetSemester = 1,
+}) {
+  if (!isSupabaseConfigured || !courseId || !targetPathwayId) {
+    return { success: false, error: 'Course and target pathway are required.' };
+  }
+  try {
+    const { data: beforeCourse, error: fetchErr } = await supabase
+      .from('courses')
+      .select('*')
+      .eq('id', courseId)
+      .single();
+    if (fetchErr || !beforeCourse) throw new Error('Course not found.');
+
+    const { data: targetPathway } = await supabase
+      .from('pathways')
+      .select('id, name, type')
+      .eq('id', targetPathwayId)
+      .maybeSingle();
+
+    const cleanSem = Number(targetSemester) || 1;
+
+    // 1. Update course pathway & semester
+    const { data: updatedCourse, error: updErr } = await supabase
+      .from('courses')
+      .update({
+        pathway_id: targetPathwayId,
+        semester: cleanSem,
+      })
+      .eq('id', courseId)
+      .select()
+      .single();
+    if (updErr) throw updErr;
+
+    // 2. Resolve target cohort_id for enrollments & schedule_slots
+    let targetCohortId = null;
+    const { data: activeBatch } = await supabase
+      .from('batches')
+      .select('id')
+      .eq('pathway_id', targetPathwayId)
+      .in('status', ['active', 'enrolling'])
+      .order('start_date', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (activeBatch?.id) {
+      targetCohortId = activeBatch.id;
+    } else {
+      const modularId = `${targetPathwayId}_modular`;
+      await supabase.from('batches').upsert(
+        {
+          id: modularId,
+          pathway_id: targetPathwayId,
+          name: `${targetPathway?.name || targetPathwayId} — Modular`,
+          status: 'active',
+        },
+        { onConflict: 'id' }
+      );
+      targetCohortId = modularId;
+    }
+
+    // 3. Sync existing enrollments & schedule_slots for this course
+    await supabase
+      .from('enrollments')
+      .update({ pathway_id: targetPathwayId, cohort_id: targetCohortId })
+      .eq('course_id', courseId);
+
+    await supabase
+      .from('schedule_slots')
+      .update({ cohort_id: targetCohortId })
+      .eq('course_id', courseId);
+
+    await logAdminActivity({
+      category: 'courses',
+      actionType: 'update',
+      entityType: 'course',
+      entityId: courseId,
+      summary: `Moved course "${beforeCourse.title}" from "${beforeCourse.pathway_id}" to "${targetPathway?.name || targetPathwayId}" (Semester ${cleanSem})`,
+      beforeSnapshot: beforeCourse,
+      afterSnapshot: updatedCourse,
+    });
+
+    return { success: true, course: updatedCourse };
+  } catch (err) {
+    console.error('Failed to move course pathway:', err);
+    return { success: false, error: err?.message || 'Failed to move course.' };
+  }
+}
+
+/**
+ * Mutation: Duplicate / Clone a course's full content (modules, lessons, videos, quizzes,
+ * assignments, and handouts) into a brand-new course with ZERO student data.
+ */
+export async function duplicateCourseSupabase({
+  sourceCourseId,
+  newTitle,
+  targetPathwayId,
+  targetSemester = 1,
+  targetStatus = 'draft',
+}) {
+  if (!isSupabaseConfigured || !sourceCourseId) {
+    return { success: false, error: 'Source course ID is required.' };
+  }
+  try {
+    // 1. Load complete source course content from PostgreSQL
+    const { data: src, error: srcErr } = await supabase
+      .from('courses')
+      .select(`
+        *,
+        modules(
+          *,
+          lessons(
+            *,
+            assignment:assignments(*),
+            quizzes:lesson_quizzes(
+              *,
+              questions:quiz_questions(*)
+            )
+          )
+        )
+      `)
+      .eq('id', sourceCourseId)
+      .single();
+
+    if (srcErr || !src) throw new Error('Source course not found.');
+
+    const { data: srcResources } = await supabase
+      .from('lesson_resources')
+      .select('*')
+      .eq('course_id', sourceCourseId);
+
+    const newCourseId = `crs_${Date.now()}`;
+    const finalTitle = String(newTitle || `${src.title} (Copy)`).trim();
+    const baseSlug =
+      finalTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || newCourseId;
+    const newSlug = `${baseSlug}-${newCourseId.slice(-5).toLowerCase()}`;
+    const finalPathwayId = targetPathwayId || src.pathway_id;
+    const finalSemester = Number(targetSemester) || Number(src.semester) || 1;
+    const finalStatus = ['active', 'upcoming', 'draft'].includes(String(targetStatus).toLowerCase())
+      ? String(targetStatus).toLowerCase()
+      : 'draft';
+
+    // 2. Insert new course row (content & metadata only — no student enrollments, progress, or invoices)
+    const { data: newCourse, error: createErr } = await supabase
+      .from('courses')
+      .insert({
+        id: newCourseId,
+        pathway_id: finalPathwayId,
+        instructor_id: src.instructor_id,
+        title: finalTitle,
+        slug: newSlug,
+        subtitle: src.subtitle || null,
+        description: src.description || null,
+        format: src.format || 'online',
+        level: src.level || 'Beginner',
+        tuition_fee: Number(src.tuition_fee) || 0,
+        status: finalStatus,
+        semester: finalSemester,
+        start_date: null,
+        end_date: null,
+        duration: src.duration || null,
+        schedule_notes: src.schedule_notes || null,
+        meeting_link: null,
+        meeting_platform: src.meeting_platform || 'Google Meet',
+        meeting_passcode: null,
+        meeting_instructions: src.meeting_instructions || null,
+        campus_location: src.campus_location || null,
+        campus_room: src.campus_room || null,
+        capacity: src.capacity || null,
+        color: src.color || '#0B4A3F',
+        learning_objectives: Array.isArray(src.learning_objectives) ? src.learning_objectives : [],
+      })
+      .select()
+      .single();
+
+    if (createErr) throw createErr;
+
+    // 3. Clone modules, lessons, quizzes, quiz questions, and assignments (preserving exact order)
+    const lessonIdMap = new Map();
+    const sortedModules = [...(src.modules || [])].sort(
+      (a, b) => (Number(a.display_order) || 0) - (Number(b.display_order) || 0)
+    );
+
+    let clonedLessonsCount = 0;
+    let clonedQuizzesCount = 0;
+
+    for (let mIdx = 0; mIdx < sortedModules.length; mIdx++) {
+      const mod = sortedModules[mIdx];
+      const { data: newMod, error: modErr } = await supabase
+        .from('modules')
+        .insert({
+          course_id: newCourseId,
+          title: mod.title,
+          display_order: Number(mod.display_order) || mIdx + 1,
+        })
+        .select()
+        .single();
+      if (modErr || !newMod) continue;
+
+      const sortedLessons = [...(mod.lessons || [])].sort(
+        (a, b) => (Number(a.display_order) || 0) - (Number(b.display_order) || 0)
+      );
+
+      for (let lIdx = 0; lIdx < sortedLessons.length; lIdx++) {
+        const les = sortedLessons[lIdx];
+        const { data: newLes, error: lesErr } = await supabase
+          .from('lessons')
+          .insert({
+            module_id: newMod.id,
+            title: les.title,
+            display_order: Number(les.display_order) || lIdx + 1,
+            duration_minutes: Number(les.duration_minutes) || 0,
+            bunny_library_id: les.bunny_library_id || null,
+            bunny_video_guid: les.bunny_video_guid || null,
+            reading_notes: les.reading_notes || null,
+          })
+          .select()
+          .single();
+        if (lesErr || !newLes) continue;
+
+        lessonIdMap.set(les.id, newLes.id);
+        clonedLessonsCount++;
+
+        // Clone assignment (if any)
+        const asg = Array.isArray(les.assignment) ? les.assignment[0] : les.assignment;
+        if (asg) {
+          await supabase.from('assignments').insert({
+            course_id: newCourseId,
+            lesson_id: newLes.id,
+            title: asg.title,
+            instructions: asg.instructions || '',
+            due_date: null,
+            max_points: Number(asg.max_points) || 100,
+            submission_mode: asg.submission_mode || 'both',
+            max_file_size_mb: Number(asg.max_file_size_mb) || 5,
+            attachment_url: asg.attachment_url || null,
+            attachment_name: asg.attachment_name || null,
+            status: 'published',
+          });
+        }
+
+        // Clone quiz / midterm / final exam + all questions
+        const quizList = Array.isArray(les.quizzes) ? les.quizzes : (les.quizzes ? [les.quizzes] : []);
+        for (const q of quizList) {
+          const { data: newQuiz } = await supabase
+            .from('lesson_quizzes')
+            .insert({
+              lesson_id: newLes.id,
+              passing_score_percentage: Number(q.passing_score_percentage) || 70,
+              assessment_type: q.assessment_type || 'quiz',
+              max_attempts: q.max_attempts || null,
+              time_limit_minutes: q.time_limit_minutes || null,
+              exam_date: null,
+            })
+            .select()
+            .single();
+
+          if (newQuiz?.id) {
+            clonedQuizzesCount++;
+            const sortedQs = [...(q.questions || [])].sort(
+              (a, b) => (Number(a.display_order) || 0) - (Number(b.display_order) || 0)
+            );
+            if (sortedQs.length > 0) {
+              await supabase.from('quiz_questions').insert(
+                sortedQs.map((qq, qIdx) => ({
+                  quiz_id: newQuiz.id,
+                  question_text: qq.question_text,
+                  options: qq.options || [],
+                  correct_option_index: Number(qq.correct_option_index) || 0,
+                  explanation: qq.explanation || null,
+                  display_order: Number(qq.display_order) || qIdx + 1,
+                }))
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Clone downloadable handouts & course resources (reuses same storage_path — 0 extra disk space)
+    if (Array.isArray(srcResources) && srcResources.length > 0) {
+      const resourceRows = srcResources.map((r) => ({
+        course_id: newCourseId,
+        lesson_id: r.lesson_id ? (lessonIdMap.get(r.lesson_id) || null) : null,
+        title: r.title,
+        file_type: r.file_type || 'pdf',
+        storage_path: r.storage_path,
+        file_size_bytes: Number(r.file_size_bytes) || 0,
+      }));
+      await supabase.from('lesson_resources').insert(resourceRows);
+    }
+
+    await logAdminActivity({
+      category: 'courses',
+      actionType: 'create',
+      entityType: 'course',
+      entityId: newCourseId,
+      summary: `Duplicated course "${src.title}" -> "${finalTitle}" (${clonedLessonsCount} lessons, ${clonedQuizzesCount} quizzes/exams, 0 student data copied)`,
+      afterSnapshot: newCourse,
+    });
+
+    return {
+      success: true,
+      course: newCourse,
+      clonedLessonsCount,
+      clonedQuizzesCount,
+      clonedResourcesCount: srcResources?.length || 0,
+    };
+  } catch (err) {
+    console.error('Failed to duplicate course:', err);
+    return { success: false, error: err?.message || 'Failed to duplicate course.' };
+  }
 }
