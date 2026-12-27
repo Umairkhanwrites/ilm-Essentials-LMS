@@ -134,6 +134,7 @@ import {
   useSupabaseInstructors,
   savePathwaySupabase,
   deletePathwaySupabase,
+  clonePathwayToYearSupabase,
   saveInstructorSupabase,
   deleteInstructorSupabase,
   savePathwayIntakeSupabase,
@@ -2542,6 +2543,76 @@ export default function AdminDashboard() {
     setEditingPathway(null);
   };
 
+  const [cloningPathwayId, setCloningPathwayId] = useState(null);
+
+  const handleTogglePathwayAdmissions = async (p) => {
+    const nextVal = p.acceptingAdmissions === false;
+    const res = await savePathwaySupabase({ ...p, acceptingAdmissions: nextVal });
+    if (!res.success) {
+      alert(res.error || 'Could not update admissions status.');
+      return;
+    }
+    if (refetchSbPathways) await refetchSbPathways();
+    setAccessToast({
+      title: nextVal ? 'Admissions Opened' : 'Admissions Closed',
+      message: `${p.name} is now ${nextVal ? 'open for public sign-ups' : 'hidden from public sign-ups'}.`,
+    });
+    setTimeout(() => setAccessToast(null), 3500);
+  };
+
+  const handleTogglePathwayArchive = async (p) => {
+    const isArchived = (p.status || 'active').toLowerCase() === 'archived';
+    const nextStatus = isArchived ? 'active' : 'archived';
+    const res = await savePathwaySupabase({ ...p, status: nextStatus });
+    if (!res.success) {
+      alert(res.error || 'Could not update pathway status.');
+      return;
+    }
+    if (refetchSbPathways) await refetchSbPathways();
+    setAccessToast({
+      title: isArchived ? 'Pathway Restored' : 'Pathway Archived',
+      message: `"${p.name}" is now ${nextStatus}.`,
+    });
+    setTimeout(() => setAccessToast(null), 3500);
+  };
+
+  const handleClonePathwayToNextYear = async (p, pathwayCourses = []) => {
+    if (cloningPathwayId) return;
+    const currentYr = Number(p.academicYear || p.academic_year || activePathwayYear || 2026);
+    const defaultNextYr = currentYr + 1;
+    const input = window.prompt(
+      `Clone "${p.name}" and its ${pathwayCourses.length} course(s) (content only, 0 student data) into which Academic Year?`,
+      String(defaultNextYr)
+    );
+    if (!input) return;
+    const targetYr = parseInt(input, 10);
+    if (!targetYr || targetYr < 2024 || targetYr > 2050) {
+      alert('Please enter a valid 4-digit academic year.');
+      return;
+    }
+    setCloningPathwayId(p.id);
+    const res = await clonePathwayToYearSupabase({
+      sourcePathway: p,
+      targetYear: targetYr,
+      sourceCourses: pathwayCourses,
+    });
+    setCloningPathwayId(null);
+    if (!res.success) {
+      alert(res.error || 'Failed to clone pathway.');
+      return;
+    }
+    await Promise.all([
+      refetchSbPathways?.(),
+      refetchSbCourses?.(),
+      refetchSbBatches?.(),
+    ]);
+    setAccessToast({
+      title: `Cloned to ${targetYr}`,
+      message: `Created "${p.name}" (${targetYr}) with ${res.clonedCoursesCount} duplicated course(s) in Draft mode.`,
+    });
+    setTimeout(() => setAccessToast(null), 5000);
+  };
+
   const handleDeletePathway = async (id, name) => {
     const targetPathway = pathways.find((p) => p.id === id);
     const pYear = Number(targetPathway?.academicYear || targetPathway?.academic_year || activePathwayYear || 2026);
@@ -4145,6 +4216,39 @@ export default function AdminDashboard() {
                             </div>
 
                             <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePathwayAdmissions(p)}
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border transition-colors cursor-pointer ${
+                                  p.acceptingAdmissions !== false
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                    : 'bg-sand-100 text-ink-500 border-sand-200 hover:bg-sand-200'
+                                }`}
+                                title="Toggle whether this pathway appears on the public /signup page"
+                              >
+                                {p.acceptingAdmissions !== false ? 'Admissions Open' : 'Admissions Closed'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={cloningPathwayId === p.id}
+                                onClick={() => handleClonePathwayToNextYear(p, pathwayCourses)}
+                                className="p-1.5 rounded-lg text-ink-400 hover:text-primary-900 hover:bg-primary-50 transition-colors cursor-pointer disabled:opacity-40"
+                                title="Clone pathway & all its courses to next academic year (content only)"
+                              >
+                                <Copy size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePathwayArchive(p)}
+                                className={`text-[10px] font-semibold px-2 py-0.5 rounded-lg border transition-colors cursor-pointer ${
+                                  (p.status || 'active').toLowerCase() === 'archived'
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                    : 'bg-white text-ink-500 border-sand-200 hover:bg-sand-100'
+                                }`}
+                                title={(p.status || 'active').toLowerCase() === 'archived' ? 'Restore archived pathway' : 'Archive pathway'}
+                              >
+                                {(p.status || 'active').toLowerCase() === 'archived' ? 'Restore' : 'Archive'}
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => handleOpenEditPathway(p)}

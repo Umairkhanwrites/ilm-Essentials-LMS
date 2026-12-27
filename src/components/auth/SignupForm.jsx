@@ -5,7 +5,7 @@ import {
   User, Mail, Phone, Calendar, MapPin, 
   BookOpen, FileText, CheckCircle2, Loader2, ArrowLeft, Globe
 } from 'lucide-react';
-import { useSupabaseBatches, useSupabaseCourses, submitApplicationSupabase } from '../../hooks/useSupabaseData';
+import { useSupabaseBatches, useSupabaseCourses, useSupabasePathways, submitApplicationSupabase } from '../../hooks/useSupabaseData';
 
 /**
  * SignupForm — Public Admissions & Student Registration Form
@@ -16,6 +16,7 @@ import { useSupabaseBatches, useSupabaseCourses, submitApplicationSupabase } fro
 export function SignupForm() {
   const { batches, isLoading: isBatchesLoading } = useSupabaseBatches();
   const { courses } = useSupabaseCourses();
+  const { pathways } = useSupabasePathways();
 
   const [formData, setFormData] = useState({
     name: '',
@@ -36,16 +37,19 @@ export function SignupForm() {
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [submittedData, setSubmittedData] = useState(null);
 
-  // Filter batches to public active/enrolling ones only (exclude internal fallback/staff cohorts)
-  const activeBatches = useMemo(
-    () =>
-      (batches || []).filter(
-        (b) =>
-          (b.status === 'enrolling' || b.status === 'active') &&
-          !['cohort_2026', 'admin_staff', 'faculty_staff'].includes(b.id)
-      ),
-    [batches]
-  );
+  // Filter batches to public active/enrolling ones whose parent pathway is active and accepting admissions
+  const activeBatches = useMemo(() => {
+    const pathwayMap = new Map((pathways || []).map((p) => [p.id, p]));
+    return (batches || []).filter((b) => {
+      if (!(b.status === 'enrolling' || b.status === 'active')) return false;
+      if (['cohort_2026', 'admin_staff', 'faculty_staff'].includes(b.id)) return false;
+      const parent = pathwayMap.get(b.pathway_id);
+      if (parent && (parent.status === 'archived' || parent.acceptingAdmissions === false)) {
+        return false;
+      }
+      return true;
+    });
+  }, [batches, pathways]);
 
   const selectedCohortId = formData.cohort_id || activeBatches[0]?.id || 'foundations_sem1';
   const selectedBatch = activeBatches.find((b) => b.id === selectedCohortId);

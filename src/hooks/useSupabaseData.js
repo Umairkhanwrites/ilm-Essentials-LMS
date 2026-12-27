@@ -2734,7 +2734,8 @@ export async function advanceBatchSemesterSupabase({
   studentIds = null,
 }) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
-  try {
+
+  const execute = async () => {
     const cleanNewBatchId = (newBatchId || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
     if (!cleanNewBatchId) throw new Error('New Batch ID is required.');
 
@@ -2753,8 +2754,17 @@ export async function advanceBatchSemesterSupabase({
     };
 
     const { data, error } = await supabase.rpc('advance_batch_semester', rpcParams);
-
     if (error) throw error;
+
+    await logAdminActivity({
+      category: 'pathways',
+      actionType: 'update',
+      entityType: 'batch',
+      entityId: cleanNewBatchId,
+      summary: `Advanced cohort "${fromBatchId}" to Semester ${rpcParams.p_target_semester} ("${rpcParams.p_new_batch_name || cleanNewBatchId}") — ${data?.students_advanced_count || 0} student(s) enrolled`,
+      afterSnapshot: data,
+      isReversible: false,
+    });
 
     return {
       success: true,
@@ -2764,7 +2774,23 @@ export async function advanceBatchSemesterSupabase({
       invoicesIssued: data?.invoices_issued || 0,
       data,
     };
+  };
+
+  try {
+    return await execute();
   } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
     console.error('Failed to advance batch semester in Supabase via RPC:', err);
     return { success: false, error: err.message };
   }
@@ -2841,7 +2867,9 @@ export function normalizePathway(p) {
     academic_year: Number(p.academic_year ?? p.academicYear ?? 2026),
     color: p.color || 'emerald',
     icon: p.icon || 'GraduationCap',
-    status: p.status || 'Active',
+    status: (p.status || 'active').toLowerCase(),
+    acceptingAdmissions: p.accepting_admissions !== false,
+    accepting_admissions: p.accepting_admissions !== false,
   };
 }
 
@@ -2960,7 +2988,8 @@ export function useSupabaseInstructors() {
  */
 export async function savePathwaySupabase(pathwayData) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
-  try {
+
+  const execute = async () => {
     const rawName = (pathwayData.name || '').trim();
     if (!rawName) throw new Error('Pathway name is required.');
 
@@ -2988,6 +3017,13 @@ export async function savePathwaySupabase(pathwayData) {
     const isCohort = pathwayData.type === 'cohort' || pathwayData.programStructure === 'multi_semester';
     const semesters = isCohort ? (Number(pathwayData.semesters) || 1) : 1;
     const tuitionModel = pathwayData.tuition_model || pathwayData.tuitionModel || (isCohort ? 'bundled' : 'per_course');
+    const normalizedStatus = String(pathwayData.status || 'active').toLowerCase() === 'archived' ? 'archived' : 'active';
+    const acceptingAdmissions =
+      pathwayData.acceptingAdmissions !== undefined
+        ? Boolean(pathwayData.acceptingAdmissions)
+        : pathwayData.accepting_admissions !== undefined
+        ? Boolean(pathwayData.accepting_admissions)
+        : true;
 
     const payload = {
       id: cleanId,
@@ -3003,15 +3039,53 @@ export async function savePathwaySupabase(pathwayData) {
       academic_year: targetYear,
       color: pathwayData.color || 'emerald',
       icon: pathwayData.icon || 'GraduationCap',
+      status: normalizedStatus,
+      accepting_admissions: acceptingAdmissions,
     };
 
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('pathways')
       .upsert(payload, { onConflict: 'id' })
       .select()
       .single();
 
+    // Backward-compatible fallback if migration 000013 hasn't been applied yet on DB
+    if (error && /status|accepting_admissions/i.test(String(error.message || ''))) {
+      const { status: _s, accepting_admissions: _a, ...legacyPayload } = payload;
+      const retry = await supabase
+        .from('pathways')
+        .upsert(legacyPayload, { onConflict: 'id' })
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
+
     if (error) throw error;
+
+    // Auto-create an initial active batch for brand-new pathways so enrollments & /signup work immediately
+    if (!beforePathway && data?.id) {
+      const batchId = `${data.id.replace(/[^a-z0-9_-]/gi, '_').toLowerCase()}_${isCohort ? 'sem1' : 'modular'}`;
+      const batchName = isCohort
+        ? `${data.name} — ${targetYear} (Semester 1)`
+        : `${data.name} — ${targetYear} Modular`;
+      await supabase
+        .from('batches')
+        .upsert(
+          {
+            id: batchId,
+            pathway_id: data.id,
+            name: batchName,
+            cohort_group: batchId,
+            semester: 1,
+            tuition_fee: payload.default_tuition_fee || 0,
+            status: 'active',
+          },
+          { onConflict: 'id' }
+        )
+        .catch(() => {});
+    }
+
     await logAdminActivity({
       category: 'pathways',
       actionType: beforePathway ? 'update' : 'create',
@@ -3022,23 +3096,96 @@ export async function savePathwaySupabase(pathwayData) {
       afterSnapshot: data,
     });
     return { success: true, data: normalizePathway(data) };
+  };
+
+  try {
+    return await execute();
   } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
     console.error('Failed to save academic pathway in Supabase:', err);
     return { success: false, error: err.message };
   }
 }
 
 /**
+ * Mutation: 1-Click Clone an entire Academic Pathway (and all its courses, content-only) to a new Academic Year
+ */
+export async function clonePathwayToYearSupabase({ sourcePathway, targetYear, sourceCourses = [] }) {
+  if (!isSupabaseConfigured || !sourcePathway) return { success: false, error: 'Source pathway is required.' };
+  try {
+    const yearNum = Number(targetYear);
+    if (!Number.isFinite(yearNum) || yearNum < 2024 || yearNum > 2050) {
+      throw new Error('Please provide a valid target academic year.');
+    }
+
+    const baseSlug = String(sourcePathway.slug || sourcePathway.id || 'pathway').replace(/-\d{4}$/, '');
+    const newId = `${baseSlug}-${yearNum}`;
+
+    const createRes = await savePathwaySupabase({
+      id: newId,
+      slug: newId,
+      name: sourcePathway.name,
+      subtitle: sourcePathway.subtitle || '',
+      description: sourcePathway.description || '',
+      type: sourcePathway.type,
+      programStructure: sourcePathway.programStructure,
+      duration: sourcePathway.duration,
+      semesters: sourcePathway.semesters,
+      tuitionModel: sourcePathway.tuitionModel || sourcePathway.tuition_model,
+      defaultTuitionFee: sourcePathway.defaultTuitionFee || sourcePathway.default_tuition_fee || 0,
+      academic_year: yearNum,
+      color: sourcePathway.color || 'emerald',
+      icon: sourcePathway.icon || 'GraduationCap',
+      status: 'active',
+      acceptingAdmissions: true,
+    });
+    if (!createRes.success) throw new Error(createRes.error || 'Could not create cloned pathway.');
+
+    let clonedCoursesCount = 0;
+    for (const crs of sourceCourses || []) {
+      const dupRes = await duplicateCourseSupabase({
+        sourceCourseId: crs.id,
+        newTitle: crs.title,
+        targetPathwayId: createRes.data.id,
+        targetSemester: Number(crs.semester_number) || 1,
+        targetStatus: 'draft',
+      });
+      if (dupRes?.success) clonedCoursesCount += 1;
+    }
+
+    return {
+      success: true,
+      pathway: createRes.data,
+      clonedCoursesCount,
+    };
+  } catch (err) {
+    console.error('Failed to clone academic pathway:', err);
+    return { success: false, error: err.message || 'Failed to clone academic pathway.' };
+  }
+}
+
+/**
  * Mutation: Delete an Academic Pathway from Supabase
- * Enforces foreign key safety by checking courses and batches first.
+ * Enforces foreign key safety by checking courses, batches, enrollments, invoices, and admissions first.
  */
 export async function deletePathwaySupabase(pathwayId) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
-  try {
+
+  const execute = async () => {
     const cleanId = (pathwayId || '').trim();
     if (!cleanId) throw new Error('Pathway ID is required.');
 
-    // Check course dependency
     const { count: courseCount, error: crsErr } = await supabase
       .from('courses')
       .select('id', { count: 'exact', head: true })
@@ -3048,7 +3195,6 @@ export async function deletePathwaySupabase(pathwayId) {
       throw new Error(`Cannot delete pathway '${cleanId}' because it is linked to ${courseCount} active course(s). Please reassign or delete them first.`);
     }
 
-    // Check batch dependency
     const { count: batchCount, error: bErr } = await supabase
       .from('batches')
       .select('id', { count: 'exact', head: true })
@@ -3058,13 +3204,12 @@ export async function deletePathwaySupabase(pathwayId) {
       throw new Error(`Cannot delete pathway '${cleanId}' because it has ${batchCount} intake batch(es) linked to it. Please archive or delete those batches first.`);
     }
 
-    // Check enrollment, invoice, and admissions dependencies
     const { count: enrollCount } = await supabase
       .from('enrollments')
       .select('id', { count: 'exact', head: true })
       .eq('pathway_id', cleanId);
     if (enrollCount > 0) {
-      throw new Error(`Cannot delete pathway '${cleanId}' because ${enrollCount} student enrollment(s) still reference it.`);
+      throw new Error(`Cannot delete pathway '${cleanId}' because ${enrollCount} student enrollment(s) still reference it. Archive the pathway instead.`);
     }
 
     const { count: invCount } = await supabase
@@ -3072,7 +3217,15 @@ export async function deletePathwaySupabase(pathwayId) {
       .select('id', { count: 'exact', head: true })
       .eq('pathway_id', cleanId);
     if (invCount > 0) {
-      throw new Error(`Cannot delete pathway '${cleanId}' because ${invCount} invoice(s) still reference it.`);
+      throw new Error(`Cannot delete pathway '${cleanId}' because ${invCount} invoice(s) still reference it. Archive the pathway instead.`);
+    }
+
+    const { count: appCount } = await supabase
+      .from('admissions_applications')
+      .select('id', { count: 'exact', head: true })
+      .eq('applied_pathway_id', cleanId);
+    if (appCount > 0) {
+      throw new Error(`Cannot delete pathway '${cleanId}' because ${appCount} admission application(s) reference it. Archive the pathway instead.`);
     }
 
     const beforePathway = await capturePathwaySnapshot(cleanId);
@@ -3093,7 +3246,23 @@ export async function deletePathwaySupabase(pathwayId) {
       });
     }
     return { success: true };
+  };
+
+  try {
+    return await execute();
   } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
     console.error('Failed to delete pathway in Supabase:', err);
     return { success: false, error: err.message };
   }
