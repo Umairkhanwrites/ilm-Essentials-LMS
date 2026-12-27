@@ -82,28 +82,12 @@ export default function VideoWatermark({ user, iframeRef }) {
     return null;
   }
 
-  // Resolve student roster ID (e.g. std_001) instead of raw 28-char Firebase UID
-  let cleanId = 'std_001';
-  try {
-    const all = getAllStudents();
-    const userEmail = (user?.email || '').toLowerCase().trim();
-    const userId = (user?.id || '').toLowerCase().trim();
-    const matched = all.find(
-      (s) =>
-        (s.email && s.email.toLowerCase().trim() === userEmail) ||
-        (s.uid && s.uid.toLowerCase().trim() === userId) ||
-        (s.id && s.id.toLowerCase().trim() === userId)
-    );
-    if (matched?.id) {
-      cleanId = matched.id;
-    } else if (user?.id && !user.id.includes('@') && user.id.length <= 10) {
-      cleanId = user.id;
-    } else if (user?.email) {
-      cleanId = user.email.split('@')[0];
-    }
-  } catch (e) {
-    cleanId = 'std_001';
-  }
+  // Resolve official student Roll Number from AuthContext (PostgreSQL), falling back to email
+  const cleanId =
+    user?.rollNumber ||
+    user?.roll_number ||
+    (user?.email ? user.email.toLowerCase() : null) ||
+    (user?.id ? String(user.id).slice(0, 8) : 'Student');
 
   return (
     <div className="absolute top-4 right-5 z-50 pointer-events-none select-none transition-all duration-300 animate-fadeIn">

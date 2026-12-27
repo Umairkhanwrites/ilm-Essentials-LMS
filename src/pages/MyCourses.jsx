@@ -26,7 +26,7 @@ const PATHWAY_ICON_MAP = {
  */
 export function MyCourses() {
   const { user } = useAuth();
-  const { courses } = useStudentEnrolledCourses(user?.id);
+  const { courses, isLoading: isCoursesLoading } = useStudentEnrolledCourses(user?.id);
   const [searchParams, setSearchParams] = useSearchParams();
   const categoryParam = searchParams.get('category');
 
@@ -146,6 +146,26 @@ export function MyCourses() {
         </div>
 
         {/* Course Grid */}
+        {isCoursesLoading ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="bg-white rounded-2xl border border-sand-200 p-5 animate-pulse space-y-4">
+                <div className="flex justify-between gap-3">
+                  <div className="space-y-2 flex-1">
+                    <div className="h-5 bg-sand-200 rounded w-3/4" />
+                    <div className="h-3.5 bg-sand-100 rounded w-1/2" />
+                  </div>
+                  <div className="w-12 h-12 rounded-full bg-sand-200 shrink-0" />
+                </div>
+                <div className="h-2 bg-sand-100 rounded-full w-full" />
+                <div className="flex justify-between">
+                  <div className="h-5 bg-sand-100 rounded-full w-20" />
+                  <div className="h-5 bg-sand-100 rounded w-16" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredCourses.map((course, index) => {
             const effectiveFormatKey =
@@ -231,9 +251,10 @@ export function MyCourses() {
             );
           })}
         </div>
+        )}
 
         {/* Empty State */}
-        {filteredCourses.length === 0 && (
+        {!isCoursesLoading && filteredCourses.length === 0 && (
           <div className="text-center py-16">
             <BookOpen className="w-12 h-12 text-ink-300 mx-auto mb-4" />
             <h3 className="font-heading text-lg font-semibold text-ink-700 mb-2">No courses found</h3>

@@ -520,9 +520,8 @@ export default function AcademicTimetableModal({ isOpen, onClose }) {
                     {/* Slots List */}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                       {daySlots.map((slot) => {
-                        const isOnline = slot.modality === 'online_meet';
-                        const meetUrl =
-                          slot.meetLink || 'https://meet.google.com/cbh-ywhg-upu';
+                        const isOnline = slot.modality === 'online_meet' || slot.modality === 'hybrid';
+                        const meetUrl = slot.meetLink || null;
 
                         return (
                           <div
@@ -584,7 +583,7 @@ export default function AcademicTimetableModal({ isOpen, onClose }) {
                             </div>
 
                             {/* Action Buttons */}
-                            {isOnline ? (
+                            {isOnline && meetUrl ? (
                               <div className="pt-2 flex items-center justify-between gap-2 border-t border-sand-100">
                                 <button
                                   type="button"
@@ -605,7 +604,7 @@ export default function AcademicTimetableModal({ isOpen, onClose }) {
                                 </button>
 
                                 <a
-                                  href={meetUrl}
+                                  href={/^https?:\/\//i.test(meetUrl) ? meetUrl : `https://${meetUrl}`}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0B3324] hover:bg-[#072318] text-white text-xs font-bold transition-all shadow-2xs"
@@ -614,7 +613,7 @@ export default function AcademicTimetableModal({ isOpen, onClose }) {
                                   <ExternalLink size={12} />
                                 </a>
                               </div>
-                            ) : (
+                            ) : !isOnline ? (
                               <div className="pt-2 flex items-center justify-between text-xs text-ink-500 border-t border-sand-100">
                                 <span className="text-[11px]">
                                   Venue: DHA Phase 6 Lahore
@@ -623,7 +622,7 @@ export default function AcademicTimetableModal({ isOpen, onClose }) {
                                   {slot.roomCapacity || 35} Seats
                                 </span>
                               </div>
-                            )}
+                            ) : null}
                           </div>
                         );
                       })}

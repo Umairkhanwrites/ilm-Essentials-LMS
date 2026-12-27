@@ -27,13 +27,14 @@ import {
   Menu,
 } from 'lucide-react';
 
-import { currentUser } from '../../data/mockData';
+import { useAuth } from '../../context/AuthContext';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 
 /** Returns user initials from full name */
-function getInitials(name) {
-  return name
+function getInitials(name = 'S') {
+  return String(name || 'S')
     .split(' ')
+    .filter(Boolean)
     .map((n) => n[0])
     .join('')
     .toUpperCase()
@@ -70,6 +71,10 @@ const overlayVariants = {
  * @param {function} [props.onMobileClose] - Callback to close mobile drawer
  */
 export default function Sidebar({ mobileOpen = false, onMobileClose }) {
+  const { user } = useAuth();
+  const displayName = user?.name || 'Student';
+  const displayEmail = user?.email || '';
+  const displayAvatar = user?.avatar || user?.avatar_url || null;
   const [collapsed, setCollapsed] = useState(false);
   const isDesktop = useMediaQuery('(min-width: 1024px)');
 
@@ -119,15 +124,15 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
       )}
     >
       <div className={clsx('flex items-center', isExpanded ? 'gap-3' : 'justify-center')}>
-        {currentUser.avatar ? (
+        {displayAvatar ? (
           <img
-            src={currentUser.avatar}
-            alt={currentUser.name}
+            src={displayAvatar}
+            alt={displayName}
             className="h-9 w-9 rounded-full object-cover ring-2 ring-primary-200 flex-shrink-0"
           />
         ) : (
           <span className="flex h-9 w-9 items-center justify-center rounded-full bg-primary-700 text-white text-xs font-bold ring-2 ring-primary-200 flex-shrink-0">
-            {getInitials(currentUser.name)}
+            {getInitials(displayName)}
           </span>
         )}
         {isExpanded && (
@@ -138,8 +143,8 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
             transition={{ duration: 0.15 }}
             className="overflow-hidden"
           >
-            <p className="text-sm font-medium text-ink-900 truncate">{currentUser.name}</p>
-            <p className="text-xs text-ink-500 truncate">{currentUser.email}</p>
+            <p className="text-sm font-medium text-ink-900 truncate">{displayName}</p>
+            <p className="text-xs text-ink-500 truncate">{displayEmail}</p>
           </motion.div>
         )}
       </div>

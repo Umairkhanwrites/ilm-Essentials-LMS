@@ -5760,7 +5760,28 @@ export function useSupabaseNotifications(studentId = null) {
 
   useEffect(() => {
     fetchNotifications();
-  }, [fetchNotifications]);
+    if (!isSupabaseConfigured || !UUID_REGEX.test(String(studentId || ''))) return;
+
+    const channel = supabase
+      .channel(`notifications:${studentId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'notifications',
+          filter: `student_id=eq.${studentId}`,
+        },
+        () => {
+          fetchNotifications();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [fetchNotifications, studentId]);
 
   const markRead = useCallback(async (notifId) => {
     if (!notifId) return;

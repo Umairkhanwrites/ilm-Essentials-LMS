@@ -16,8 +16,9 @@ import {
 
 export default function QuickStats({ onOpenAssignments }) {
   const { user } = useAuth();
-  const { courses } = useStudentEnrolledCourses(user?.id);
-  const { pendingCount, nextDeadline } = useStudentAssignmentsAndQuizzes(user?.id, courses);
+  const { courses, isLoading: isCoursesLoading } = useStudentEnrolledCourses(user?.id);
+  const { pendingCount, nextDeadline, isLoading: isAssignLoading } = useStudentAssignmentsAndQuizzes(user?.id, courses);
+  const isLoading = isCoursesLoading && courses.length === 0;
 
   const totalCompletedLessons = courses.reduce(
     (sum, c) => sum + (Number(c.completedLessons) || 0),
@@ -128,17 +129,26 @@ export default function QuickStats({ onOpenAssignments }) {
 
             {/* Metric Value + Subtle Context Subtext */}
             <div className="mt-3">
-              <p className="font-heading text-2xl sm:text-3xl font-bold text-ink-900 tracking-tight leading-none">
-                {stat.value}
-              </p>
-              {stat.subtext && (
-                <p
-                  className={`text-[11px] mt-1 font-normal ${
-                    stat.highlight ? 'text-amber-700 font-medium' : 'text-ink-400'
-                  }`}
-                >
-                  {stat.subtext}
-                </p>
+              {isLoading || (stat.id === 'assignments' && isAssignLoading) ? (
+                <div className="space-y-1.5 animate-pulse">
+                  <div className="h-7 w-14 rounded-lg bg-sand-200" />
+                  <div className="h-3 w-24 rounded bg-sand-100" />
+                </div>
+              ) : (
+                <>
+                  <p className="font-heading text-2xl sm:text-3xl font-bold text-ink-900 tracking-tight leading-none">
+                    {stat.value}
+                  </p>
+                  {stat.subtext && (
+                    <p
+                      className={`text-[11px] mt-1 font-normal ${
+                        stat.highlight ? 'text-amber-700 font-medium' : 'text-ink-400'
+                      }`}
+                    >
+                      {stat.subtext}
+                    </p>
+                  )}
+                </>
               )}
             </div>
           </motion.div>

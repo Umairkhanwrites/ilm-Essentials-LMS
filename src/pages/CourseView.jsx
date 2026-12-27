@@ -510,6 +510,31 @@ export default function CourseView() {
     );
   }
 
+  if (isSupabaseConfigured && hasSbCourseLoaded && !sbCourse) {
+    return (
+      <Layout>
+        <div className="max-w-lg mx-auto my-16 bg-white rounded-2xl border border-sand-200 p-8 text-center space-y-4 shadow-xs">
+          <div className="w-12 h-12 rounded-2xl bg-sand-100 text-primary-900 flex items-center justify-center mx-auto">
+            <BookOpen size={22} />
+          </div>
+          <h2 className="font-heading text-xl font-bold text-ink-900">Course Not Found</h2>
+          <p className="text-xs sm:text-sm text-ink-500 leading-relaxed">
+            This course does not exist or you are not currently enrolled in it.
+          </p>
+          <div className="pt-2">
+            <Link
+              to="/courses"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B3324] hover:bg-[#072419] text-white text-xs font-bold transition-colors"
+            >
+              <ChevronLeft size={14} />
+              <span>Back to My Courses</span>
+            </Link>
+          </div>
+        </div>
+      </Layout>
+    );
+  }
+
   return (
     <Layout fullWidth>
       {/* ── Administrator Preview Mode Bar ── */}

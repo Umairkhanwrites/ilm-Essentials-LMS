@@ -118,8 +118,8 @@ export default function AcademicSchedule() {
         </div>
       );
     }
-    const isOnline = slot.modality ? slot.modality.includes('online') : true;
-    const meetUrl = slot.meetLink || 'https://meet.google.com/cbh-ywhg-upu';
+    const isOnline = slot.modality ? slot.modality.includes('online') || slot.modality === 'hybrid' : true;
+    const meetUrl = slot.meetLink || null;
 
     return (
       <div className="flex flex-col items-center justify-center space-y-1">
@@ -134,7 +134,7 @@ export default function AcademicSchedule() {
             {slot.topic}
           </span>
         )}
-        {isOnline ? (
+        {isOnline && meetUrl ? (
           <a
             href={/^https?:\/\//i.test(meetUrl) ? meetUrl : `https://${meetUrl}`}
             target="_blank"
@@ -143,11 +143,11 @@ export default function AcademicSchedule() {
           >
             Join Google Meet <ExternalLink size={11} />
           </a>
-        ) : (
+        ) : !isOnline ? (
           <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200/70">
             <MapPin size={11} /> {slot.campusRoom || 'DHA Lahore Campus'}
           </span>
-        )}
+        ) : null}
       </div>
     );
   };
@@ -712,9 +712,8 @@ export default function AcademicSchedule() {
                   {/* Clean Class Cards */}
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                     {daySlots.map((slot) => {
-                      const isOnline = slot.modality ? slot.modality.includes('online') : true;
-                      const meetUrl =
-                        slot.meetLink || 'https://meet.google.com/cbh-ywhg-upu';
+                      const isOnline = slot.modality ? slot.modality.includes('online') || slot.modality === 'hybrid' : true;
+                      const meetUrl = slot.meetLink || null;
 
                       return (
                         <div
@@ -771,7 +770,7 @@ export default function AcademicSchedule() {
                               {slot.instructorName}
                               {!isOnline && slot.campusRoom ? ` • ${slot.campusRoom}` : ''}
                             </span>
-                            {isOnline && (
+                            {isOnline && meetUrl && (
                               <a
                                 href={/^https?:\/\//i.test(meetUrl) ? meetUrl : `https://${meetUrl}`}
                                 target="_blank"
