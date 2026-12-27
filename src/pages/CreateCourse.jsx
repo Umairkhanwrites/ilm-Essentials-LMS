@@ -392,6 +392,7 @@ export default function CreateCourse() {
     capacity: 150,
     status: 'Active',
     trackAttendance: true,
+    enableLiveMeet: true,
     learningObjectives: [],
     resources: [],
     modules: [],
@@ -572,6 +573,7 @@ export default function CreateCourse() {
         capacity: existing.capacity || (isFoundations ? 150 : 100),
         status: existing.status || 'Active',
         trackAttendance: existing.trackAttendance !== false && existing.track_attendance !== false,
+        enableLiveMeet: existing.enableLiveMeet !== false && existing.enable_live_meet !== false,
         learningObjectives:
           Array.isArray(existing.learningObjectives) && existing.learningObjectives.length > 0
             ? existing.learningObjectives
@@ -1302,6 +1304,7 @@ export default function CreateCourse() {
         capacity: Number(formData.capacity) || (isFoundations ? 150 : 100),
         status: statusOverride || formData.status,
         trackAttendance: formData.trackAttendance !== false,
+        enableLiveMeet: formData.enableLiveMeet !== false,
         startDate: formData.startDate,
         endDate: formData.endDate,
         duration: formData.duration,
@@ -1309,10 +1312,10 @@ export default function CreateCourse() {
         selectedDays: formData.selectedDays || [],
         startTime: formData.startTime || '',
         endTime: formData.endTime || '',
-        meetingLink: (isOnline || isHybrid) ? normalizeExternalUrl(formData.meetingLink) : '',
-        meetingPlatform: formData.meetingPlatform,
-        meetingPasscode: formData.meetingPasscode,
-        meetingInstructions: formData.meetingInstructions,
+        meetingLink: (isOnline || isHybrid) && formData.enableLiveMeet !== false ? normalizeExternalUrl(formData.meetingLink) : '',
+        meetingPlatform: formData.enableLiveMeet !== false ? formData.meetingPlatform : '',
+        meetingPasscode: formData.enableLiveMeet !== false ? formData.meetingPasscode : '',
+        meetingInstructions: formData.enableLiveMeet !== false ? formData.meetingInstructions : '',
         campusLocation: (isOnsite || isHybrid) ? formData.campusLocation : '',
         campusRoom: formData.campusRoom,
         venue: isOnline
@@ -1971,16 +1974,49 @@ export default function CreateCourse() {
 
                 {/* 3. Delivery Details: Meeting Link (Online/Hybrid) & Venue (Onsite/Hybrid) */}
                 {(formData.classCategory === 'online' || formData.classCategory === 'hybrid') && (
-                  <div className="p-5 rounded-2xl bg-emerald-50/50 border border-emerald-200 space-y-4">
-                    <div className="flex items-center justify-between border-b border-emerald-200/80 pb-3">
-                      <div className="flex items-center gap-2">
-                        <Video size={16} className="text-emerald-700" />
-                        <h3 className="text-sm font-bold text-emerald-950 uppercase tracking-wider">
-                          Live Online Class Meeting Link &amp; Platform
-                        </h3>
+                  <div className={`p-5 rounded-2xl border space-y-4 transition-colors ${formData.enableLiveMeet !== false ? 'bg-emerald-50/50 border-emerald-200' : 'bg-sand-50/70 border-sand-200'}`}>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-sand-200/80 pb-3">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <Video size={16} className={formData.enableLiveMeet !== false ? 'text-emerald-700' : 'text-ink-400'} />
+                          <h3 className={`text-sm font-bold uppercase tracking-wider ${formData.enableLiveMeet !== false ? 'text-emerald-950' : 'text-ink-800'}`}>
+                            Live Online Classes (Google Meet / Zoom)
+                          </h3>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                              formData.enableLiveMeet !== false
+                                ? 'bg-emerald-100/80 text-emerald-900 border-emerald-200'
+                                : 'bg-sand-200/80 text-ink-600 border-sand-300'
+                            }`}
+                          >
+                            {formData.enableLiveMeet !== false ? 'Enabled' : 'Disabled'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-ink-600">
+                          {formData.enableLiveMeet !== false
+                            ? 'Students will see the Join Meet link in their Course Header, Timetable, and Upcoming Schedule.'
+                            : 'No live online classes for this course — Google Meet links are skipped and hidden everywhere for students.'}
+                        </p>
                       </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={formData.enableLiveMeet !== false}
+                        onClick={() => updateFormField('enableLiveMeet', formData.enableLiveMeet === false)}
+                        className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                          formData.enableLiveMeet !== false ? 'bg-primary-900' : 'bg-sand-300'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                            formData.enableLiveMeet !== false ? 'translate-x-6' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
                     </div>
 
+                    {formData.enableLiveMeet !== false && (
+                      <>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                       <div className="sm:col-span-2">
                         <label className="block text-xs font-bold uppercase tracking-wider text-ink-700 mb-1.5">
@@ -2054,6 +2090,8 @@ export default function CreateCourse() {
                         />
                       </div>
                     </div>
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -2499,7 +2537,8 @@ export default function CreateCourse() {
                                   {isEditorOpen && (
                                     <div className="border-t border-sand-200 p-4 bg-sand-50/60 space-y-4">
                                       {/* LIVE CLASS MEETING LINK (Inherited automatically from Course Step 2 Schedule) */}
-                                      {(formData.classCategory === 'online' || formData.classCategory === 'hybrid') && (
+                                      {(formData.classCategory === 'online' || formData.classCategory === 'hybrid') &&
+                                        formData.enableLiveMeet !== false && (
                                         <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2">
                                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
                                             <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
@@ -3061,20 +3100,24 @@ export default function CreateCourse() {
                 {/* Delivery Mode & Meeting / Campus details review */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                   {(formData.classCategory === 'online' || formData.classCategory === 'hybrid') && (
-                    <div className="p-4 bg-emerald-50 rounded-xl border border-emerald-200 space-y-1.5">
+                    <div className={`p-4 rounded-xl border space-y-1.5 ${formData.enableLiveMeet !== false ? 'bg-emerald-50 border-emerald-200' : 'bg-sand-50 border-sand-200'}`}>
                       <div className="flex items-center justify-between">
-                        <span className="text-emerald-900 font-bold uppercase tracking-wider text-[10px] flex items-center gap-1">
+                        <span className={`font-bold uppercase tracking-wider text-[10px] flex items-center gap-1 ${formData.enableLiveMeet !== false ? 'text-emerald-900' : 'text-ink-700'}`}>
                           <Video size={12} />
-                          Live Class Meeting Link ({formData.meetingPlatform})
+                          {formData.enableLiveMeet !== false
+                            ? `Live Class Meeting Link (${formData.meetingPlatform || 'Google Meet'})`
+                            : 'Live Online Classes (Google Meet)'}
                         </span>
-                        <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full">
-                          Auto Student Notifications
+                        <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${formData.enableLiveMeet !== false ? 'text-emerald-800 bg-emerald-100' : 'text-ink-600 bg-sand-200'}`}>
+                          {formData.enableLiveMeet !== false ? 'Enabled' : 'Disabled'}
                         </span>
                       </div>
-                      <div className="text-primary-950 truncate text-xs font-semibold bg-white p-2 rounded-lg border border-primary-200">
-                        {formData.meetingLink || 'No link configured'}
+                      <div className="text-primary-950 truncate text-xs font-semibold bg-white p-2 rounded-lg border border-sand-200">
+                        {formData.enableLiveMeet !== false
+                          ? (formData.meetingLink || 'No link configured')
+                          : 'Skipped — No live Google Meet links will be shown to students'}
                       </div>
-                      {formData.meetingInstructions && (
+                      {formData.enableLiveMeet !== false && formData.meetingInstructions && (
                         <p className="text-[11px] text-emerald-800">{formData.meetingInstructions}</p>
                       )}
                     </div>

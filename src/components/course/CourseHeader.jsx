@@ -48,7 +48,8 @@ export default function CourseHeader({ course, formatMeta, onBack }) {
 
   const FormatIcon = FORMAT_ICONS[course.classCategory] || FORMAT_ICONS[course.format] || GraduationCap;
 
-  const meetingUrl = course.meetingLink || (isOnline || isHybrid ? 'https://meet.google.com/cbh-ywhg-upu' : null);
+  const isLiveMeetEnabled = course.enableLiveMeet !== false && course.enable_live_meet !== false;
+  const meetingUrl = isLiveMeetEnabled && (isOnline || isHybrid) ? (course.meetingLink || null) : null;
   const campusVenue = course.campusLocation || course.venue || (isOnsite || isHybrid ? 'Ilm Essentials Campus, DHA Phase 6, Lahore' : null);
 
   const formatDate = (dateStr) => {

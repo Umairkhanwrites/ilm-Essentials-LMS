@@ -200,7 +200,7 @@ export default function UpcomingSchedule() {
           isOnline,
           isLiveNow,
           instructor: slot.instructorName,
-          meetingLink: slot.meetLink || 'https://meet.google.com/cbh-ywhg-upu',
+          meetingLink: slot.meetLink || null,
           venue: slot.campusRoom || 'DHA Lahore Campus',
           isToday,
           startTime: slot.startTime,
@@ -273,7 +273,7 @@ export default function UpcomingSchedule() {
 
         {/* Right: Actions & Expand Toggle */}
         <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
-          {primarySession.isOnline && (hasLiveToday || primaryIsLiveNow) && (
+          {primarySession.isOnline && primarySession.meetingLink && (hasLiveToday || primaryIsLiveNow) && (
             <a
               href={/^https?:\/\//i.test(primarySession.meetingLink) ? primarySession.meetingLink : `https://${primarySession.meetingLink}`}
               target="_blank"
@@ -377,7 +377,7 @@ export default function UpcomingSchedule() {
                       {session.dayLabel} • {session.time}
                     </span>
 
-                    {session.isOnline && session.isLiveNow && (
+                    {session.isOnline && session.meetingLink && session.isLiveNow && (
                       <a
                         href={/^https?:\/\//i.test(session.meetingLink) ? session.meetingLink : `https://${session.meetingLink}`}
                         target="_blank"

@@ -180,6 +180,8 @@ export function normalizeSupabaseCourse(c) {
     rawStatus: c.status || 'active',
     track_attendance: c.track_attendance !== false,
     trackAttendance: c.track_attendance !== false,
+    enable_live_meet: c.enable_live_meet !== false,
+    enableLiveMeet: c.enable_live_meet !== false,
     learningObjectives: Array.isArray(c.learning_objectives) ? c.learning_objectives : [],
     learningOutcomes: Array.isArray(c.learning_objectives) ? c.learning_objectives : [],
     courseResources: Array.isArray(c.courseResources)
@@ -2931,6 +2933,8 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
       if (sMatch) semNum = parseInt(sMatch[0], 10) || 1;
     }
 
+    const enableLiveMeet = courseData.enableLiveMeet !== false && courseData.enable_live_meet !== false;
+
     const coursePayload = {
       id: cleanId,
       pathway_id: pathwayId,
@@ -2948,10 +2952,11 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
       end_date: courseData.endDate || courseData.end_date || null,
       duration: (courseData.duration || '').trim() || null,
       schedule_notes: (courseData.schedule || courseData.scheduleNotes || courseData.schedule_notes || '').trim() || null,
-      meeting_link: (courseData.meetingLink || courseData.meeting_link || '').trim() || null,
-      meeting_platform: (courseData.meetingPlatform || courseData.meeting_platform || '').trim() || null,
-      meeting_passcode: (courseData.meetingPasscode || courseData.meeting_passcode || '').trim() || null,
-      meeting_instructions: (courseData.meetingInstructions || courseData.meeting_instructions || '').trim() || null,
+      enable_live_meet: enableLiveMeet,
+      meeting_link: enableLiveMeet ? (courseData.meetingLink || courseData.meeting_link || '').trim() || null : null,
+      meeting_platform: enableLiveMeet ? (courseData.meetingPlatform || courseData.meeting_platform || '').trim() || null : null,
+      meeting_passcode: enableLiveMeet ? (courseData.meetingPasscode || courseData.meeting_passcode || '').trim() || null : null,
+      meeting_instructions: enableLiveMeet ? (courseData.meetingInstructions || courseData.meeting_instructions || '').trim() || null : null,
       campus_location: (courseData.campusLocation || courseData.campus_location || '').trim() || null,
       campus_room: (courseData.campusRoom || courseData.campus_room || '').trim() || null,
       capacity: Number(courseData.capacity) || null,
@@ -3223,7 +3228,7 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
             end_time: sqlEnd,
             modality: slotModality,
             campus_room: (courseData.campusRoom || courseData.campusLocation || '').trim() || null,
-            meet_link: (courseData.meetingLink || '').trim() || null,
+            meet_link: enableLiveMeet ? (courseData.meetingLink || '').trim() || null : null,
             status: 'active',
           }));
 
