@@ -3450,13 +3450,23 @@ export async function enrollStudentCoursesSupabase({
       if (batchRow?.id) {
         resolvedCohortId = batchRow.id;
       } else {
-        const { data: anyBatch } = await supabase
+        // Never fall back to foundations_sem1 for modular/non-foundations pathways;
+        // ensure a dedicated modular batch exists for this pathway.
+        const modularBatchId = `${targetPathway}_modular`;
+        const { data: createdBatch } = await supabase
           .from('batches')
+          .upsert(
+            {
+              id: modularBatchId,
+              pathway_id: targetPathway,
+              name: targetPathway === 'intensives' ? 'Ilm Intensives — Modular Courses' : `${targetPathway} — Modular`,
+              status: 'active',
+            },
+            { onConflict: 'id' }
+          )
           .select('id')
-          .in('status', ['active', 'enrolling'])
-          .limit(1)
           .maybeSingle();
-        resolvedCohortId = anyBatch?.id || 'foundations_sem1';
+        resolvedCohortId = createdBatch?.id || modularBatchId;
       }
     }
 

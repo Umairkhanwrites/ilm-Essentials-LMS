@@ -109,10 +109,32 @@ serve(async (req) => {
     }
 
     if (!targetAuthUser && cleanEmail) {
-      const listRes = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 1000 });
-      targetAuthUser = listRes.data?.users?.find(
-        (u) => (u.email || "").toLowerCase() === cleanEmail
-      ) ?? null;
+      // Fast O(1) indexed lookup via public.students first (scales cleanly past 1,000+ users)
+      const { data: studentByEmail } = await supabaseAdmin
+        .from("students")
+        .select("id")
+        .eq("email", cleanEmail)
+        .maybeSingle();
+
+      if (studentByEmail?.id) {
+        const byEmailId = await supabaseAdmin.auth.admin.getUserById(studentByEmail.id);
+        if (byEmailId?.data?.user) {
+          targetAuthUser = byEmailId.data.user;
+        }
+      }
+
+      // Paginated fallback scan in case an auth user exists without a public.students row yet
+      if (!targetAuthUser) {
+        let page = 1;
+        while (!targetAuthUser && page <= 20) {
+          const listRes = await supabaseAdmin.auth.admin.listUsers({ page, perPage: 1000 });
+          const batch = listRes.data?.users || [];
+          targetAuthUser =
+            batch.find((u) => (u.email || "").toLowerCase() === cleanEmail) ?? null;
+          if (batch.length < 1000) break;
+          page++;
+        }
+      }
     }
 
     // Handle student deletion action (removes from public.students + auth.users)

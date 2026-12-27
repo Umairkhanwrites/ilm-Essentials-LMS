@@ -313,7 +313,7 @@ export async function saveStudent(studentData) {
 
   const isExistingRecord = Boolean(existing?.id || studentData.id);
   const rawPassword = studentData.password ? studentData.password.trim() : '';
-  const defaultPass = rawPassword || (targetEmail ? `${targetEmail.split('@')[0]}123` : 'student123');
+  const defaultPass = rawPassword || generateTemporaryPassword();
   // Ensure password meets Supabase Auth 6-character minimum
   const password = defaultPass.length < 6 ? `${defaultPass}123` : defaultPass;
   const shouldResetExistingPassword = isExistingRecord && rawPassword.length > 0;
@@ -399,13 +399,40 @@ export async function saveStudent(studentData) {
           : {}),
       };
 
-      const { data, error } = await supabase.functions.invoke('provision-student', {
-        body: studentPayload,
-      });
+      const invokeProvision = async () => {
+        const { data, error } = await supabase.functions.invoke('provision-student', {
+          body: studentPayload,
+        });
+        if (error) {
+          let errMsg = error.message || 'Provisioning request failed';
+          try {
+            const ctx = await error.context?.json?.();
+            if (ctx?.error) errMsg = ctx.error;
+          } catch (_) {}
+          return { ok: false, status: error.context?.status || 0, error: errMsg };
+        }
+        if (data?.error) {
+          return { ok: false, status: 400, error: data.error };
+        }
+        return { ok: true, data };
+      };
 
-      if (error) {
-        console.warn('Edge function provision note:', error.message);
-      } else if (data?.student?.id) {
+      let provRes = await invokeProvision();
+      if (!provRes.ok && (provRes.status === 401 || /unauthorized|jwt/i.test(provRes.error))) {
+        await supabase.auth.refreshSession().catch(() => {});
+        provRes = await invokeProvision();
+      }
+
+      if (!provRes.ok) {
+        console.error('Student provisioning failed:', provRes.error);
+        return {
+          success: false,
+          error: provRes.error || 'Failed to save student account in database.',
+        };
+      }
+
+      const data = provRes.data;
+      if (data?.student?.id) {
         uid = data.student.id;
         safeRecord.id = uid;
         safeRecord.uid = uid;
@@ -421,12 +448,17 @@ export async function saveStudent(studentData) {
         localStorage.setItem(STORAGE_KEY_STUDENTS, JSON.stringify(reUpdated));
       }
     } catch (provisionErr) {
-      console.warn('Student provision API note:', provisionErr.message);
+      console.error('Student provision API error:', provisionErr.message);
+      return {
+        success: false,
+        error: provisionErr?.message || 'Network error while saving student account.',
+      };
     }
   }
 
   return {
     ...safeRecord,
+    success: true,
     temporaryPassword: (!isExistingRecord ? password : (shouldResetExistingPassword ? resetPasswordValue : undefined)),
   };
 }

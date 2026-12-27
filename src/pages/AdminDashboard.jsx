@@ -699,16 +699,12 @@ export default function AdminDashboard() {
     e.preventDefault();
     if (!studentFormData.name.trim() || !studentFormData.email.trim()) return;
 
-    const defaultPassFromName = studentFormData.email.includes('@')
-      ? `${studentFormData.email.split('@')[0].trim()}123`
-      : 'student123';
-
     const typedPassword = studentFormData.password.trim();
     const isPasswordResetOnEdit = Boolean(editingStudent && typedPassword.length > 0);
 
     const chosenPassword = editingStudent
       ? typedPassword
-      : (typedPassword || defaultPassFromName);
+      : (typedPassword || generateTemporaryPassword());
 
     const payload = {
       ...(editingStudent ? { id: editingStudent.id } : {}),
@@ -739,6 +735,10 @@ export default function AdminDashboard() {
     };
 
     const saved = await saveStudent(payload);
+    if (saved?.success === false) {
+      alert(saved.error || 'Could not save student account to database. Please try again.');
+      return;
+    }
 
     await Promise.all([
       refetchSbStudents ? refetchSbStudents() : Promise.resolve(),
