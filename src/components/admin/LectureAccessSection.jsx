@@ -45,6 +45,7 @@ import {
   setBulkLessonAccessOverridesSupabase,
 } from '../../hooks/useSupabaseData';
 import { isSupabaseConfigured } from '../../services/supabase';
+import { sendTemplatedNotification } from '../../services/messageTemplates';
 import MinimalDropdown from './MinimalDropdown';
 
 export default function LectureAccessSection({
@@ -532,6 +533,32 @@ export default function LectureAccessSection({
 
     const scopeSuffix =
       targetLessons.length > 1 ? ` across ${targetLessons.length} lessons` : '';
+
+    // Notify student in-app when Lecture Access is explicitly granted (respects Admin -> Communications toggle)
+    if (isSupabaseConfigured && newStatus === 'granted' && student?.id) {
+      const durLabel = durationType === '7_days' ? '7-Day' : 'Lifetime';
+      const firstLesson = targetLessons[0];
+      const crsTitle = firstLesson?.courseTitle || activeCourse?.title || 'your course';
+      const lesTitle =
+        targetLessons.length > 1
+          ? `${targetLessons.length} lessons`
+          : (firstLesson?.title || 'selected lecture');
+      sendTemplatedNotification({
+        studentIds: [student.id],
+        courseId: firstLesson?.courseId || activeCourse?.id || null,
+        templateKey: 'notif_lecture_access',
+        type: 'announcement',
+        variables: {
+          course_title: crsTitle,
+          lesson_title: lesTitle,
+          access_duration: durLabel,
+        },
+        fallbackTitle: `Lecture Access Granted (${durLabel})`,
+        fallbackMessage: `Administration has granted you ${durLabel} access to ${lesTitle} in ${crsTitle}.`,
+        link: firstLesson?.courseId ? `/course/${firstLesson.courseId}` : '/my-courses',
+      }).catch(() => {});
+    }
+
     if (onShowToast) {
       if (newStatus === 'granted') {
         const durLabel = durationType === '7_days' ? '7-Day' : 'Lifetime';
@@ -609,6 +636,32 @@ export default function LectureAccessSection({
 
     const scopeSuffix =
       targetLessons.length > 1 ? ` across ${targetLessons.length} lessons` : '';
+
+    // Notify student in-app when Lecture Access is explicitly granted (respects Admin -> Communications toggle)
+    if (isSupabaseConfigured && newStatus === 'granted' && student?.id) {
+      const durLabel = durationType === '7_days' ? '7-Day' : 'Lifetime';
+      const firstLesson = targetLessons[0];
+      const crsTitle = firstLesson?.courseTitle || activeCourse?.title || 'your course';
+      const lesTitle =
+        targetLessons.length > 1
+          ? `${targetLessons.length} lessons`
+          : (firstLesson?.title || 'selected lecture');
+      sendTemplatedNotification({
+        studentIds: [student.id],
+        courseId: firstLesson?.courseId || activeCourse?.id || null,
+        templateKey: 'notif_lecture_access',
+        type: 'announcement',
+        variables: {
+          course_title: crsTitle,
+          lesson_title: lesTitle,
+          access_duration: durLabel,
+        },
+        fallbackTitle: `Lecture Access Granted (${durLabel})`,
+        fallbackMessage: `Administration has granted you ${durLabel} access to ${lesTitle} in ${crsTitle}.`,
+        link: firstLesson?.courseId ? `/course/${firstLesson.courseId}` : '/my-courses',
+      }).catch(() => {});
+    }
+
     if (onShowToast) {
       if (newStatus === 'granted') {
         const durLabel = durationType === '7_days' ? '7-Day' : 'Lifetime';

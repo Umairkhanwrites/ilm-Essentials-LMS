@@ -572,6 +572,27 @@ export default function AdminDashboard() {
       deliveryMode,
     });
     if (res.success) {
+      // Send Course / Program Enrollment Confirmation email (non-blocking)
+      const targetStd = (students || []).find((s) => s.id === studentId);
+      if (targetStd?.email) {
+        const matchedPathway = (pathways || []).find((p) => p.id === pathwayId || p.slug === pathwayId);
+        const enrolledTitles = (courseIds || [])
+          .map((cid) => (courses || []).find((c) => c.id === cid)?.title)
+          .filter(Boolean);
+        sendLmsEmail({
+          to: targetStd.email,
+          templateKey: 'email_enrollment_confirmation',
+          variables: {
+            student_name: targetStd.name || 'Student',
+            roll_number: targetStd.rollNumber || targetStd.roll_number || '',
+            program_name: matchedPathway?.name || enrolledTitles[0] || 'Ilm Essentials',
+            course_title: enrolledTitles.length > 0 ? enrolledTitles.join(', ') : (matchedPathway?.name || 'Course'),
+            delivery_group: deliveryMode === 'onsite' ? 'On-Site Group' : 'Online Group',
+            portal_url: 'https://learn.ilmessentials.pk/my-courses',
+          },
+        }).catch(() => {});
+      }
+
       await Promise.all([
         refetchSbStudents ? refetchSbStudents() : Promise.resolve(),
         refetchSbCourses ? refetchSbCourses() : Promise.resolve(),
@@ -2852,6 +2873,11 @@ export default function AdminDashboard() {
       const notifRes = await notifyCourseEnrolledStudentsSupabase({
         courseId: slotData.courseId,
         type: 'schedule_update',
+        templateKey: 'notif_schedule_update',
+        variables: {
+          course_title: slotData.courseTitle,
+          session_time: `${slotData.dayOfWeek} · ${timeRange} PKT`,
+        },
         title: `Schedule Update: ${slotData.courseTitle}`,
         message: notifMsg,
         link: '/schedule',
@@ -2915,6 +2941,11 @@ export default function AdminDashboard() {
     const res = await notifyCourseEnrolledStudentsSupabase({
       courseId: slot.courseId,
       type: 'schedule_update',
+      templateKey: 'notif_schedule_update',
+      variables: {
+        course_title: slot.courseTitle,
+        session_time: `${slot.dayOfWeek} · ${timeRange} PKT`,
+      },
       title: `Class Reminder: ${slot.courseTitle}`,
       message: `${slot.dayOfWeek}, ${timeRange} PKT with ${slot.instructorName}. ${locationLine}.`,
       link: '/schedule',
@@ -8817,6 +8848,9 @@ export default function AdminDashboard() {
           {activeTab === 'communications' && isTabAllowed('communications') && (
             <AdminCommunicationsTab
               adminName={user?.name || 'Administrator'}
+              students={students}
+              courses={courses}
+              pathways={pathways}
               onShowToast={(toast) => {
                 setAccessToast(toast);
                 setTimeout(() => setAccessToast(null), 3500);

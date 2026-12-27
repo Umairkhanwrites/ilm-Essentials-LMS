@@ -12,6 +12,11 @@ import {
   Info,
   CheckCircle2,
   Send,
+  Megaphone,
+  History,
+  RefreshCw,
+  Search,
+  Users,
 } from 'lucide-react';
 import {
   fetchMessageTemplates,
@@ -19,16 +24,40 @@ import {
   resetMessageTemplateToDefault,
   renderTemplateString,
   sendLmsEmail,
+  fetchEmailLogs,
+  sendTemplatedNotification,
   SAMPLE_PREVIEW_DATA,
 } from '../../services/messageTemplates';
 
-export default function AdminCommunicationsTab({ adminName = 'Administrator', onShowToast }) {
+export default function AdminCommunicationsTab({
+  adminName = 'Administrator',
+  students = [],
+  courses = [],
+  pathways = [],
+  onShowToast,
+}) {
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
 
-  const [activeChannel, setActiveChannel] = useState('email'); // 'email' | 'notification'
+  const [activeChannel, setActiveChannel] = useState('email'); // 'email' | 'notification' | 'broadcast' | 'logs'
   const [selectedKey, setSelectedKey] = useState('');
+
+  // Broadcast Composer state
+  const [bcAudienceType, setBcAudienceType] = useState('all'); // 'all' | 'pathway' | 'course'
+  const [bcPathwayId, setBcPathwayId] = useState('');
+  const [bcCourseId, setBcCourseId] = useState('');
+  const [bcSendPortal, setBcSendPortal] = useState(true);
+  const [bcSendEmail, setBcSendEmail] = useState(false);
+  const [bcSubject, setBcSubject] = useState('');
+  const [bcBody, setBcBody] = useState('');
+  const [bcSending, setBcSending] = useState(false);
+  const [bcProgress, setBcProgress] = useState(null); // { sent, total, failed }
+
+  // Email Delivery Logs state
+  const [emailLogs, setEmailLogs] = useState([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [logsSearch, setLogsSearch] = useState('');
 
   // Draft state for currently selected template
   const [draftSubject, setDraftSubject] = useState('');
@@ -61,6 +90,153 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
   useEffect(() => {
     loadTemplates();
   }, [loadTemplates]);
+
+  const loadEmailLogs = useCallback(async () => {
+    setLogsLoading(true);
+    try {
+      const rows = await fetchEmailLogs(150);
+      setEmailLogs(rows);
+    } catch (err) {
+      setErrorMsg(err?.message || 'Failed to load email delivery logs.');
+    } finally {
+      setLogsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeChannel === 'logs') {
+      loadEmailLogs();
+    }
+  }, [activeChannel, loadEmailLogs]);
+
+  // Compute broadcast target students
+  const broadcastTargets = useMemo(() => {
+    const activeStudents = (students || []).filter(
+      (s) => s && (s.status || 'Active').toLowerCase() !== 'suspended'
+    );
+    if (bcAudienceType === 'all') return activeStudents;
+    if (bcAudienceType === 'course' && bcCourseId) {
+      const crs = (courses || []).find((c) => c.id === bcCourseId);
+      const enrolledSet = new Set(crs?.enrolledStudentIds || []);
+      return activeStudents.filter((s) => enrolledSet.has(s.id));
+    }
+    if (bcAudienceType === 'pathway' && bcPathwayId) {
+      const pathwayCourseIds = new Set(
+        (courses || [])
+          .filter((c) => (c.category || c.pathway_id) === bcPathwayId)
+          .map((c) => c.id)
+      );
+      const enrolledSet = new Set();
+      (courses || []).forEach((c) => {
+        if (pathwayCourseIds.has(c.id)) {
+          (c.enrolledStudentIds || []).forEach((sid) => enrolledSet.add(sid));
+        }
+      });
+      return activeStudents.filter((s) => enrolledSet.has(s.id));
+    }
+    return [];
+  }, [students, courses, bcAudienceType, bcPathwayId, bcCourseId]);
+
+  const handleSendBroadcast = async (e) => {
+    e.preventDefault();
+    if (bcSending) return;
+    setErrorMsg('');
+
+    if (!bcSubject.trim() || !bcBody.trim()) {
+      setErrorMsg('Please enter both an announcement title/subject and message.');
+      return;
+    }
+    if (!bcSendPortal && !bcSendEmail) {
+      setErrorMsg('Select at least one delivery channel (Portal Notification or Email).');
+      return;
+    }
+    if (broadcastTargets.length === 0) {
+      setErrorMsg('No active students match the selected audience.');
+      return;
+    }
+    if (
+      bcSendEmail &&
+      !window.confirm(
+        `Send this broadcast email to ${broadcastTargets.length} student(s)?`
+      )
+    ) {
+      return;
+    }
+
+    setBcSending(true);
+    setBcProgress({ sent: 0, total: broadcastTargets.length, failed: 0 });
+    try {
+      let portalSent = 0;
+      if (bcSendPortal) {
+        const res = await sendTemplatedNotification({
+          studentIds: broadcastTargets.map((s) => s.id),
+          courseId: bcAudienceType === 'course' ? bcCourseId : null,
+          type: 'announcement',
+          fallbackTitle: bcSubject.trim(),
+          fallbackMessage: bcBody.trim(),
+          link: bcAudienceType === 'course' && bcCourseId ? `/course/${bcCourseId}` : '/dashboard',
+        });
+        if (res.success) portalSent = res.count || 0;
+      }
+
+      let emailSent = 0;
+      let emailFailed = 0;
+      if (bcSendEmail) {
+        const emailTargets = broadcastTargets.filter((s) => s.email && s.email.includes('@'));
+        setBcProgress({ sent: 0, total: emailTargets.length, failed: 0 });
+        // Safe paced sending (batches of 2 with 400ms pause to respect Google Workspace SMTP limits)
+        for (let i = 0; i < emailTargets.length; i += 2) {
+          const batch = emailTargets.slice(i, i + 2);
+          await Promise.all(
+            batch.map(async (std) => {
+              const res = await sendLmsEmail({
+                to: std.email,
+                overrideSubject: bcSubject.trim(),
+                overrideBody: bcBody.trim(),
+                overrideCtaLabel: 'Open Student Portal',
+                variables: {
+                  student_name: std.name || 'Student',
+                  portal_url: 'https://learn.ilmessentials.pk/dashboard',
+                },
+              });
+              if (res.success) emailSent += 1;
+              else emailFailed += 1;
+            })
+          );
+          setBcProgress({ sent: emailSent, total: emailTargets.length, failed: emailFailed });
+          if (i + 2 < emailTargets.length) {
+            await new Promise((r) => setTimeout(r, 400));
+          }
+        }
+      }
+
+      const parts = [];
+      if (bcSendPortal) parts.push(`${portalSent} portal notification(s)`);
+      if (bcSendEmail) parts.push(`${emailSent} email(s) sent${emailFailed > 0 ? ` (${emailFailed} failed)` : ''}`);
+      onShowToast?.({
+        title: 'Broadcast Sent',
+        message: `Delivered ${parts.join(' & ')}.`,
+      });
+      setBcSubject('');
+      setBcBody('');
+    } catch (err) {
+      setErrorMsg(err?.message || 'Broadcast failed.');
+    } finally {
+      setBcSending(false);
+    }
+  };
+
+  const filteredEmailLogs = useMemo(() => {
+    const q = logsSearch.trim().toLowerCase();
+    if (!q) return emailLogs;
+    return emailLogs.filter(
+      (log) =>
+        (log.recipient_email || '').toLowerCase().includes(q) ||
+        (log.subject || '').toLowerCase().includes(q) ||
+        (log.template_key || '').toLowerCase().includes(q) ||
+        (log.status || '').toLowerCase().includes(q)
+    );
+  }, [emailLogs, logsSearch]);
 
   const channelTemplates = useMemo(
     () => templates.filter((t) => t.channel === activeChannel),
@@ -273,6 +449,30 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
               {notifCount}
             </span>
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveChannel('broadcast')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              activeChannel === 'broadcast'
+                ? 'bg-primary-900 text-white shadow-xs'
+                : 'text-ink-600 hover:text-ink-950'
+            }`}
+          >
+            <Megaphone size={13} />
+            <span>Broadcast</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveChannel('logs')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              activeChannel === 'logs'
+                ? 'bg-primary-900 text-white shadow-xs'
+                : 'text-ink-600 hover:text-ink-950'
+            }`}
+          >
+            <History size={13} />
+            <span>Sent Log</span>
+          </button>
         </div>
       </div>
 
@@ -298,7 +498,257 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
         </div>
       )}
 
-      {loading ? (
+      {/* BROADCAST ANNOUNCEMENT COMPOSER */}
+      {activeChannel === 'broadcast' && (
+        <form onSubmit={handleSendBroadcast} className="max-w-3xl space-y-5">
+          <div className="p-4 rounded-xl bg-sand-50 border border-sand-200 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-ink-700 flex items-center gap-1.5">
+                <Users size={13} className="text-primary-800" />
+                Target Audience
+              </span>
+              <span className="text-xs font-bold text-primary-900 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                {broadcastTargets.length} Active {broadcastTargets.length === 1 ? 'Student' : 'Students'} Selected
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {[
+                { id: 'all', label: 'All Active Students' },
+                { id: 'pathway', label: 'Specific Academic Pathway' },
+                { id: 'course', label: 'Specific Course' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setBcAudienceType(opt.id)}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                    bcAudienceType === opt.id
+                      ? 'bg-primary-900 text-white border-primary-900 shadow-2xs'
+                      : 'bg-white text-ink-700 border-sand-200 hover:bg-sand-100'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {bcAudienceType === 'pathway' && (
+              <select
+                value={bcPathwayId}
+                onChange={(e) => setBcPathwayId(e.target.value)}
+                required
+                className="w-full px-3.5 py-2 rounded-xl border border-sand-300 bg-white text-xs font-medium text-ink-900"
+              >
+                <option value="">-- Select Academic Pathway --</option>
+                {(pathways || []).map((p) => (
+                  <option key={p.id || p.slug} value={p.slug || p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {bcAudienceType === 'course' && (
+              <select
+                value={bcCourseId}
+                onChange={(e) => setBcCourseId(e.target.value)}
+                required
+                className="w-full px-3.5 py-2 rounded-xl border border-sand-300 bg-white text-xs font-medium text-ink-900"
+              >
+                <option value="">-- Select Course --</option>
+                {(courses || []).map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.title} ({c.enrolledCount || 0} enrolled)
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 p-3.5 rounded-xl bg-white border border-sand-200">
+            <span className="text-xs font-bold text-ink-700">Delivery Channels:</span>
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-ink-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={bcSendPortal}
+                onChange={(e) => setBcSendPortal(e.target.checked)}
+                className="rounded accent-primary-900 cursor-pointer"
+              />
+              <Bell size={13} className="text-primary-800" />
+              <span>In-App Portal Notification</span>
+            </label>
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-ink-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={bcSendEmail}
+                onChange={(e) => setBcSendEmail(e.target.checked)}
+                className="rounded accent-primary-900 cursor-pointer"
+              />
+              <Mail size={13} className="text-primary-800" />
+              <span>Branded Email (admin@ilmessentials.pk)</span>
+            </label>
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs font-bold text-ink-700 mb-1">
+                Announcement Title / Email Subject *
+              </label>
+              <input
+                type="text"
+                required
+                value={bcSubject}
+                onChange={(e) => setBcSubject(e.target.value)}
+                placeholder="Important Academic Announcement"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-sand-300 text-xs text-ink-900 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-ink-700 mb-1">
+                Message Body *
+              </label>
+              <textarea
+                rows={6}
+                required
+                value={bcBody}
+                onChange={(e) => setBcBody(e.target.value)}
+                placeholder="Write your message to students here..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-sand-300 text-xs text-ink-900 leading-relaxed focus:outline-none focus:ring-2 focus:ring-primary-500/20 resize-y"
+              />
+            </div>
+          </div>
+
+          {bcSending && bcProgress && bcSendEmail && (
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between">
+              <span className="inline-flex items-center gap-2 font-semibold">
+                <Loader2 size={14} className="animate-spin text-emerald-700" />
+                Sending emails safely ({bcProgress.sent} / {bcProgress.total})...
+              </span>
+              {bcProgress.failed > 0 && (
+                <span className="text-rose-700 font-bold">{bcProgress.failed} failed</span>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end">
+            <button
+              type="submit"
+              disabled={bcSending || broadcastTargets.length === 0}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold shadow-xs transition-all cursor-pointer disabled:opacity-50"
+            >
+              {bcSending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+              <span>{bcSending ? 'Sending Broadcast...' : `Send to ${broadcastTargets.length} Student(s)`}</span>
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* EMAIL DELIVERY LOG TABLE */}
+      {activeChannel === 'logs' && (
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="relative w-full sm:w-80">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-ink-400" />
+              <input
+                type="text"
+                value={logsSearch}
+                onChange={(e) => setLogsSearch(e.target.value)}
+                placeholder="Search recipient, subject, template, or status..."
+                className="w-full pl-9 pr-3.5 py-2 rounded-xl border border-sand-200 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={loadEmailLogs}
+              disabled={logsLoading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-sand-200 bg-white hover:bg-sand-50 text-xs font-semibold text-ink-700 cursor-pointer self-start sm:self-auto"
+            >
+              <RefreshCw size={13} className={logsLoading ? 'animate-spin' : ''} />
+              <span>Refresh Log</span>
+            </button>
+          </div>
+
+          <div className="overflow-x-auto rounded-xl border border-sand-200">
+            <table className="w-full text-left text-xs min-w-[740px]">
+              <thead className="bg-sand-50 border-b border-sand-200 text-[11px] font-bold uppercase tracking-wider text-ink-500">
+                <tr>
+                  <th className="py-3 px-4">Date &amp; Time</th>
+                  <th className="py-3 px-4">Recipient</th>
+                  <th className="py-3 px-4">Subject &amp; Template</th>
+                  <th className="py-3 px-4">Sent By</th>
+                  <th className="py-3 px-4">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-sand-100">
+                {logsLoading ? (
+                  <tr>
+                    <td colSpan={5} className="py-10 text-center text-ink-500">
+                      <Loader2 size={18} className="animate-spin mx-auto mb-1.5 text-primary-700" />
+                      Loading email delivery log...
+                    </td>
+                  </tr>
+                ) : filteredEmailLogs.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-10 text-center text-ink-500">
+                      No email deliveries logged yet.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredEmailLogs.map((log) => (
+                    <tr key={log.id} className="hover:bg-sand-50/70">
+                      <td className="py-3 px-4 whitespace-nowrap text-ink-500 font-mono text-[11px]">
+                        {log.created_at
+                          ? new Date(log.created_at).toLocaleString('en-US', {
+                              month: 'short',
+                              day: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : '—'}
+                      </td>
+                      <td className="py-3 px-4 font-semibold text-ink-900">
+                        {log.recipient_email}
+                        {log.is_test && (
+                          <span className="ml-1.5 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                            Test
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 max-w-sm">
+                        <div className="font-semibold text-ink-900 truncate">{log.subject}</div>
+                        <div className="text-[10px] text-ink-400 font-mono">{log.template_key || 'custom'}</div>
+                        {log.error_message && (
+                          <div className="text-[10px] text-rose-700 mt-0.5">{log.error_message}</div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-ink-600">{log.sent_by || 'System'}</td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        {log.status === 'sent' ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                            Sent
+                          </span>
+                        ) : log.status === 'skipped' ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                            Skipped (Paused)
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200">
+                            Failed
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {(activeChannel === 'email' || activeChannel === 'notification') && (loading ? (
         <div className="py-16 text-center text-xs text-ink-500">
           <Loader2 size={20} className="animate-spin mx-auto mb-2 text-primary-700" />
           Loading communication templates...
@@ -616,7 +1066,7 @@ export default function AdminCommunicationsTab({ adminName = 'Administrator', on
             </div>
           )}
         </div>
-      )}
+      ))}
     </div>
   );
 }

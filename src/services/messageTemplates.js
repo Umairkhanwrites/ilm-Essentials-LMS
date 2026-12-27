@@ -222,3 +222,82 @@ export async function sendLmsEmail({
     return { success: false, error: firstErr?.message || 'Failed to send email.' };
   }
 }
+
+/**
+ * Fetch recent email delivery logs from public.email_logs (Admin only)
+ */
+export async function fetchEmailLogs(limit = 150) {
+  if (!isSupabaseConfigured) return [];
+  const { data, error } = await supabase
+    .from('email_logs')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) {
+    console.error('fetchEmailLogs error:', error);
+    throw error;
+  }
+  return Array.isArray(data) ? data : [];
+}
+
+/**
+ * Send an in-app portal notification using a live editable template from public.message_templates.
+ * Respects `is_enabled` (if paused by admin, skips cleanly without inserting).
+ */
+export async function sendTemplatedNotification({
+  studentIds = [],
+  courseId = null,
+  templateKey = null,
+  type = 'announcement',
+  variables = {},
+  fallbackTitle = '',
+  fallbackMessage = '',
+  link = null,
+}) {
+  if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const uniqueIds = Array.from(new Set((studentIds || []).filter((id) => UUID_RE.test(String(id || '')))));
+  if (uniqueIds.length === 0) return { success: true, count: 0 };
+
+  try {
+    let title = fallbackTitle;
+    let message = fallbackMessage;
+
+    if (templateKey) {
+      const { data: tpl } = await supabase
+        .from('message_templates')
+        .select('subject, body, default_subject, default_body, is_enabled')
+        .eq('key', templateKey)
+        .maybeSingle();
+
+      if (tpl) {
+        if (tpl.is_enabled === false) {
+          return { success: true, skipped: true, count: 0 };
+        }
+        const rawSubj = tpl.subject || tpl.default_subject || fallbackTitle;
+        const rawBody = tpl.body || tpl.default_body || fallbackMessage;
+        if (rawSubj) title = renderTemplateString(rawSubj, variables);
+        if (rawBody) message = renderTemplateString(rawBody, variables);
+      }
+    }
+
+    if (!message) return { success: false, error: 'Notification message is required' };
+
+    const rows = uniqueIds.map((sid) => ({
+      student_id: sid,
+      course_id: courseId || null,
+      type,
+      title: title || null,
+      message,
+      link: link || null,
+      is_read: false,
+    }));
+
+    const { error } = await supabase.from('notifications').insert(rows);
+    if (error) throw error;
+    return { success: true, count: rows.length };
+  } catch (err) {
+    console.warn('sendTemplatedNotification notice:', err?.message || err);
+    return { success: false, error: err?.message || 'Failed to send notification' };
+  }
+}

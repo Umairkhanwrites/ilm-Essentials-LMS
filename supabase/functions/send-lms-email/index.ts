@@ -162,7 +162,7 @@ serve(async (req) => {
 
     const { data: callerProfile } = await supabaseAdmin
       .from("students")
-      .select("role")
+      .select("role, name")
       .eq("id", caller.id)
       .maybeSingle();
 
@@ -171,6 +171,37 @@ serve(async (req) => {
     if (!isAdmin) {
       return jsonResponse({ error: "Forbidden: Admin privileges required." }, 403);
     }
+    const senderLabel = callerProfile?.name || caller.email || "Administrator";
+
+    const logEmailDelivery = async ({
+      recipientEmail,
+      tplKey,
+      subj,
+      status,
+      errorMessage = null,
+      testFlag = false,
+    }: {
+      recipientEmail: string;
+      tplKey?: string | null;
+      subj: string;
+      status: "sent" | "failed" | "skipped";
+      errorMessage?: string | null;
+      testFlag?: boolean;
+    }) => {
+      try {
+        await supabaseAdmin.from("email_logs").insert({
+          recipient_email: recipientEmail,
+          template_key: tplKey || null,
+          subject: subj || "(No Subject)",
+          status,
+          error_message: errorMessage,
+          sent_by: senderLabel,
+          is_test: Boolean(testFlag),
+        });
+      } catch (logErr) {
+        console.warn("email_logs insert note:", logErr);
+      }
+    };
 
     const payload = await req.json();
     const {
@@ -208,6 +239,14 @@ serve(async (req) => {
 
       if (tpl) {
         if (!isTest && tpl.is_enabled === false) {
+          await logEmailDelivery({
+            recipientEmail: recipient,
+            tplKey: templateKey,
+            subj: tpl.subject || tpl.default_subject || tpl.name,
+            status: "skipped",
+            errorMessage: `Template "${tpl.name}" is currently paused.`,
+            testFlag: false,
+          });
           return jsonResponse({
             success: true,
             skipped: true,
@@ -258,21 +297,41 @@ serve(async (req) => {
       },
     });
 
-    const info = await transporter.sendMail({
-      from: `"${fromName}" <${fromEmail}>`,
-      to: recipient,
-      replyTo: fromEmail,
-      subject: renderedSubject,
-      text: `${renderedBody}${renderedCta ? `\n\n${renderedCta}: ${finalVars.portal_url}` : ""}`,
-      html,
-    });
+    try {
+      const info = await transporter.sendMail({
+        from: `"${fromName}" <${fromEmail}>`,
+        to: recipient,
+        replyTo: fromEmail,
+        subject: renderedSubject,
+        text: `${renderedBody}${renderedCta ? `\n\n${renderedCta}: ${finalVars.portal_url}` : ""}`,
+        html,
+      });
 
-    return jsonResponse({
-      success: true,
-      messageId: info?.messageId || null,
-      to: recipient,
-      subject: renderedSubject,
-    });
+      await logEmailDelivery({
+        recipientEmail: recipient,
+        tplKey: templateKey || "custom_broadcast",
+        subj: renderedSubject,
+        status: "sent",
+        testFlag: Boolean(isTest),
+      });
+
+      return jsonResponse({
+        success: true,
+        messageId: info?.messageId || null,
+        to: recipient,
+        subject: renderedSubject,
+      });
+    } catch (smtpErr: any) {
+      await logEmailDelivery({
+        recipientEmail: recipient,
+        tplKey: templateKey || "custom_broadcast",
+        subj: renderedSubject,
+        status: "failed",
+        errorMessage: smtpErr?.message || "SMTP delivery failed",
+        testFlag: Boolean(isTest),
+      });
+      throw smtpErr;
+    }
   } catch (err: any) {
     console.error("send-lms-email error:", err);
     return jsonResponse(

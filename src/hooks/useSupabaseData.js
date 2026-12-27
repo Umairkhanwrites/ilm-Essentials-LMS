@@ -18,6 +18,7 @@ import {
   captureAttendanceSessionSnapshot,
   captureInstallmentAndInvoiceSnapshot,
 } from '../services/activityHistory.js';
+import { sendLmsEmail, sendTemplatedNotification } from '../services/messageTemplates.js';
 
 /**
  * Helper: Extract Bunny Stream Library ID & Video GUID from an embed/play URL
@@ -767,6 +768,45 @@ export async function approveInstallmentSupabase(installmentId, adminName = 'Adm
       beforeSnapshot: beforeSnap,
       afterSnapshot: data?.[0] || null,
     });
+
+    // Fire automated Fee Approved Email + In-App Notification (non-blocking)
+    try {
+      const inv = beforeSnap?.invoice;
+      const instRow = data?.[0] || beforeSnap?.installment;
+      const targetStudentId = inv?.student_id || instRow?.student_id;
+      if (targetStudentId) {
+        const { data: std } = await supabase
+          .from('students')
+          .select('name, email, roll_number')
+          .eq('id', targetStudentId)
+          .maybeSingle();
+        const amountStr = instRow?.amount ? `PKR ${Number(instRow.amount).toLocaleString()}` : 'Approved';
+        const vars = {
+          student_name: std?.name || 'Student',
+          roll_number: std?.roll_number || '',
+          amount: amountStr,
+          fee_status: 'Approved',
+          portal_url: 'https://learn.ilmessentials.pk/accounts',
+        };
+        sendTemplatedNotification({
+          studentIds: [targetStudentId],
+          templateKey: 'notif_fee_status',
+          type: 'announcement',
+          variables: vars,
+          fallbackTitle: 'Fee Payment Approved',
+          fallbackMessage: `Your fee payment (${amountStr}) has been approved by administration.`,
+          link: '/accounts',
+        }).catch(() => {});
+        if (std?.email) {
+          sendLmsEmail({
+            to: std.email,
+            templateKey: 'email_fee_approved',
+            variables: vars,
+          }).catch(() => {});
+        }
+      }
+    } catch (_) {}
+
     return { success: true, data };
   } catch (err) {
     console.error('Failed to approve installment in Supabase:', err);
@@ -800,6 +840,29 @@ export async function rejectInstallmentSupabase(installmentId, reason, adminName
       beforeSnapshot: beforeSnap,
       afterSnapshot: data?.[0] || null,
     });
+
+    // Fire automated In-App Fee Status Notification (non-blocking)
+    try {
+      const inv = beforeSnap?.invoice;
+      const instRow = data?.[0] || beforeSnap?.installment;
+      const targetStudentId = inv?.student_id || instRow?.student_id;
+      if (targetStudentId) {
+        const amountStr = instRow?.amount ? `PKR ${Number(instRow.amount).toLocaleString()}` : '';
+        sendTemplatedNotification({
+          studentIds: [targetStudentId],
+          templateKey: 'notif_fee_status',
+          type: 'announcement',
+          variables: {
+            amount: amountStr,
+            fee_status: 'Rejected',
+          },
+          fallbackTitle: 'Fee Receipt Needs Attention',
+          fallbackMessage: `Your fee receipt${amountStr ? ` (${amountStr})` : ''} was declined${reason ? `: ${reason}` : '.'}`,
+          link: '/accounts',
+        }).catch(() => {});
+      }
+    } catch (_) {}
+
     return { success: true, data };
   } catch (err) {
     console.error('Failed to reject installment in Supabase:', err);
@@ -1495,6 +1558,31 @@ export async function resolveAttendanceReviewSupabase({
       afterSnapshot: data,
     });
 
+    // Notify student about their attendance review resolution (non-blocking)
+    if (studentId) {
+      try {
+        const [{ data: crsRow }, { data: sessRow }] = await Promise.all([
+          data?.course_id ? supabase.from('courses').select('title').eq('id', data.course_id).maybeSingle() : Promise.resolve({ data: null }),
+          sessionId ? supabase.from('attendance_sessions').select('topic').eq('id', sessionId).maybeSingle() : Promise.resolve({ data: null }),
+        ]);
+        const decisionLabel = decision === 'approved' ? 'Approved' : 'Declined';
+        sendTemplatedNotification({
+          studentIds: [studentId],
+          courseId: data?.course_id || null,
+          templateKey: 'notif_attendance_review',
+          type: 'announcement',
+          variables: {
+            course_title: crsRow?.title || 'your course',
+            lesson_title: sessRow?.topic || 'class session',
+            fee_status: decisionLabel,
+          },
+          fallbackTitle: `Attendance Review ${decisionLabel}`,
+          fallbackMessage: `Your attendance review request for "${sessRow?.topic || 'class session'}" in ${crsRow?.title || 'your course'} has been ${decisionLabel.toLowerCase()}.`,
+          link: data?.course_id ? `/course/${data.course_id}` : '/dashboard',
+        }).catch(() => {});
+      } catch (_) {}
+    }
+
     return { success: true, review: data };
   };
 
@@ -1661,6 +1749,20 @@ export async function setLessonAccessOverrideSupabase({
       .single();
 
     if (error) throw error;
+
+    // Fire Admission Approved Email when status becomes 'approved' (non-blocking)
+    if (String(status || '').toLowerCase() === 'approved' && data?.email) {
+      sendLmsEmail({
+        to: data.email,
+        templateKey: 'email_admission_approved',
+        variables: {
+          student_name: data.full_name || data.name || 'Student',
+          program_name: data.program || 'Ilm Essentials',
+          portal_url: 'https://learn.ilmessentials.pk/login',
+        },
+      }).catch(() => {});
+    }
+
     return { success: true, data };
   };
 
@@ -2503,6 +2605,20 @@ export async function updateApplicationStatusSupabase(applicationId, status, con
       .single();
 
     if (error) throw error;
+
+    // Fire Admission Approved Email when status becomes 'approved' (non-blocking)
+    if (String(status || '').toLowerCase() === 'approved' && data?.email) {
+      sendLmsEmail({
+        to: data.email,
+        templateKey: 'email_admission_approved',
+        variables: {
+          student_name: data.full_name || data.name || 'Student',
+          program_name: data.program || 'Ilm Essentials',
+          portal_url: 'https://learn.ilmessentials.pk/login',
+        },
+      }).catch(() => {});
+    }
+
     return { success: true, data };
   } catch (err) {
     console.error('Failed to update application status in Supabase:', err);
@@ -5124,6 +5240,20 @@ export async function purgeSubmissionFileSupabase(submissionId, storagePath = nu
       .select()
       .single();
     if (error) throw error;
+
+    // Fire Admission Approved Email when status becomes 'approved' (non-blocking)
+    if (String(status || '').toLowerCase() === 'approved' && data?.email) {
+      sendLmsEmail({
+        to: data.email,
+        templateKey: 'email_admission_approved',
+        variables: {
+          student_name: data.full_name || data.name || 'Student',
+          program_name: data.program || 'Ilm Essentials',
+          portal_url: 'https://learn.ilmessentials.pk/login',
+        },
+      }).catch(() => {});
+    }
+
     return { success: true, data };
   } catch (err) {
     console.error('Failed to purge submission file:', err);
@@ -5403,9 +5533,22 @@ export async function saveQuickLessonSupabase({
           : type === 'assessment'
           ? 'New Quiz'
           : 'New Lesson';
+      const templateKey =
+        type === 'assignment'
+          ? 'notif_handout_uploaded'
+          : type === 'assessment'
+          ? 'notif_exam_published'
+          : 'notif_lesson_published';
+      const { data: crsInfo } = await supabase.from('courses').select('title').eq('id', courseId).maybeSingle();
       await notifyCourseEnrolledStudentsSupabase({
         courseId,
         type: notifType,
+        templateKey,
+        variables: {
+          course_title: crsInfo?.title || 'your course',
+          lesson_title: String(title).trim(),
+          item_title: String(title).trim(),
+        },
         title: kindLabel,
         message: `${kindLabel}: "${String(title).trim()}" is now available.`,
         link: `/course/${courseId}?lessonId=${savedLes.id}`,
@@ -5506,11 +5649,13 @@ export async function notifyStudentSupabase({
 export async function notifyCourseEnrolledStudentsSupabase({
   courseId,
   type = 'new_lesson',
+  templateKey = null,
+  variables = {},
   title = '',
-  message,
+  message = '',
   link = null,
 }) {
-  if (!isSupabaseConfigured || !courseId || !message) {
+  if (!isSupabaseConfigured || !courseId || (!message && !templateKey)) {
     return { success: false };
   }
   try {
@@ -5525,6 +5670,19 @@ export async function notifyCourseEnrolledStudentsSupabase({
       new Set((enrollments || []).map((e) => e.student_id).filter((id) => UUID_REGEX.test(String(id || ''))))
     );
     if (uniqueIds.length === 0) return { success: true, count: 0 };
+
+    if (templateKey) {
+      return await sendTemplatedNotification({
+        studentIds: uniqueIds,
+        courseId,
+        templateKey,
+        type,
+        variables,
+        fallbackTitle: title,
+        fallbackMessage: message,
+        link,
+      });
+    }
 
     const rows = uniqueIds.map((sid) => ({
       student_id: sid,
