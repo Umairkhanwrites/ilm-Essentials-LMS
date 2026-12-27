@@ -4580,6 +4580,11 @@ export async function saveQuickLessonSupabase({
   assignmentMaxFileSizeMb = 5,
   quizQuestions = [],
   passingScore = 70,
+  assessmentType = 'quiz',
+  maxAttempts = null,
+  timeLimitMinutes = null,
+  examDate = null,
+  afterLessonId = '__END__',
   handouts = null,
   adminName = 'Faculty Administrator',
 }) {
@@ -4620,21 +4625,30 @@ export async function saveQuickLessonSupabase({
     const lessonId = isEditing ? id : generateUuid();
 
     let displayOrder = 1;
-    if (isEditing) {
-      const { data: curLes } = await supabase
-        .from('lessons')
-        .select('display_order')
-        .eq('id', lessonId)
-        .maybeSingle();
-      displayOrder = Number(curLes?.display_order) || 1;
-    } else {
+    let modLessonsList = [];
+    {
       const { data: modLessons } = await supabase
         .from('lessons')
-        .select('display_order')
+        .select('id, display_order')
         .eq('module_id', targetModuleId)
-        .order('display_order', { ascending: false })
-        .limit(1);
-      displayOrder = (Number(modLessons?.[0]?.display_order) || 0) + 1;
+        .order('display_order', { ascending: true });
+      modLessonsList = Array.isArray(modLessons) ? modLessons : [];
+    }
+
+    const others = modLessonsList.filter((l) => l.id !== lessonId);
+    let insertIndex = others.length;
+    if (afterLessonId === '__START__') {
+      insertIndex = 0;
+    } else if (afterLessonId && afterLessonId !== '__END__') {
+      const idx = others.findIndex((l) => l.id === afterLessonId);
+      if (idx >= 0) insertIndex = idx + 1;
+    } else if (isEditing && !afterLessonId) {
+      const cur = modLessonsList.find((l) => l.id === lessonId);
+      displayOrder = Number(cur?.display_order) || 1;
+      insertIndex = -1;
+    }
+    if (insertIndex >= 0) {
+      displayOrder = insertIndex + 1;
     }
 
     const parsedBunny = type === 'video' ? extractBunnyFromUrl(videoUrl) : { libraryId: null, videoGuid: null };
@@ -4664,6 +4678,20 @@ export async function saveQuickLessonSupabase({
       .single();
 
     if (lesErr) throw lesErr;
+
+    // Re-sequence all lessons cleanly in this module when a specific position was chosen
+    if (insertIndex >= 0) {
+      const reorderedIds = [
+        ...others.slice(0, insertIndex).map((l) => l.id),
+        savedLes.id,
+        ...others.slice(insertIndex).map((l) => l.id),
+      ];
+      await Promise.all(
+        reorderedIds.map((lid, idx) =>
+          supabase.from('lessons').update({ display_order: idx + 1 }).eq('id', lid)
+        )
+      );
+    }
 
     // Sync Assignment row if type === 'assignment'
     if (type === 'assignment') {
@@ -4697,9 +4725,14 @@ export async function saveQuickLessonSupabase({
       await supabase.from('assignments').delete().eq('lesson_id', savedLes.id);
     }
 
-    // Sync Quiz rows if type === 'assessment'
+    // Sync Quiz / Midterm / Final Exam rows if type === 'assessment'
     if (type === 'assessment' && Array.isArray(quizQuestions) && quizQuestions.length > 0) {
       const passingPct = parseInt(String(passingScore || '70').replace(/\D/g, ''), 10) || 70;
+      const parsedAttempts = maxAttempts && Number(maxAttempts) > 0 ? Math.round(Number(maxAttempts)) : null;
+      const parsedTimeLimit = timeLimitMinutes && Number(timeLimitMinutes) > 0 ? Math.round(Number(timeLimitMinutes)) : null;
+      const cleanAssessmentType = ['quiz', 'midterm', 'final'].includes(assessmentType) ? assessmentType : 'quiz';
+      const cleanExamDate = examDate ? String(examDate).slice(0, 10) : null;
+
       const { data: existingQuiz } = await supabase
         .from('lesson_quizzes')
         .select('id')
@@ -4708,11 +4741,27 @@ export async function saveQuickLessonSupabase({
 
       let quizId = existingQuiz?.id;
       if (quizId) {
-        await supabase.from('lesson_quizzes').update({ passing_score_percentage: passingPct }).eq('id', quizId);
+        await supabase
+          .from('lesson_quizzes')
+          .update({
+            passing_score_percentage: passingPct,
+            assessment_type: cleanAssessmentType,
+            max_attempts: parsedAttempts,
+            time_limit_minutes: parsedTimeLimit,
+            exam_date: cleanExamDate,
+          })
+          .eq('id', quizId);
       } else {
         const { data: createdQuiz } = await supabase
           .from('lesson_quizzes')
-          .insert({ lesson_id: savedLes.id, passing_score_percentage: passingPct })
+          .insert({
+            lesson_id: savedLes.id,
+            passing_score_percentage: passingPct,
+            assessment_type: cleanAssessmentType,
+            max_attempts: parsedAttempts,
+            time_limit_minutes: parsedTimeLimit,
+            exam_date: cleanExamDate,
+          })
           .select('id')
           .single();
         quizId = createdQuiz?.id;
@@ -4797,7 +4846,7 @@ export async function saveQuickLessonSupabase({
     if (savedLes?.id) {
       await logAdminActivity({
         category: 'lessons',
-        actionType: lessonId && UUID_REGEX.test(lessonId) ? 'update' : 'create',
+        actionType: isEditing ? 'update' : 'create',
         entityType: 'lesson',
         entityId: savedLes.id,
         summary: `${lessonId && UUID_REGEX.test(lessonId) ? 'Updated' : 'Published'} lesson "${savedLes.title}"`,

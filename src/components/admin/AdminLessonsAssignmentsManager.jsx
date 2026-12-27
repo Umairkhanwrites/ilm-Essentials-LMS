@@ -103,10 +103,28 @@ export default function AdminLessonsAssignmentsManager({
 }) {
   const { assignments: sbAssignments, isLoading: asgLoading, refetch: refetchAssignments } = useSupabaseAssignments();
 
+  const [yearFilter, setYearFilter] = useState('all');
   const [courseFilter, setCourseFilter] = useState(initialCourseId || 'all');
   const [typeFilter, setTypeFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState('newest');
+
+  const availableYears = useMemo(() => {
+    const yrs = new Set();
+    (courses || []).forEach((c) => {
+      const y = Number(c.academic_year || c.academicYear || c.year);
+      if (y >= 2020) yrs.add(y);
+    });
+    if (yrs.size === 0) yrs.add(new Date().getFullYear());
+    return Array.from(yrs).sort((a, b) => b - a);
+  }, [courses]);
+
+  const yearFilteredCourses = useMemo(() => {
+    if (yearFilter === 'all') return courses || [];
+    return (courses || []).filter(
+      (c) => Number(c.academic_year || c.academicYear || c.year || 2026) === Number(yearFilter)
+    );
+  }, [courses, yearFilter]);
 
   // Full-Page Composer State
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -115,6 +133,7 @@ export default function AdminLessonsAssignmentsManager({
     courseId: '',
     moduleId: '',
     newModuleTitle: '',
+    afterLessonId: '__END__',
     type: 'video',
     title: '',
     durationMinutes: 45,
@@ -128,6 +147,10 @@ export default function AdminLessonsAssignmentsManager({
     assignmentSubmissionMode: 'both',
     assignmentMaxFileSizeMb: 5,
     passingScore: 70,
+    assessmentType: 'quiz',
+    maxAttempts: '',
+    timeLimitMinutes: '',
+    examDate: '',
     quizQuestions: [],
     handouts: [],
   });
@@ -181,6 +204,7 @@ export default function AdminLessonsAssignmentsManager({
             id: les.id,
             courseId: course.id,
             courseTitle: course.title,
+            academicYear: Number(course.academic_year || course.academicYear || course.year || 2026),
             moduleId: mod.id,
             moduleTitle: mod.title || `Module ${modIdx + 1}`,
             moduleOrder: Number(mod.display_order) || modIdx + 1,
@@ -193,6 +217,10 @@ export default function AdminLessonsAssignmentsManager({
             readingNotes: les.readingNotes || '',
             quizQuestions: les.quizQuestions || [],
             passingScore: parseInt(String(les.passingScore || '70').replace(/\D/g, ''), 10) || 70,
+            assessmentType: les.assessmentType || 'quiz',
+            maxAttempts: les.maxAttempts || null,
+            timeLimitMinutes: les.timeLimitMinutes || null,
+            examDate: les.examDate || null,
             assignmentId: linkedAsg?.id || les.assignmentId || null,
             assignmentInstructions: linkedAsg?.instructions ?? les.assignmentInstructions ?? '',
             assignmentDueDate: linkedAsg?.due_date || les.assignmentDueDate || null,
@@ -223,6 +251,7 @@ export default function AdminLessonsAssignmentsManager({
           id: resItem.id,
           courseId: course.id,
           courseTitle: course.title,
+          academicYear: Number(course.academic_year || course.academicYear || course.year || 2026),
           moduleId: null,
           moduleTitle: attachedLessonTitle ? `Lesson: ${attachedLessonTitle}` : 'Course-Wide Handout',
           moduleOrder: 998,
@@ -275,10 +304,11 @@ export default function AdminLessonsAssignmentsManager({
   }, [courses, sbAssignments, assignmentsByLessonId]);
 
   const typeCounts = useMemo(() => {
-    const scoped =
-      courseFilter === 'all'
-        ? unifiedItems
-        : unifiedItems.filter((i) => i.courseId === courseFilter);
+    const scoped = unifiedItems.filter((i) => {
+      if (yearFilter !== 'all' && Number(i.academicYear || 2026) !== Number(yearFilter)) return false;
+      if (courseFilter !== 'all' && i.courseId !== courseFilter) return false;
+      return true;
+    });
     return {
       all: scoped.length,
       video: scoped.filter((i) => i.type === 'video').length,
@@ -287,11 +317,13 @@ export default function AdminLessonsAssignmentsManager({
       assignment: scoped.filter((i) => i.type === 'assignment').length,
       handout: scoped.filter((i) => i.type === 'handout').length,
     };
-  }, [unifiedItems, courseFilter]);
+  }, [unifiedItems, yearFilter, courseFilter]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     const res = unifiedItems.filter((item) => {
+      const matchYear =
+        yearFilter === 'all' || Number(item.academicYear || 2026) === Number(yearFilter);
       const matchCourse = courseFilter === 'all' || item.courseId === courseFilter;
       const matchType = typeFilter === 'all' || item.type === typeFilter;
       const matchSearch =
@@ -299,7 +331,7 @@ export default function AdminLessonsAssignmentsManager({
         item.title?.toLowerCase().includes(q) ||
         item.courseTitle?.toLowerCase().includes(q) ||
         item.moduleTitle?.toLowerCase().includes(q);
-      return matchCourse && matchType && matchSearch;
+      return matchYear && matchCourse && matchType && matchSearch;
     });
 
     return [...res].sort((a, b) => {
@@ -312,12 +344,12 @@ export default function AdminLessonsAssignmentsManager({
       if (a.moduleOrder !== b.moduleOrder) return a.moduleOrder - b.moduleOrder;
       return a.lessonOrder - b.lessonOrder;
     });
-  }, [unifiedItems, courseFilter, typeFilter, searchQuery, sortBy]);
+  }, [unifiedItems, yearFilter, courseFilter, typeFilter, searchQuery, sortBy]);
 
   const contentPg = usePagination(
     filteredItems,
     20,
-    `${courseFilter}|${typeFilter}|${searchQuery}|${sortBy}`
+    `${yearFilter}|${courseFilter}|${typeFilter}|${searchQuery}|${sortBy}`
   );
 
   const selectedCourseObj = useMemo(
@@ -339,6 +371,7 @@ export default function AdminLessonsAssignmentsManager({
       courseId: targetCourseId,
       moduleId: defaultModId,
       newModuleTitle: mods.length === 0 ? 'Module 1' : '',
+      afterLessonId: '__END__',
       type: presetType,
       title: '',
       durationMinutes: 0,
@@ -352,6 +385,10 @@ export default function AdminLessonsAssignmentsManager({
       assignmentSubmissionMode: 'both',
       assignmentMaxFileSizeMb: 5,
       passingScore: 70,
+      assessmentType: 'quiz',
+      maxAttempts: '',
+      timeLimitMinutes: '',
+      examDate: '',
       quizQuestions: [],
       handouts: [],
     });
@@ -361,12 +398,21 @@ export default function AdminLessonsAssignmentsManager({
   };
 
   const openEditPage = (item) => {
+    const crs = courses.find((c) => c.id === item.courseId);
+    const mod = crs?.modules?.find((m) => m.id === item.moduleId);
+    const siblings = [...(mod?.lessons || [])].sort(
+      (a, b) => (Number(a.display_order) || 0) - (Number(b.display_order) || 0)
+    );
+    const curIdx = siblings.findIndex((l) => l.id === item.id);
+    const prevLessonId = curIdx > 0 ? siblings[curIdx - 1].id : '__START__';
+
     setEditingItem(item);
     setPendingPromptFile(null);
     setFormState({
       courseId: item.courseId,
       moduleId: item.moduleId || '__new__',
       newModuleTitle: '',
+      afterLessonId: prevLessonId,
       type: item.type || 'video',
       title: item.title || '',
       durationMinutes: item.durationMinutes || 0,
@@ -380,6 +426,10 @@ export default function AdminLessonsAssignmentsManager({
       assignmentSubmissionMode: item.assignmentSubmissionMode || 'both',
       assignmentMaxFileSizeMb: item.assignmentMaxFileSizeMb || 5,
       passingScore: item.passingScore || 70,
+      assessmentType: item.assessmentType || 'quiz',
+      maxAttempts: item.maxAttempts ? String(item.maxAttempts) : '',
+      timeLimitMinutes: item.timeLimitMinutes ? String(item.timeLimitMinutes) : '',
+      examDate: item.examDate ? String(item.examDate).slice(0, 10) : '',
       quizQuestions: Array.isArray(item.quizQuestions) ? item.quizQuestions : [],
       handouts: Array.isArray(item.resources) ? item.resources : [],
     });
@@ -574,6 +624,7 @@ export default function AdminLessonsAssignmentsManager({
         courseId: formState.courseId,
         moduleId: formState.moduleId === '__new__' ? null : formState.moduleId,
         newModuleTitle: formState.moduleId === '__new__' ? formState.newModuleTitle : '',
+        afterLessonId: formState.afterLessonId || '__END__',
         title: formState.title,
         type: formState.type,
         durationMinutes: computedDuration,
@@ -588,6 +639,10 @@ export default function AdminLessonsAssignmentsManager({
         assignmentMaxFileSizeMb: Number(formState.assignmentMaxFileSizeMb) || 5,
         quizQuestions: formState.quizQuestions,
         passingScore: formState.passingScore,
+        assessmentType: formState.assessmentType || 'quiz',
+        maxAttempts: formState.maxAttempts ? Number(formState.maxAttempts) : null,
+        timeLimitMinutes: formState.timeLimitMinutes ? Number(formState.timeLimitMinutes) : null,
+        examDate: formState.examDate || null,
         handouts: formState.handouts || [],
         adminName,
       });
@@ -1028,7 +1083,9 @@ export default function AdminLessonsAssignmentsManager({
                   <label className="block text-xs font-semibold text-ink-800 mb-1">Module</label>
                   <select
                     value={formState.moduleId}
-                    onChange={(e) => setFormState((s) => ({ ...s, moduleId: e.target.value }))}
+                    onChange={(e) =>
+                      setFormState((s) => ({ ...s, moduleId: e.target.value, afterLessonId: '__END__' }))
+                    }
                     className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm bg-white"
                   >
                     {(selectedCourseObj?.modules || []).map((m, idx) => (
@@ -1041,6 +1098,31 @@ export default function AdminLessonsAssignmentsManager({
                 </div>
               )}
             </div>
+
+            {formState.moduleId !== '__new__' && editingItem?.kind !== 'standalone_assignment' && (
+              <div>
+                <label className="block text-xs font-semibold text-ink-800 mb-1">
+                  Position in Course Series
+                </label>
+                <select
+                  value={formState.afterLessonId || '__END__'}
+                  onChange={(e) => setFormState((s) => ({ ...s, afterLessonId: e.target.value }))}
+                  className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm bg-white"
+                >
+                  <option value="__START__">At the start of this module</option>
+                  {(
+                    selectedCourseObj?.modules?.find((m) => m.id === formState.moduleId)?.lessons || []
+                  )
+                    .filter((l) => l.id !== editingItem?.id)
+                    .map((l, idx) => (
+                      <option key={l.id} value={l.id}>
+                        After Lesson {idx + 1}: {l.title}
+                      </option>
+                    ))}
+                  <option value="__END__">At the end of this module</option>
+                </select>
+              </div>
+            )}
 
             {formState.moduleId === '__new__' && editingItem?.kind !== 'standalone_assignment' && (
               <div>
@@ -1062,13 +1144,7 @@ export default function AdminLessonsAssignmentsManager({
                 type="text"
                 value={formState.title}
                 onChange={(e) => setFormState((s) => ({ ...s, title: e.target.value }))}
-                placeholder={
-                  formState.type === 'assignment'
-                    ? 'e.g., Week 2 Reflection & Worksheet Assignment'
-                    : formState.type === 'assessment'
-                    ? 'e.g., Module 1 Comprehension Quiz'
-                    : 'e.g., Lesson 5: Rules of Noon Sakinah'
-                }
+                placeholder=""
                 className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm"
                 required
               />
@@ -1309,21 +1385,85 @@ export default function AdminLessonsAssignmentsManager({
               </div>
             )}
 
-            {/* QUIZ */}
+            {/* QUIZ / MIDTERM / FINAL EXAM */}
             {formState.type === 'assessment' && (
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <label className="text-xs font-semibold text-ink-800">Passing Score (%):</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-ink-800 mb-1">Assessment Type</label>
+                    <select
+                      value={formState.assessmentType || 'quiz'}
+                      onChange={(e) => {
+                        const nextType = e.target.value;
+                        setFormState((s) => ({
+                          ...s,
+                          assessmentType: nextType,
+                          maxAttempts:
+                            (nextType === 'midterm' || nextType === 'final') && !s.maxAttempts
+                              ? '1'
+                              : s.maxAttempts,
+                          timeLimitMinutes:
+                            (nextType === 'midterm' || nextType === 'final') && !s.timeLimitMinutes
+                              ? '60'
+                              : s.timeLimitMinutes,
+                        }));
+                      }}
+                      className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs font-semibold bg-white"
+                    >
+                      <option value="quiz">Quiz (Answers shown)</option>
+                      <option value="midterm">Midterm Exam (Hidden key)</option>
+                      <option value="final">Final Exam (Hidden key)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-ink-800 mb-1">Allowed Attempts</label>
+                    <select
+                      value={formState.maxAttempts || ''}
+                      onChange={(e) => setFormState((s) => ({ ...s, maxAttempts: e.target.value }))}
+                      className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs bg-white"
+                    >
+                      <option value="">Unlimited</option>
+                      <option value="1">1 Attempt</option>
+                      <option value="2">2 Attempts</option>
+                      <option value="3">3 Attempts</option>
+                      <option value="5">5 Attempts</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-ink-800 mb-1">Time Limit (min)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="300"
+                      placeholder="Untimed"
+                      value={formState.timeLimitMinutes || ''}
+                      onChange={(e) => setFormState((s) => ({ ...s, timeLimitMinutes: e.target.value }))}
+                      className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-ink-800 mb-1">Passing Score (%)</label>
                     <input
                       type="number"
                       min="1"
                       max="100"
                       value={formState.passingScore}
                       onChange={(e) => setFormState((s) => ({ ...s, passingScore: e.target.value }))}
-                      className="w-20 rounded-xl border border-sand-300 px-3 py-1.5 text-sm text-center"
+                      className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs bg-white"
                     />
                   </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-ink-800 mb-1">Exam Date</label>
+                    <input
+                      type="date"
+                      value={formState.examDate || ''}
+                      onChange={(e) => setFormState((s) => ({ ...s, examDate: e.target.value }))}
+                      className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs bg-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end">
                   <button
                     type="button"
                     onClick={handleAddQuizQ}
@@ -1599,12 +1739,27 @@ export default function AdminLessonsAssignmentsManager({
           />
         </div>
         <select
+          value={yearFilter}
+          onChange={(e) => {
+            setYearFilter(e.target.value);
+            setCourseFilter('all');
+          }}
+          className="px-3.5 py-2 rounded-xl border border-sand-200 bg-white text-xs sm:text-sm font-medium text-ink-700"
+        >
+          <option value="all">All Years</option>
+          {availableYears.map((yr) => (
+            <option key={yr} value={yr}>
+              {yr}
+            </option>
+          ))}
+        </select>
+        <select
           value={courseFilter}
           onChange={(e) => setCourseFilter(e.target.value)}
           className="px-3.5 py-2 rounded-xl border border-sand-200 bg-white text-xs sm:text-sm font-medium text-ink-700"
         >
           <option value="all">All Courses</option>
-          {courses.map((c) => (
+          {yearFilteredCourses.map((c) => (
             <option key={c.id} value={c.id}>
               {c.title}
             </option>
