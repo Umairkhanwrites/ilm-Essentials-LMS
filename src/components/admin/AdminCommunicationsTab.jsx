@@ -17,11 +17,14 @@ import {
   RefreshCw,
   Search,
   Users,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   fetchMessageTemplates,
   saveMessageTemplate,
   resetMessageTemplateToDefault,
+  toggleMessageTemplateEnabled,
+  bulkToggleChannelTemplates,
   renderTemplateString,
   sendLmsEmail,
   fetchEmailLogs,
@@ -40,8 +43,10 @@ export default function AdminCommunicationsTab({
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
 
-  const [activeChannel, setActiveChannel] = useState('email'); // 'email' | 'notification' | 'broadcast' | 'logs'
+  const [activeChannel, setActiveChannel] = useState('controls'); // 'controls' | 'email' | 'notification' | 'broadcast' | 'logs'
   const [selectedKey, setSelectedKey] = useState('');
+  const [togglingKey, setTogglingKey] = useState('');
+  const [bulkTogglingChannel, setBulkTogglingChannel] = useState('');
 
   // Broadcast Composer state
   const [bcAudienceType, setBcAudienceType] = useState('all'); // 'all' | 'pathway' | 'course'
@@ -384,8 +389,57 @@ export default function AdminCommunicationsTab({
     }
   };
 
-  const emailCount = templates.filter((t) => t.channel === 'email').length;
-  const notifCount = templates.filter((t) => t.channel === 'notification').length;
+  const emailTemplatesList = useMemo(
+    () => templates.filter((t) => t.channel === 'email'),
+    [templates]
+  );
+  const notifTemplatesList = useMemo(
+    () => templates.filter((t) => t.channel === 'notification'),
+    [templates]
+  );
+  const enabledEmailCount = emailTemplatesList.filter((t) => t.is_enabled).length;
+  const enabledNotifCount = notifTemplatesList.filter((t) => t.is_enabled).length;
+
+  const handleInstantToggleTemplate = async (tpl) => {
+    if (!tpl?.key || togglingKey) return;
+    const nextEnabled = !Boolean(tpl.is_enabled);
+    setTogglingKey(tpl.key);
+    setErrorMsg('');
+    try {
+      const updated = await toggleMessageTemplateEnabled(tpl, nextEnabled, adminName);
+      setTemplates((prev) => prev.map((t) => (t.key === updated.key ? updated : t)));
+      onShowToast?.({
+        title: nextEnabled ? 'Automation Enabled' : 'Automation Paused',
+        message: `"${tpl.name}" is now ${nextEnabled ? 'ON' : 'OFF'}.`,
+      });
+    } catch (err) {
+      setErrorMsg(err?.message || 'Failed to update toggle.');
+    } finally {
+      setTogglingKey('');
+    }
+  };
+
+  const handleBulkToggleChannel = async (channel, nextEnabled) => {
+    if (bulkTogglingChannel) return;
+    setBulkTogglingChannel(channel);
+    setErrorMsg('');
+    try {
+      const updatedRows = await bulkToggleChannelTemplates(channel, nextEnabled, adminName);
+      const updatedByKey = new Map(updatedRows.map((r) => [r.key, r]));
+      setTemplates((prev) => prev.map((t) => updatedByKey.get(t.key) || t));
+      onShowToast?.({
+        title: nextEnabled ? 'All Automations Enabled' : 'All Automations Paused',
+        message: `All automated ${channel === 'email' ? 'emails' : 'student notifications'} are now ${nextEnabled ? 'ON' : 'OFF'}.`,
+      });
+    } catch (err) {
+      setErrorMsg(err?.message || 'Failed to update master switch.');
+    } finally {
+      setBulkTogglingChannel('');
+    }
+  };
+
+  const emailCount = emailTemplatesList.length;
+  const notifCount = notifTemplatesList.length;
 
   const renderedSubject = renderTemplateString(draftSubject, SAMPLE_PREVIEW_DATA);
   const renderedBody = renderTemplateString(draftBody, SAMPLE_PREVIEW_DATA);
@@ -410,7 +464,19 @@ export default function AdminCommunicationsTab({
         </div>
 
         {/* Channel Switcher Pills */}
-        <div className="inline-flex items-center p-1 rounded-xl bg-sand-100 border border-sand-200 shrink-0 self-start lg:self-auto">
+        <div className="inline-flex flex-wrap items-center p-1 rounded-xl bg-sand-100 border border-sand-200 shrink-0 self-start lg:self-auto gap-0.5">
+          <button
+            type="button"
+            onClick={() => setActiveChannel('controls')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              activeChannel === 'controls'
+                ? 'bg-primary-900 text-white shadow-xs'
+                : 'text-ink-600 hover:text-ink-950'
+            }`}
+          >
+            <SlidersHorizontal size={13} />
+            <span>ON / OFF Controls</span>
+          </button>
           <button
             type="button"
             onClick={() => setActiveChannel('email')}
@@ -496,6 +562,231 @@ export default function AdminCommunicationsTab({
           <AlertCircle size={15} className="shrink-0" />
           <span>{errorMsg}</span>
         </div>
+      )}
+
+      {/* DEDICATED ON / OFF AUTOMATION CONTROLS */}
+      {activeChannel === 'controls' && (
+        loading ? (
+          <div className="py-16 text-center text-xs text-ink-500">
+            <Loader2 size={20} className="animate-spin mx-auto mb-2 text-primary-700" />
+            Loading automation controls...
+          </div>
+        ) : (
+          <div className="space-y-6">
+            {/* Master Controls Strip */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Automated Emails Master Card */}
+              <div className="p-4 rounded-2xl border border-sand-200 bg-sand-50/70 flex items-center justify-between gap-4">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-primary-900 text-white flex items-center justify-center shrink-0">
+                    <Mail size={16} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-bold text-ink-900">Automated Emails</h3>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                          enabledEmailCount > 0
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-sand-200 text-ink-600 border-sand-300'
+                        }`}
+                      >
+                        {enabledEmailCount} / {emailCount} ON
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-ink-500 mt-0.5">
+                      Sent from <code>admin@ilmessentials.pk</code>
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={bulkTogglingChannel === 'email' || enabledEmailCount === emailCount}
+                    onClick={() => handleBulkToggleChannel('email', true)}
+                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-700 hover:bg-emerald-800 text-white transition-colors cursor-pointer disabled:opacity-40"
+                  >
+                    All ON
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkTogglingChannel === 'email' || enabledEmailCount === 0}
+                    onClick={() => handleBulkToggleChannel('email', false)}
+                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white hover:bg-sand-100 text-ink-700 border border-sand-300 transition-colors cursor-pointer disabled:opacity-40"
+                  >
+                    All OFF
+                  </button>
+                </div>
+              </div>
+
+              {/* Student Portal Notifications Master Card */}
+              <div className="p-4 rounded-2xl border border-sand-200 bg-sand-50/70 flex items-center justify-between gap-4">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-primary-900 text-white flex items-center justify-center shrink-0">
+                    <Bell size={16} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-bold text-ink-900">Student Notifications</h3>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                          enabledNotifCount > 0
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-sand-200 text-ink-600 border-sand-300'
+                        }`}
+                      >
+                        {enabledNotifCount} / {notifCount} ON
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-ink-500 mt-0.5">
+                      In-app alerts on Student Portal bell icon
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={bulkTogglingChannel === 'notification' || enabledNotifCount === notifCount}
+                    onClick={() => handleBulkToggleChannel('notification', true)}
+                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-700 hover:bg-emerald-800 text-white transition-colors cursor-pointer disabled:opacity-40"
+                  >
+                    All ON
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkTogglingChannel === 'notification' || enabledNotifCount === 0}
+                    onClick={() => handleBulkToggleChannel('notification', false)}
+                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white hover:bg-sand-100 text-ink-700 border border-sand-300 transition-colors cursor-pointer disabled:opacity-40"
+                  >
+                    All OFF
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Individual Email Triggers */}
+            <div className="space-y-2.5">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-ink-500 flex items-center gap-1.5">
+                <Mail size={13} className="text-primary-800" />
+                Automated Email Controls
+              </h4>
+              <div className="divide-y divide-sand-200 rounded-2xl border border-sand-200 overflow-hidden bg-white">
+                {emailTemplatesList.map((tpl) => {
+                  const isOn = Boolean(tpl.is_enabled);
+                  const isBusy = togglingKey === tpl.key || bulkTogglingChannel === 'email';
+                  return (
+                    <div
+                      key={tpl.key}
+                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-sand-50/50 transition-colors"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs sm:text-sm font-bold text-ink-900">{tpl.name}</span>
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-sand-100 text-ink-600 border border-sand-200">
+                            {tpl.trigger_event || 'Automated Trigger'}
+                          </span>
+                        </div>
+                        {tpl.description && (
+                          <p className="text-xs text-ink-500 leading-relaxed">{tpl.description}</p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveChannel('email');
+                            setSelectedKey(tpl.key);
+                          }}
+                          className="text-[11px] font-semibold text-primary-800 hover:text-primary-950 hover:underline cursor-pointer"
+                        >
+                          Edit Template
+                        </button>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isOn}
+                          disabled={isBusy}
+                          onClick={() => handleInstantToggleTemplate(tpl)}
+                          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                            isOn ? 'bg-primary-900' : 'bg-sand-300'
+                          }`}
+                          title={isOn ? 'Click to pause this automated email' : 'Click to enable this automated email'}
+                        >
+                          <span
+                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                              isOn ? 'translate-x-6' : 'translate-x-1'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Individual Notification Triggers */}
+            <div className="space-y-2.5">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-ink-500 flex items-center gap-1.5">
+                <Bell size={13} className="text-primary-800" />
+                Student Portal Notification Controls
+              </h4>
+              <div className="divide-y divide-sand-200 rounded-2xl border border-sand-200 overflow-hidden bg-white">
+                {notifTemplatesList.map((tpl) => {
+                  const isOn = Boolean(tpl.is_enabled);
+                  const isBusy = togglingKey === tpl.key || bulkTogglingChannel === 'notification';
+                  return (
+                    <div
+                      key={tpl.key}
+                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-sand-50/50 transition-colors"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs sm:text-sm font-bold text-ink-900">{tpl.name}</span>
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-sand-100 text-ink-600 border border-sand-200">
+                            {tpl.trigger_event || 'Automated Trigger'}
+                          </span>
+                        </div>
+                        {tpl.description && (
+                          <p className="text-xs text-ink-500 leading-relaxed">{tpl.description}</p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveChannel('notification');
+                            setSelectedKey(tpl.key);
+                          }}
+                          className="text-[11px] font-semibold text-primary-800 hover:text-primary-950 hover:underline cursor-pointer"
+                        >
+                          Edit Template
+                        </button>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isOn}
+                          disabled={isBusy}
+                          onClick={() => handleInstantToggleTemplate(tpl)}
+                          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                            isOn ? 'bg-primary-900' : 'bg-sand-300'
+                          }`}
+                          title={isOn ? 'Click to pause this notification' : 'Click to enable this notification'}
+                        >
+                          <span
+                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                              isOn ? 'translate-x-6' : 'translate-x-1'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )
       )}
 
       {/* BROADCAST ANNOUNCEMENT COMPOSER */}

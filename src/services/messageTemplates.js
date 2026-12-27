@@ -91,6 +91,97 @@ export async function saveMessageTemplate(template, adminName = 'Administrator')
   return data;
 }
 
+/**
+ * Instantly toggle a single email or notification template ON/OFF in public.message_templates
+ */
+export async function toggleMessageTemplateEnabled(template, nextEnabled, adminName = 'Administrator') {
+  if (!isSupabaseConfigured) throw new Error('Supabase is not configured.');
+  if (!template?.key) throw new Error('Template key is required.');
+
+  const execute = async () => {
+    const { data, error } = await supabase
+      .from('message_templates')
+      .update({
+        is_enabled: Boolean(nextEnabled),
+        updated_by: adminName,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('key', template.key)
+      .select('*')
+      .single();
+    if (error) throw error;
+
+    await logAdminActivity({
+      category: 'system',
+      actionType: 'update',
+      entityType: 'message_template',
+      entityId: template.key,
+      summary: `${nextEnabled ? 'Enabled' : 'Paused'} automated ${template.channel === 'email' ? 'email' : 'notification'} "${template.name}"`,
+      isReversible: false,
+    });
+    return data;
+  };
+
+  try {
+    return await execute();
+  } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      await supabase.auth.refreshSession().catch(() => {});
+      return await execute();
+    }
+    throw err;
+  }
+}
+
+/**
+ * Master Switch: Turn ALL automated emails or ALL automated notifications ON or OFF at once
+ */
+export async function bulkToggleChannelTemplates(channel, nextEnabled, adminName = 'Administrator') {
+  if (!isSupabaseConfigured) throw new Error('Supabase is not configured.');
+  if (!['email', 'notification'].includes(channel)) throw new Error('Invalid channel.');
+
+  const execute = async () => {
+    const { data, error } = await supabase
+      .from('message_templates')
+      .update({
+        is_enabled: Boolean(nextEnabled),
+        updated_by: adminName,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('channel', channel)
+      .select('*');
+    if (error) throw error;
+
+    await logAdminActivity({
+      category: 'system',
+      actionType: 'update',
+      entityType: 'message_template_channel',
+      entityId: channel,
+      summary: `${nextEnabled ? 'Enabled' : 'Paused'} ALL automated ${channel === 'email' ? 'emails' : 'student notifications'}`,
+      isReversible: false,
+    });
+    return Array.isArray(data) ? data : [];
+  };
+
+  try {
+    return await execute();
+  } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      await supabase.auth.refreshSession().catch(() => {});
+      return await execute();
+    }
+    throw err;
+  }
+}
+
 export async function resetMessageTemplateToDefault(template, adminName = 'Administrator') {
   if (!isSupabaseConfigured) throw new Error('Supabase is not configured.');
   if (!template?.key) throw new Error('Template key is required.');
