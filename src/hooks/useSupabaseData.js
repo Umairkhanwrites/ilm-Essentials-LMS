@@ -1770,24 +1770,26 @@ export async function setBulkLessonAccessOverridesSupabase({
  *   it directly returns the CDN URL without Supabase storage egress.
  * - Otherwise, generates a signed URL from the private 'library_docs' Supabase bucket.
  */
-export async function resolveLibraryPdfUrl(storagePathOrUrl, expiresIn = 7200) {
+export async function resolveLibraryPdfUrl(storagePathOrUrl, expiresIn = 7200, options = {}) {
   if (!storagePathOrUrl) return null;
   const str = String(storagePathOrUrl).trim();
   if (str.startsWith('http://') || str.startsWith('https://')) {
-    return str; // External CDN: Bunny / Cloudflare R2 direct delivery (0 egress)
+    return str; // External CDN / Google Drive direct delivery (0 egress)
   }
-  if (!isSupabaseConfigured) return str;
+  if (!isSupabaseConfigured) return null;
   try {
+    const signOpts = options?.download ? { download: true } : undefined;
     const { data, error } = await supabase.storage
       .from('library_docs')
-      .createSignedUrl(str, expiresIn);
+      .createSignedUrl(str, expiresIn, signOpts);
     if (!error && data?.signedUrl) {
       return data.signedUrl;
     }
+    console.warn('Library signed URL resolution failed:', error?.message || 'File not found');
   } catch (err) {
     console.warn('Library signed URL resolution warning:', err);
   }
-  return str;
+  return null;
 }
 
 /**
@@ -1870,7 +1872,15 @@ export async function uploadLibraryFileSupabase(file) {
   if (!isSupabaseConfigured || !file) {
     return { success: false, error: 'No file or Supabase not configured' };
   }
-  try {
+  const MAX_BYTES = 25 * 1024 * 1024; // 25 MB direct server upload limit
+  if (file.size > MAX_BYTES) {
+    return {
+      success: false,
+      error: 'File exceeds the 25 MB direct upload limit. For larger books, upload to Google Drive and paste the share link instead.',
+    };
+  }
+
+  const execute = async () => {
     const cleanName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
     const storagePath = `catalog/${Date.now()}_${cleanName}`;
     const { error: uploadErr } = await supabase.storage
@@ -1883,18 +1893,35 @@ export async function uploadLibraryFileSupabase(file) {
       fileSizeBytes: file.size,
       formattedSize: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
     };
+  };
+
+  try {
+    return await execute();
   } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.statusCode === '401' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
     console.error('Failed to upload library file to Supabase Storage:', err);
     return { success: false, error: err.message };
   }
 }
 
 /**
- * Mutation: Save / Edit Library Resource in Supabase (with CHECK constraint safety)
+ * Mutation: Save / Edit Library Resource in Supabase (with CHECK constraint safety & 401 retry)
  */
 export async function saveLibraryItemSupabase(itemData) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
-  try {
+
+  const execute = async () => {
     // PostgreSQL CHECK: type IN ('reference', 'textbook', 'workbook', 'primary_source')
     let normalizedType = (itemData.type || 'reference').toLowerCase();
     if (normalizedType === 'course-material' || normalizedType === 'study-material') {
@@ -1955,7 +1982,23 @@ export async function saveLibraryItemSupabase(itemData) {
       afterSnapshot: result.data,
     });
     return { success: true, data: result.data };
+  };
+
+  try {
+    return await execute();
   } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
     console.error('Failed to save library item to Supabase:', err);
     return { success: false, error: err.message };
   }
@@ -1963,27 +2006,55 @@ export async function saveLibraryItemSupabase(itemData) {
 
 export async function toggleLibraryFeaturedSupabase(id, currentFeatured) {
   if (!isSupabaseConfigured || !id) return { success: false, error: 'Invalid ID' };
-  try {
+
+  const execute = async () => {
+    const nextFeatured = !Boolean(currentFeatured);
     const { data, error } = await supabase
       .from('library_items')
-      .update({ featured: !Boolean(currentFeatured) })
+      .update({ featured: nextFeatured })
       .eq('id', id)
       .select()
       .single();
     if (error) throw error;
+
+    await logAdminActivity({
+      category: 'library',
+      actionType: 'update',
+      entityType: 'library_item',
+      entityId: id,
+      summary: `${nextFeatured ? 'Featured' : 'Unfeatured'} e-Library resource "${data?.title || id}"`,
+      afterSnapshot: data,
+    });
     return { success: true, data };
+  };
+
+  try {
+    return await execute();
   } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
     console.error('Failed to toggle library featured status in Supabase:', err);
     return { success: false, error: err.message };
   }
 }
 
 /**
- * Mutation: Delete Library Resource from Supabase
+ * Mutation: Delete Library Resource from Supabase (and clean up uploaded PDF from library_docs Storage)
  */
 export async function deleteLibraryItemSupabase(id) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
-  try {
+
+  const execute = async () => {
     const beforeLib = await captureRowSnapshot('library_items', id);
     const { error } = await supabase
       .from('library_items')
@@ -1991,6 +2062,15 @@ export async function deleteLibraryItemSupabase(id) {
       .eq('id', id);
 
     if (error) throw error;
+
+    // Clean up uploaded PDF from Supabase Storage so deleted files don't bloat disk space
+    const rawPath = (beforeLib?.storage_path || '').trim();
+    if (rawPath && !rawPath.startsWith('http://') && !rawPath.startsWith('https://')) {
+      await supabase.storage.from('library_docs').remove([rawPath]).catch((storageErr) => {
+        console.warn('Non-blocking library storage cleanup note:', storageErr?.message || storageErr);
+      });
+    }
+
     if (beforeLib) {
       await logAdminActivity({
         category: 'library',
@@ -2002,7 +2082,23 @@ export async function deleteLibraryItemSupabase(id) {
       });
     }
     return { success: true };
+  };
+
+  try {
+    return await execute();
   } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
     console.error('Failed to delete library item from Supabase:', err);
     return { success: false, error: err.message };
   }

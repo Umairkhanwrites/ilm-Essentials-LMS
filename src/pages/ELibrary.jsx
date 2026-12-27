@@ -23,7 +23,7 @@ export function ELibrary() {
   const [activeCategory, setActiveCategory] = useState('All');
 
   // Reactive Supabase e-Library items (single source of truth from public.library_items)
-  const { items: supabaseItems } = useSupabaseLibrary();
+  const { items: supabaseItems, loading: isLoadingLibrary } = useSupabaseLibrary();
 
   const combinedList = useMemo(() => {
     if (!Array.isArray(supabaseItems)) return [];
@@ -66,29 +66,30 @@ export function ELibrary() {
 
   const featuredItems = combinedList.filter((item) => item.featured);
 
-  // Flexible resolver supporting external CDN (0 egress) or Supabase signed URLs
+  // Flexible resolver supporting external CDN / Google Drive (0 egress) or Supabase signed URLs
   const handleDownload = async (item) => {
+    if (item.isDownloadAllowed === false) return;
     const rawTarget = item.storagePath || item.storage_path || item.downloadUrl;
     if (rawTarget) {
-      const resolved = await resolveLibraryPdfUrl(rawTarget);
+      const resolved = await resolveLibraryPdfUrl(rawTarget, 7200, { download: true });
       if (resolved) {
         window.open(resolved, '_blank', 'noopener,noreferrer');
         return;
       }
     }
-    alert(`Resource "${item.title}" is available for on-demand reading. Contact administration for direct PDF downloads.`);
+    alert(`Resource "${item.title}" does not have a downloadable file attached yet. Contact administration for access.`);
   };
 
   const handleReadOnline = async (item) => {
     const rawTarget = item.storagePath || item.storage_path || item.externalUrl || item.downloadUrl;
     if (rawTarget) {
-      const resolved = await resolveLibraryPdfUrl(rawTarget);
+      const resolved = await resolveLibraryPdfUrl(rawTarget, 7200, { download: false });
       if (resolved) {
         window.open(resolved, '_blank', 'noopener,noreferrer');
         return;
       }
     }
-    alert(`Online reading link for "${item.title}" will be made available shortly by faculty.`);
+    alert(`Online reading link for "${item.title}" is not available yet.`);
   };
 
   return (
@@ -179,6 +180,20 @@ export function ELibrary() {
       </div>
 
       {/* Library Grid */}
+      {isLoadingLibrary ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="bg-white rounded-xl border border-sand-200 p-5 animate-pulse flex gap-4">
+              <div className="w-12 h-12 bg-sand-200 rounded-xl shrink-0" />
+              <div className="flex-1 space-y-2.5">
+                <div className="h-4 bg-sand-200 rounded w-3/4" />
+                <div className="h-3 bg-sand-100 rounded w-1/2" />
+                <div className="h-3 bg-sand-100 rounded w-1/3" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {filteredItems.map((item, index) => {
           const TypeIcon = typeIcons[item.type] || BookOpen;
@@ -209,13 +224,15 @@ export function ELibrary() {
                   <p className="text-sm text-ink-400 mt-2 line-clamp-2">{item.description}</p>
                   <div className="flex items-center gap-4 mt-3">
                     <span className="text-xs text-ink-400">{item.pages > 0 ? `${item.pages} pages` : item.fileSize}</span>
-                    <button
-                      onClick={() => handleDownload(item)}
-                      className="inline-flex items-center gap-1 text-xs text-primary-600 hover:text-primary-800 font-medium transition-colors cursor-pointer"
-                    >
-                      <Download className="w-3 h-3" />
-                      Download
-                    </button>
+                    {item.isDownloadAllowed !== false && (
+                      <button
+                        onClick={() => handleDownload(item)}
+                        className="inline-flex items-center gap-1 text-xs text-primary-600 hover:text-primary-800 font-medium transition-colors cursor-pointer"
+                      >
+                        <Download className="w-3 h-3" />
+                        Download
+                      </button>
+                    )}
                     <button
                       onClick={() => handleReadOnline(item)}
                       className="inline-flex items-center gap-1 text-xs text-primary-600 hover:text-primary-800 font-medium transition-colors cursor-pointer"
@@ -230,9 +247,10 @@ export function ELibrary() {
           );
         })}
       </div>
+      )}
 
       {/* Empty State */}
-      {filteredItems.length === 0 && (
+      {!isLoadingLibrary && filteredItems.length === 0 && (
         <div className="text-center py-16">
           <ScrollText className="w-12 h-12 text-ink-300 mx-auto mb-4" />
           <h3 className="font-heading text-lg font-semibold text-ink-700 mb-2">No resources found</h3>
