@@ -178,6 +178,8 @@ export function normalizeSupabaseCourse(c) {
     year: academicYear,
     status: uiStatus,
     rawStatus: c.status || 'active',
+    track_attendance: c.track_attendance !== false,
+    trackAttendance: c.track_attendance !== false,
     learningObjectives: Array.isArray(c.learning_objectives) ? c.learning_objectives : [],
     learningOutcomes: Array.isArray(c.learning_objectives) ? c.learning_objectives : [],
     courseResources: Array.isArray(c.courseResources)
@@ -1054,13 +1056,13 @@ export async function saveAttendanceSessionSupabase({
   records = {},
 }) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
-  try {
+
+  const execute = async () => {
     const finalDate = sessionDate || date || new Date().toISOString().split('T')[0];
 
     // 1. Resolve cohortId if not directly provided
     let effectiveCohortId = cohortId;
     if (!effectiveCohortId) {
-      // Find matching batch for course
       const { data: courseRow } = await supabase.from('courses').select('pathway_id').eq('id', courseId).maybeSingle();
       if (courseRow?.pathway_id) {
         const { data: batchRow } = await supabase
@@ -1068,6 +1070,7 @@ export async function saveAttendanceSessionSupabase({
           .select('id')
           .eq('pathway_id', courseRow.pathway_id)
           .eq('status', 'active')
+          .limit(1)
           .maybeSingle();
         effectiveCohortId = batchRow?.id || 'foundations_sem1';
       } else {
@@ -1075,7 +1078,7 @@ export async function saveAttendanceSessionSupabase({
       }
     }
 
-    // 2. Resolve lesson UUID if lessonId or topic is provided
+    // 2. Resolve lesson UUID if lessonId is provided
     let effectiveLessonId = null;
     if (lessonId) {
       effectiveLessonId = await resolveLessonUuid(lessonId, courseId);
@@ -1090,9 +1093,6 @@ export async function saveAttendanceSessionSupabase({
       delivery_mode: deliveryMode,
     };
 
-    // If updating an existing session that already has a UUID, reuse it.
-    // Otherwise check if a session already exists for this course+lesson (or course+date+topic)
-    // so repeated saves update the existing record instead of creating duplicates.
     if (id && UUID_REGEX.test(id)) {
       sessionPayload.id = id;
     } else if (effectiveLessonId) {
@@ -1130,13 +1130,16 @@ export async function saveAttendanceSessionSupabase({
 
     if (sessErr) throw sessErr;
 
-    // 3. Upsert records into public.attendance_records
+    // 3. Upsert records into public.attendance_records (skip full students scan if all keys are already UUIDs)
     if (records && typeof records === 'object') {
       const studentKeys = Object.keys(records);
       if (studentKeys.length > 0) {
-        // Fetch all students to resolve keys to UUIDs
-        const { data: allStds } = await supabase.from('students').select('id, name, email');
-        const stdList = Array.isArray(allStds) ? allStds : [];
+        const allKeysAreUuids = studentKeys.every((k) => UUID_REGEX.test(k));
+        let stdList = [];
+        if (!allKeysAreUuids) {
+          const { data: allStds } = await supabase.from('students').select('id, name, email');
+          stdList = Array.isArray(allStds) ? allStds : [];
+        }
 
         const recordRows = [];
         for (const [key, rawStatus] of Object.entries(records)) {
@@ -1166,7 +1169,7 @@ export async function saveAttendanceSessionSupabase({
             .from('attendance_records')
             .upsert(recordRows, { onConflict: 'session_id,student_id' });
 
-          if (recErr) console.warn('Attendance records upsert notice:', recErr.message);
+          if (recErr) throw recErr;
         }
       }
     }
@@ -1183,7 +1186,24 @@ export async function saveAttendanceSessionSupabase({
     }
 
     return { success: true, session: sessionData };
+  };
+
+  try {
+    return await execute();
   } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        console.error('Failed to save attendance session after session refresh:', retryErr);
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
     console.error('Failed to save attendance session in Supabase:', err);
     return { success: false, error: err.message };
   }
@@ -1194,7 +1214,8 @@ export async function saveAttendanceSessionSupabase({
  */
 export async function deleteAttendanceSessionSupabase(sessionId) {
   if (!isSupabaseConfigured || !sessionId) return { success: false };
-  try {
+
+  const execute = async () => {
     const beforeSnap = UUID_REGEX.test(sessionId)
       ? await captureAttendanceSessionSnapshot(sessionId)
       : null;
@@ -1213,9 +1234,224 @@ export async function deleteAttendanceSessionSupabase(sessionId) {
       });
     }
     return { success: true };
+  };
+
+  try {
+    return await execute();
   } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        console.error('Failed to delete attendance session after session refresh:', retryErr);
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
     console.error('Failed to delete attendance session from Supabase:', err);
     return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Hook (Admin): Retrieve all Student Attendance Review Requests from PostgreSQL
+ */
+export function useSupabaseAttendanceReviews() {
+  const [reviews, setReviews] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+
+  const fetchReviews = useCallback(async () => {
+    if (!isSupabaseConfigured) {
+      setIsLoading(false);
+      return;
+    }
+    try {
+      setIsLoading(true);
+      const { data, error } = await supabase
+        .from('attendance_review_requests')
+        .select(`
+          *,
+          student:students(id, name, email, roll_number),
+          course:courses(id, title),
+          session:attendance_sessions(id, topic, session_date, delivery_mode)
+        `)
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+      setReviews(Array.isArray(data) ? data : []);
+      setHasLoaded(true);
+    } catch (err) {
+      console.error('Error fetching attendance review requests:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchReviews();
+  }, [fetchReviews]);
+
+  return { reviews, isLoading, hasLoaded, refetch: fetchReviews };
+}
+
+/**
+ * Hook (Student): Retrieve own Attendance Review Requests for a course
+ */
+export function useStudentAttendanceReviews(studentId = null, courseId = null) {
+  const [reviews, setReviews] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  const fetchReviews = useCallback(async () => {
+    if (!isSupabaseConfigured || !UUID_REGEX.test(String(studentId || '')) || !courseId) {
+      setIsLoading(false);
+      return;
+    }
+    try {
+      setIsLoading(true);
+      const { data, error } = await supabase
+        .from('attendance_review_requests')
+        .select('*')
+        .eq('student_id', studentId)
+        .eq('course_id', courseId)
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+      setReviews(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error('Error fetching student attendance review requests:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [studentId, courseId]);
+
+  useEffect(() => {
+    fetchReviews();
+  }, [fetchReviews]);
+
+  return { reviews, isLoading, refetch: fetchReviews };
+}
+
+/**
+ * Mutation (Student): Submit an Attendance Review Request to PostgreSQL
+ */
+export async function submitAttendanceReviewSupabase({
+  sessionId,
+  courseId,
+  studentId,
+  currentStatus,
+  requestedStatus = 'present',
+  reason,
+}) {
+  if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
+  if (!UUID_REGEX.test(String(sessionId || '')) || !UUID_REGEX.test(String(studentId || ''))) {
+    return { success: false, error: 'Invalid session or student ID.' };
+  }
+  try {
+    const { data, error } = await supabase
+      .from('attendance_review_requests')
+      .insert({
+        session_id: sessionId,
+        course_id: courseId,
+        student_id: studentId,
+        current_status: ['present', 'late', 'absent'].includes(currentStatus) ? currentStatus : 'absent',
+        requested_status: ['present', 'late', 'absent'].includes(requestedStatus) ? requestedStatus : 'present',
+        reason: String(reason || '').trim(),
+        status: 'pending',
+      })
+      .select()
+      .single();
+
+    if (error) {
+      if (error.code === '23505') {
+        return { success: false, error: 'You have already submitted a review request for this class session.' };
+      }
+      throw error;
+    }
+    return { success: true, review: data };
+  } catch (err) {
+    console.error('Failed to submit attendance review request:', err);
+    return { success: false, error: err.message || 'Could not submit review request.' };
+  }
+}
+
+/**
+ * Mutation (Admin): Approve or Reject a Student Attendance Review Request
+ * - When approved, updates public.attendance_records to requestedStatus ('present') automatically.
+ */
+export async function resolveAttendanceReviewSupabase({
+  reviewId,
+  decision, // 'approved' | 'rejected'
+  adminName = 'Administrator',
+  adminNote = '',
+  sessionId = null,
+  studentId = null,
+  requestedStatus = 'present',
+}) {
+  if (!isSupabaseConfigured || !reviewId) return { success: false, error: 'Invalid review ID.' };
+
+  const execute = async () => {
+    if (decision === 'approved' && sessionId && studentId) {
+      const { error: recErr } = await supabase
+        .from('attendance_records')
+        .upsert(
+          {
+            session_id: sessionId,
+            student_id: studentId,
+            status: ['present', 'late', 'absent'].includes(requestedStatus) ? requestedStatus : 'present',
+          },
+          { onConflict: 'session_id,student_id' }
+        );
+      if (recErr) throw recErr;
+    }
+
+    const { data, error } = await supabase
+      .from('attendance_review_requests')
+      .update({
+        status: decision === 'approved' ? 'approved' : 'rejected',
+        admin_note: adminNote ? String(adminNote).trim() : null,
+        resolved_by: adminName || 'Administrator',
+        resolved_at: new Date().toISOString(),
+      })
+      .eq('id', reviewId)
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    await logAdminActivity({
+      category: 'attendance',
+      actionType: 'update',
+      entityType: 'attendance_review_request',
+      entityId: reviewId,
+      summary: `${decision === 'approved' ? 'Approved' : 'Rejected'} attendance review request${decision === 'approved' ? ' (marked Present)' : ''}`,
+      afterSnapshot: data,
+    });
+
+    return { success: true, review: data };
+  };
+
+  try {
+    return await execute();
+  } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
+    console.error('Failed to resolve attendance review request:', err);
+    return { success: false, error: err.message || 'Failed to update review request.' };
   }
 }
 
@@ -2720,6 +2956,7 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
       campus_room: (courseData.campusRoom || courseData.campus_room || '').trim() || null,
       capacity: Number(courseData.capacity) || null,
       color: (courseData.color || '').trim() || null,
+      track_attendance: courseData.trackAttendance !== false && courseData.track_attendance !== false,
       learning_objectives: Array.isArray(courseData.learningObjectives)
         ? courseData.learningObjectives.map((o) => String(o || '').trim()).filter(Boolean)
         : Array.isArray(courseData.learning_objectives)

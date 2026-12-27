@@ -140,6 +140,8 @@ import {
   useSupabaseAttendance,
   saveAttendanceSessionSupabase,
   deleteAttendanceSessionSupabase,
+  useSupabaseAttendanceReviews,
+  resolveAttendanceReviewSupabase,
   useSupabaseAccessOverrides,
   approveInstallmentSupabase,
   rejectInstallmentSupabase,
@@ -322,6 +324,8 @@ export default function AdminDashboard() {
   const { pathways: sbPathways, hasLoaded: sbPathwaysLoaded, refetch: refetchSbPathways } = useSupabasePathways();
   const { instructors: sbInstructors, hasLoaded: sbInstructorsLoaded, refetch: refetchSbInstructors } = useSupabaseInstructors();
   const { sessions: sbAttendanceSessions, hasLoaded: sbAttendanceLoaded, refetch: refetchSbAttendance } = useSupabaseAttendance();
+  const { reviews: sbAttendanceReviews, refetch: refetchSbAttendanceReviews } = useSupabaseAttendanceReviews();
+  const [resolvingReviewId, setResolvingReviewId] = useState(null);
   const { activeCount: sbAccessOverridesCount, hasLoaded: sbAccessLoaded, refetch: refetchSbAccessOverrides } = useSupabaseAccessOverrides();
   const { items: sbLibraryItems, hasLoaded: sbLibraryLoaded, refetch: refetchLibrary } = useSupabaseLibrary();
   const { quotes: sbQuotes, hasLoaded: sbQuotesLoaded, refetch: refetchQuotes } = useSupabaseQuotes(true);
@@ -1134,6 +1138,41 @@ export default function AdminDashboard() {
       setAttendanceToast('Session deleted and attendance rates updated.');
       setTimeout(() => setAttendanceToast(''), 3000);
     }
+  };
+
+  const handleResolveAttendanceReview = async (review, decision) => {
+    if (!review?.id || resolvingReviewId) return;
+    let adminNote = '';
+    if (decision === 'rejected') {
+      const note = window.prompt('Optional note for student explaining why this review was declined:', '');
+      if (note === null) return; // Cancelled
+      adminNote = note;
+    }
+    setResolvingReviewId(review.id);
+    const res = await resolveAttendanceReviewSupabase({
+      reviewId: review.id,
+      decision,
+      adminName: user?.name || 'Administrator',
+      adminNote,
+      sessionId: review.session_id,
+      studentId: review.student_id,
+      requestedStatus: review.requested_status || 'present',
+    });
+    setResolvingReviewId(null);
+    if (!res.success) {
+      alert(res.error || 'Failed to resolve review request.');
+      return;
+    }
+    await Promise.all([
+      refetchSbAttendanceReviews?.(),
+      refetchSbAttendance?.(),
+    ]);
+    setAttendanceToast(
+      decision === 'approved'
+        ? `Approved review for ${review.student?.name || 'student'} — marked Present.`
+        : `Declined review request for ${review.student?.name || 'student'}.`
+    );
+    setTimeout(() => setAttendanceToast(''), 3500);
   };
 
   // Faculty & Instructor Management State & Handlers
@@ -4553,7 +4592,9 @@ export default function AdminDashboard() {
 
           {/* Dedicated Attendance Management Section (Minimal) */}
           {activeTab === 'attendance' && (() => {
+            // Only courses with Live Roll-Call Attendance enabled appear in Admin -> Attendance
             const attendanceYearCourses = courses.filter((c) => {
+              if (c.trackAttendance === false || c.track_attendance === false) return false;
               const matchYear = attendanceYearFilter === 'all' || matchesCourseYear(c, attendanceYearFilter);
               const matchPathway = courseMatchesPathway(c, attendancePathwayFilter);
               const matchCourse = attendanceCourseFilter === 'all' || c.id === attendanceCourseFilter;
@@ -4607,6 +4648,8 @@ export default function AdminDashboard() {
               (c.modules || []).forEach((mod) => {
                 (mod.lessons || []).forEach((les) => {
                   if (!les) return;
+                  // Exclude quizzes, midterm/final exams, and reading handouts from Pending Roll-Call Attendance
+                  if (les.type && les.type !== 'video') return;
                   if (recordedLessonIds.has(les.id)) return;
                   const topicKey = `${c.id}::${String(les.title || '').trim().toLowerCase()}`;
                   if (recordedTopics.has(topicKey)) return;
@@ -4646,6 +4689,24 @@ export default function AdminDashboard() {
                 (item.instructor || '').toLowerCase().includes(q)
               );
             });
+
+            const filteredReviewRequests = (sbAttendanceReviews || []).filter((rev) => {
+              const course = courses.find((c) => c.id === rev.course_id);
+              if (attendanceCourseFilter !== 'all' && rev.course_id !== attendanceCourseFilter) return false;
+              if (attendancePathwayFilter !== 'all' && (!course || !courseMatchesPathway(course, attendancePathwayFilter))) {
+                return false;
+              }
+              const q = attendanceSectionSearch.trim().toLowerCase();
+              if (!q) return true;
+              return (
+                (rev.student?.name || '').toLowerCase().includes(q) ||
+                (rev.student?.email || '').toLowerCase().includes(q) ||
+                (rev.course?.title || '').toLowerCase().includes(q) ||
+                (rev.session?.topic || '').toLowerCase().includes(q) ||
+                (rev.reason || '').toLowerCase().includes(q)
+              );
+            });
+            const pendingReviewRequestsCount = filteredReviewRequests.filter((r) => r.status === 'pending').length;
 
             if (isAttendanceModalOpen) {
               const currentCourse = courses.find((c) => c.id === attendanceCourseId) || courses[0];
@@ -5744,6 +5805,29 @@ export default function AdminDashboard() {
                     >
                       Sessions Log ({filteredAttendanceSessionsList.length})
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttendanceSectionTab('reviews');
+                        setAttendanceSectionSearch('');
+                      }}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                        attendanceSectionTab === 'reviews'
+                          ? 'bg-white text-ink-900 shadow-xs font-bold'
+                          : 'text-ink-600 hover:text-ink-900'
+                      }`}
+                    >
+                      <span>Review Requests</span>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                          pendingReviewRequestsCount > 0
+                            ? 'bg-rose-100 text-rose-900'
+                            : 'bg-sand-200 text-ink-600'
+                        }`}
+                      >
+                        {pendingReviewRequestsCount}
+                      </span>
+                    </button>
                   </div>
 
                   {/* Search Input */}
@@ -5758,6 +5842,8 @@ export default function AdminDashboard() {
                           ? 'Search courses or faculty...'
                           : attendanceSectionTab === 'pending'
                           ? 'Search pending lessons or courses...'
+                          : attendanceSectionTab === 'reviews'
+                          ? 'Search student, course, or reason...'
                           : 'Search sessions by topic or date...'
                       }
                       className="w-full pl-9 pr-4 py-1.5 rounded-xl border border-sand-200 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/20"
@@ -6050,6 +6136,112 @@ export default function AdminDashboard() {
                     />
                   );
                 })() : null}
+
+                {/* TAB 4: STUDENT ATTENDANCE REVIEW REQUESTS */}
+                {attendanceSectionTab === 'reviews' && (
+                  <div className="overflow-x-auto rounded-xl border border-sand-200">
+                    <table className="w-full text-left text-sm min-w-[760px]">
+                      <thead>
+                        <tr className="bg-sand-50 border-b border-sand-200 text-xs font-semibold text-ink-500 uppercase tracking-wider">
+                          <th className="py-3 px-4">Student</th>
+                          <th className="py-3 px-4">Course &amp; Session</th>
+                          <th className="py-3 px-4">Marked</th>
+                          <th className="py-3 px-4">Student Reason</th>
+                          <th className="py-3 px-4">Status</th>
+                          <th className="py-3 px-4 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-sand-100">
+                        {filteredReviewRequests.map((rev) => (
+                          <tr key={rev.id} className="hover:bg-sand-50/70 transition-colors">
+                            <td className="py-3 px-4">
+                              <div className="font-semibold text-ink-900 text-xs">
+                                {rev.student?.name || 'Student'}
+                              </div>
+                              <div className="text-[11px] text-ink-500">
+                                {rev.student?.roll_number ? `${rev.student.roll_number} • ` : ''}
+                                {rev.student?.email || ''}
+                              </div>
+                            </td>
+                            <td className="py-3 px-4">
+                              <div className="font-semibold text-ink-900 text-xs">
+                                {rev.course?.title || rev.course_id}
+                              </div>
+                              <div className="text-[11px] text-ink-500">
+                                {rev.session?.topic || 'Session'} • {rev.session?.session_date || ''}
+                              </div>
+                            </td>
+                            <td className="py-3 px-4">
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border ${
+                                  rev.current_status === 'late'
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                    : 'bg-rose-50 text-rose-800 border-rose-200'
+                                }`}
+                              >
+                                {rev.current_status}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 max-w-xs">
+                              <p className="text-xs text-ink-700 leading-relaxed">{rev.reason}</p>
+                              {rev.admin_note && (
+                                <p className="text-[11px] text-ink-500 mt-1 italic">
+                                  Admin note: {rev.admin_note}
+                                </p>
+                              )}
+                            </td>
+                            <td className="py-3 px-4">
+                              {rev.status === 'pending' ? (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                  Pending
+                                </span>
+                              ) : rev.status === 'approved' ? (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                  Approved ({rev.resolved_by || 'Admin'})
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200">
+                                  Declined ({rev.resolved_by || 'Admin'})
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              {rev.status === 'pending' ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={resolvingReviewId === rev.id}
+                                    onClick={() => handleResolveAttendanceReview(rev, 'approved')}
+                                    className="px-2.5 py-1 text-xs font-semibold text-white bg-primary-900 hover:bg-primary-800 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                                  >
+                                    Approve (Present)
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={resolvingReviewId === rev.id}
+                                    onClick={() => handleResolveAttendanceReview(rev, 'rejected')}
+                                    className="px-2.5 py-1 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                                  >
+                                    Decline
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-ink-400">Resolved</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                        {filteredReviewRequests.length === 0 && (
+                          <tr>
+                            <td colSpan={6} className="py-8 text-center text-xs text-ink-500">
+                              No student attendance review requests found.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             );
           })()}

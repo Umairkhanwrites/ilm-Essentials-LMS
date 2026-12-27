@@ -466,25 +466,29 @@ export default function CourseView() {
     if (url) window.open(url, '_blank', 'noopener,noreferrer');
   };
 
-  const tabItems = useMemo(
-    () => [
+  const showAttendanceTab = course?.trackAttendance !== false && course?.track_attendance !== false;
+
+  const tabItems = useMemo(() => {
+    const items = [
       {
         label: 'Overview',
         icon: <Info className="w-4 h-4" />,
       },
-      {
+    ];
+    if (showAttendanceTab) {
+      items.push({
         label: 'Attendance',
         icon: <CalendarCheck className="w-4 h-4" />,
         badge: courseAttendance?.hasRecords ? courseAttendance.rate : undefined,
-      },
-      {
-        label: 'Resources',
-        icon: <FileText className="w-4 h-4" />,
-        count: courseWideResources.length,
-      },
-    ],
-    [courseWideResources.length, courseAttendance]
-  );
+      });
+    }
+    items.push({
+      label: 'Resources',
+      icon: <FileText className="w-4 h-4" />,
+      count: courseWideResources.length,
+    });
+    return items;
+  }, [showAttendanceTab, courseWideResources.length, courseAttendance]);
 
   if (isLoading) {
     return (
@@ -867,12 +871,14 @@ export default function CourseView() {
                     </div>
                   </div>
 
-                  {/* Tab 2: Attendance Status & Roll-Call Logs */}
-                  <AttendanceTab
-                    courseId={course.id}
-                    courseTitle={course.title}
-                    student={user}
-                  />
+                  {/* Tab 2: Attendance Status & Roll-Call Logs (only when Live Attendance is enabled for this course) */}
+                  {showAttendanceTab && (
+                    <AttendanceTab
+                      courseId={course.id}
+                      courseTitle={course.title}
+                      student={user}
+                    />
+                  )}
 
                   {/* Tab 3: Resources (Course-Wide General Resources Only) */}
                   <div className="pt-2">

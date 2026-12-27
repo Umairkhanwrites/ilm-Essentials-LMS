@@ -391,6 +391,7 @@ export default function CreateCourse() {
     fee: '',
     capacity: 150,
     status: 'Active',
+    trackAttendance: true,
     learningObjectives: [],
     resources: [],
     modules: [],
@@ -570,6 +571,7 @@ export default function CreateCourse() {
         fee: resolvedFee,
         capacity: existing.capacity || (isFoundations ? 150 : 100),
         status: existing.status || 'Active',
+        trackAttendance: existing.trackAttendance !== false && existing.track_attendance !== false,
         learningObjectives:
           Array.isArray(existing.learningObjectives) && existing.learningObjectives.length > 0
             ? existing.learningObjectives
@@ -1299,6 +1301,7 @@ export default function CreateCourse() {
         semester_fee: isMultiSem && semesterFeeVal ? Number(semesterFeeVal) : null,
         capacity: Number(formData.capacity) || (isFoundations ? 150 : 100),
         status: statusOverride || formData.status,
+        trackAttendance: formData.trackAttendance !== false,
         startDate: formData.startDate,
         endDate: formData.endDate,
         duration: formData.duration,
@@ -2095,6 +2098,46 @@ export default function CreateCourse() {
                     </div>
                   </div>
                 )}
+
+                {/* LIVE ROLL-CALL ATTENDANCE TRACKING TOGGLE */}
+                <div className="p-4 sm:p-5 rounded-2xl border border-sand-200 bg-sand-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-ink-900">
+                        Live Roll-Call Attendance Tracking
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                          formData.trackAttendance !== false
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-sand-200/80 text-ink-600 border-sand-300'
+                        }`}
+                      >
+                        {formData.trackAttendance !== false ? 'Enabled' : 'Disabled'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-ink-600 leading-relaxed max-w-2xl">
+                      {formData.trackAttendance !== false
+                        ? 'Manual roll-call is active for this course. It appears in Admin → Attendance, and enrolled students see their Attendance tab.'
+                        : 'Manual attendance is turned off for this course. Student activity is tracked automatically via video lessons, quizzes, and assignments.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={formData.trackAttendance !== false}
+                    onClick={() => updateFormField('trackAttendance', formData.trackAttendance === false)}
+                    className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                      formData.trackAttendance !== false ? 'bg-primary-900' : 'bg-sand-300'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                        formData.trackAttendance !== false ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
               </motion.div>
             )}
 

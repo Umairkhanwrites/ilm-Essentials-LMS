@@ -18,39 +18,43 @@ import {
   Send,
 } from 'lucide-react';
 import {
-  submitAttendanceReviewRequest,
-  getAttendanceReviewRequests,
-} from '../../services/courseStorage';
-import { useStudentCourseAttendance } from '../../hooks/useSupabaseData';
+  useStudentCourseAttendance,
+  useStudentAttendanceReviews,
+  submitAttendanceReviewSupabase,
+} from '../../hooks/useSupabaseData';
 
 export default function AttendanceTab({ courseId, courseTitle, student }) {
+  const studentId = student?.id || student?.uid || null;
   const { attendance: attendanceData, refetch: refetchAttendance } = useStudentCourseAttendance(
-    student?.id || student?.uid,
+    studentId,
+    courseId
+  );
+  const { reviews: reviewRequests, refetch: refetchReviews } = useStudentAttendanceReviews(
+    studentId,
     courseId
   );
   const [filter, setFilter] = useState('all');
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
   const [selectedSession, setSelectedSession] = useState(null);
   const [reviewReason, setReviewReason] = useState('');
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+  const [reviewError, setReviewError] = useState('');
   const [toastMessage, setToastMessage] = useState(null);
-  const [reviewRequests, setReviewRequests] = useState(() => getAttendanceReviewRequests());
 
   useEffect(() => {
     const handleUpdate = () => {
       refetchAttendance();
-      setReviewRequests(getAttendanceReviewRequests());
+      refetchReviews();
     };
 
     window.addEventListener('ilm-attendance-updated', handleUpdate);
     window.addEventListener('ilm-attendance-review-submitted', handleUpdate);
-    window.addEventListener('storage', handleUpdate);
 
     return () => {
       window.removeEventListener('ilm-attendance-updated', handleUpdate);
       window.removeEventListener('ilm-attendance-review-submitted', handleUpdate);
-      window.removeEventListener('storage', handleUpdate);
     };
-  }, [refetchAttendance]);
+  }, [refetchAttendance, refetchReviews]);
 
   const {
     rate,
@@ -68,44 +72,44 @@ export default function AttendanceTab({ courseId, courseTitle, student }) {
     return history.filter((s) => s.status === filter);
   }, [history, filter]);
 
-  const isPendingReview = (sessionId) => {
-    const sId = (student?.id || student?.uid || '').toLowerCase();
-    return reviewRequests.some(
-      (r) =>
-        r.sessionId === sessionId &&
-        (r.studentId?.toLowerCase() === sId || r.studentId === 'std_001') &&
-        r.status === 'pending'
-    );
+  const getSessionReview = (sessionId) => {
+    return (reviewRequests || []).find((r) => r.session_id === sessionId) || null;
   };
 
   const handleOpenReview = (session) => {
     setSelectedSession(session);
     setReviewReason('');
+    setReviewError('');
     setIsReviewModalOpen(true);
   };
 
-  const handleSubmitReview = (e) => {
+  const handleSubmitReview = async (e) => {
     e.preventDefault();
-    if (!selectedSession || !reviewReason.trim()) return;
+    if (!selectedSession || !reviewReason.trim() || isSubmittingReview) return;
 
-    submitAttendanceReviewRequest({
+    setIsSubmittingReview(true);
+    setReviewError('');
+    const res = await submitAttendanceReviewSupabase({
       sessionId: selectedSession.id,
-      sessionDate: selectedSession.date,
-      sessionTopic: selectedSession.topic,
       courseId,
-      courseTitle: courseTitle || 'Course',
-      studentId: student?.id || student?.uid || 'std_001',
-      studentName: student?.name || 'Student',
+      studentId,
       currentStatus: selectedSession.status,
+      requestedStatus: 'present',
       reason: reviewReason.trim(),
     });
+    setIsSubmittingReview(false);
+
+    if (!res.success) {
+      setReviewError(res.error || 'Could not submit review request.');
+      return;
+    }
 
     setIsReviewModalOpen(false);
     setSelectedSession(null);
     setReviewReason('');
     setToastMessage('Review request submitted to administration.');
     setTimeout(() => setToastMessage(null), 3500);
-    setReviewRequests(getAttendanceReviewRequests());
+    await refetchReviews();
   };
 
   const formatDate = (dateStr) => {
@@ -237,7 +241,7 @@ export default function AttendanceTab({ courseId, courseTitle, student }) {
               const isPresent = session.status === 'present';
               const isLate = session.status === 'late';
               const isAbsent = session.status === 'absent';
-              const isPending = isPendingReview(session.id);
+              const sessionReview = getSessionReview(session.id);
 
               return (
                 <div
@@ -277,11 +281,22 @@ export default function AttendanceTab({ courseId, courseTitle, student }) {
                       </span>
                     )}
 
-                    {/* Review link for non-present */}
+                    {/* Review status / action for non-present */}
                     {(isLate || isAbsent) && (
-                      isPending ? (
+                      sessionReview?.status === 'pending' ? (
                         <span className="text-[10px] text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
                           Review Pending
+                        </span>
+                      ) : sessionReview?.status === 'rejected' ? (
+                        <span
+                          className="text-[10px] text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200"
+                          title={sessionReview.admin_note || 'Review request was declined by administration'}
+                        >
+                          Review Declined
+                        </span>
+                      ) : sessionReview?.status === 'approved' ? (
+                        <span className="text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                          Approved
                         </span>
                       ) : (
                         <button
@@ -339,20 +354,27 @@ export default function AttendanceTab({ courseId, courseTitle, student }) {
                   placeholder="Explain why you were marked absent or late..."
                   className="w-full rounded-lg border border-sand-300 p-2.5 text-xs text-ink-900 placeholder:text-ink-400 focus:outline-none focus:border-primary-700 transition-colors resize-none"
                 />
+                {reviewError && (
+                  <p className="text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                    {reviewError}
+                  </p>
+                )}
 
                 <div className="flex items-center justify-end gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => setIsReviewModalOpen(false)}
-                    className="px-3 py-1.5 text-xs text-ink-600 hover:text-ink-900 cursor-pointer"
+                    disabled={isSubmittingReview}
+                    className="px-3 py-1.5 text-xs text-ink-600 hover:text-ink-900 cursor-pointer disabled:opacity-50"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-3.5 py-1.5 text-xs font-semibold bg-[#0B3324] hover:bg-[#072419] text-white rounded-lg transition-colors cursor-pointer"
+                    disabled={isSubmittingReview || !reviewReason.trim()}
+                    className="px-3.5 py-1.5 text-xs font-semibold bg-[#0B3324] hover:bg-[#072419] text-white rounded-lg transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    Submit
+                    {isSubmittingReview ? 'Submitting...' : 'Submit'}
                   </button>
                 </div>
               </form>
