@@ -32,8 +32,19 @@ const DAYS_OF_WEEK = [
 
 export default function AcademicSchedule() {
   const { user } = useAuth();
-  const { schedule: sbSchedule } = useSupabaseSchedule(false);
-  const { courses: enrolledCourses } = useStudentEnrolledCourses(user?.id);
+  const {
+    schedule: sbSchedule,
+    isLoading: scheduleLoading,
+    hasLoaded: scheduleLoaded,
+  } = useSupabaseSchedule(false);
+  const {
+    courses: enrolledCourses,
+    isLoading: coursesLoading,
+    hasLoaded: coursesLoaded,
+  } = useStudentEnrolledCourses(user?.id);
+
+  const isTimetableLoading =
+    scheduleLoading || coursesLoading || !scheduleLoaded || !coursesLoaded;
 
   const isFoundationsEnrolled = useMemo(
     () => enrolledCourses.some((c) => c.category === 'foundations'),
@@ -282,7 +293,22 @@ export default function AcademicSchedule() {
         )}
 
         {/* Content Section */}
-        {!isFoundationsEnrolled && slots.length === 0 ? (
+        {isTimetableLoading ? (
+          <div className="bg-white rounded-2xl border border-sand-200 p-6 sm:p-8 shadow-2xs space-y-4 animate-pulse">
+            <div className="flex items-center gap-3 pb-4 border-b border-sand-100">
+              <div className="w-10 h-10 rounded-xl bg-sand-200 shrink-0" />
+              <div className="space-y-2 flex-1">
+                <div className="h-4 w-48 bg-sand-200 rounded" />
+                <div className="h-3 w-64 bg-sand-100 rounded" />
+              </div>
+            </div>
+            <div className="space-y-3">
+              {[1, 2, 3].map((row) => (
+                <div key={row} className="h-14 w-full bg-sand-100/80 rounded-xl" />
+              ))}
+            </div>
+          </div>
+        ) : !isFoundationsEnrolled && slots.length === 0 ? (
           /* Informative State for Non-Foundations Students */
           <div className="bg-white rounded-2xl border border-sand-200 p-8 sm:p-12 text-center max-w-2xl mx-auto shadow-2xs space-y-6">
             <div className="w-14 h-14 mx-auto rounded-2xl bg-sand-100 border border-sand-200 text-ink-700 flex items-center justify-center">
