@@ -16,7 +16,7 @@ CREATE INDEX IF NOT EXISTS idx_lesson_resources_course_section
 
 -- Auto-group the 15 PDFs already uploaded for "The Qurʾānic Language"
 UPDATE public.lesson_resources
-SET section_name = 'Lecture Slides'
+SET section_name = 'Lectures'
 WHERE course_id = 'crs_1798144835454'
   AND lesson_id IS NULL
   AND title ILIKE 'TQL Lecture%';

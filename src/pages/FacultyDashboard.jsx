@@ -440,7 +440,7 @@ export default function FacultyDashboard() {
     const existing = courseResources
       .map((r) => (r.section_name || '').trim())
       .filter(Boolean);
-    const defaults = ['Lecture Slides', 'Grammar Notes', 'Vocabulary', 'General Resources'];
+    const defaults = ['Lectures', 'Grammar Notes', 'Vocabulary', 'General Resources'];
     return Array.from(new Set([...existing, ...defaults]));
   }, [courseResources]);
 

@@ -3376,7 +3376,7 @@ export default function CreateCourse() {
                           ...(formData.resources || [])
                             .map((r) => (r.sectionName || r.section_name || '').trim())
                             .filter(Boolean),
-                          'Lecture Slides',
+                          'Lectures',
                           'Grammar Notes',
                           'Vocabulary',
                           'General Resources',
