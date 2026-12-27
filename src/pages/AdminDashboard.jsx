@@ -3848,10 +3848,15 @@ export default function AdminDashboard() {
             coursesProp={courses}
             studentsProp={students}
             pathwaysProp={pathways}
+            adminName={user?.name || 'Administrator'}
             onOverridesChanged={refetchSbAccessOverrides}
-            onShowToast={(msg) => {
-              setAccessToast({ title: 'Access Updated', message: msg });
-              setTimeout(() => setAccessToast(null), 4000);
+            onShowToast={(msg, isError = false) => {
+              setAccessToast({
+                title: isError ? 'Access Update Failed' : 'Access Updated',
+                message: msg,
+                type: isError ? 'error' : 'success',
+              });
+              setTimeout(() => setAccessToast(null), isError ? 5500 : 4000);
             }}
           />
         )}

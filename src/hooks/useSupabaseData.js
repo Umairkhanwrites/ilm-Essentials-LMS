@@ -1313,7 +1313,8 @@ export async function setLessonAccessOverrideSupabase({
   adminName = 'Administrator',
 }) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
-  try {
+
+  const execute = async () => {
     const studentUuid = await resolveStudentUuid(studentId || studentEmail);
     const lessonUuid = await resolveLessonUuid(lessonId || lessonTitle, courseId);
 
@@ -1362,7 +1363,24 @@ export async function setLessonAccessOverrideSupabase({
 
     if (error) throw error;
     return { success: true, data };
+  };
+
+  try {
+    return await execute();
   } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        console.error('Failed to set lesson access override after session refresh:', retryErr);
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
     console.error('Failed to set lesson access override in Supabase:', err);
     return { success: false, error: err.message };
   }
@@ -1387,7 +1405,8 @@ export async function setBulkLessonAccessOverridesSupabase({
   adminName = 'Administrator',
 }) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
-  try {
+
+  const execute = async () => {
     const lessonUuid = await resolveLessonUuid(lessonId || lessonTitle, courseId);
     const validStudentUuids = studentIds.filter((sid) => UUID_REGEX.test(String(sid)));
     if (!lessonUuid || validStudentUuids.length === 0) {
@@ -1423,7 +1442,24 @@ export async function setBulkLessonAccessOverridesSupabase({
       .upsert(rows, { onConflict: 'student_id,lesson_id' });
     if (error) throw error;
     return { success: true, count: rows.length };
+  };
+
+  try {
+    return await execute();
   } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        console.error('Failed to apply bulk lesson access overrides after session refresh:', retryErr);
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
     console.error('Failed to apply bulk lesson access overrides in Supabase:', err);
     return { success: false, error: err.message };
   }

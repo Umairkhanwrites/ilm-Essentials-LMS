@@ -55,7 +55,9 @@ export default function LectureAccessSection({
   studentsProp = null,
   pathwaysProp = null,
   onOverridesChanged = null,
+  adminName = 'Administrator',
 }) {
+  const effectiveAdminName = adminName || 'Administrator';
   const { courses: sbCourses, hasLoaded: sbCoursesLoaded } = useSupabaseCourses();
   const { students: sbStudents, hasLoaded: sbStudentsLoaded } = useSupabaseStudents();
   const { pathways: sbPathways, hasLoaded: sbPathwaysLoaded } = useSupabasePathways();
@@ -467,6 +469,9 @@ export default function LectureAccessSection({
   const handleAccessChange = async (student, newStatus, durationType = '7_days', customReason = '') => {
     if (targetLessons.length === 0) return;
 
+    let failedCount = 0;
+    let lastError = '';
+
     const CHUNK = 5;
     for (let i = 0; i < targetLessons.length; i += CHUNK) {
       const slice = targetLessons.slice(i, i + CHUNK);
@@ -475,20 +480,21 @@ export default function LectureAccessSection({
           const crsId = les.courseId || activeCourse?.id;
           const crsTitle = les.courseTitle || activeCourse?.title || '';
           if (isSupabaseConfigured) {
-            try {
-              await setLessonAccessOverrideSupabase({
-                studentId: student.id,
-                studentEmail: student.email,
-                courseId: crsId,
-                lessonId: les.id,
-                lessonTitle: les.title,
-                status: newStatus,
-                durationType,
-                reason: customReason,
-                adminName: 'Administrator',
-              });
-            } catch (sbErr) {
-              console.warn('Supabase access override notice:', sbErr);
+            const sbRes = await setLessonAccessOverrideSupabase({
+              studentId: student.id,
+              studentEmail: student.email,
+              courseId: crsId,
+              lessonId: les.id,
+              lessonTitle: les.title,
+              status: newStatus,
+              durationType,
+              reason: customReason,
+              adminName: effectiveAdminName,
+            });
+            if (!sbRes?.success) {
+              failedCount += 1;
+              lastError = sbRes?.error || 'Database update failed';
+              return;
             }
           }
 
@@ -503,7 +509,7 @@ export default function LectureAccessSection({
             status: newStatus,
             durationType,
             reason: customReason,
-            adminName: 'Administrator',
+            adminName: effectiveAdminName,
           });
         })
       );
@@ -512,6 +518,16 @@ export default function LectureAccessSection({
     if (isSupabaseConfigured) {
       if (refetchSbOverrides) await refetchSbOverrides();
       if (onOverridesChanged) await onOverridesChanged();
+    }
+
+    if (failedCount > 0) {
+      if (onShowToast) {
+        onShowToast(
+          `Database error: ${failedCount} of ${targetLessons.length} lesson update(s) failed (${lastError}).`,
+          true
+        );
+      }
+      return;
     }
 
     const scopeSuffix =
@@ -533,6 +549,9 @@ export default function LectureAccessSection({
     if (targetLessons.length === 0 || filteredStudents.length === 0) return;
     setIsCohortMenuOpen(false);
 
+    let failedCount = 0;
+    let lastError = '';
+
     const CHUNK = 5;
     for (let i = 0; i < targetLessons.length; i += CHUNK) {
       const slice = targetLessons.slice(i, i + CHUNK);
@@ -541,19 +560,20 @@ export default function LectureAccessSection({
           const crsId = les.courseId || activeCourse?.id;
           const crsTitle = les.courseTitle || activeCourse?.title || '';
           if (isSupabaseConfigured) {
-            try {
-              await setBulkLessonAccessOverridesSupabase({
-                studentIds: filteredStudents.map((s) => s.id),
-                courseId: crsId,
-                lessonId: les.id,
-                lessonTitle: les.title,
-                status: newStatus,
-                durationType,
-                reason,
-                adminName: 'Administrator',
-              });
-            } catch (sbErr) {
-              console.warn('Supabase bulk access override notice:', sbErr);
+            const sbRes = await setBulkLessonAccessOverridesSupabase({
+              studentIds: filteredStudents.map((s) => s.id),
+              courseId: crsId,
+              lessonId: les.id,
+              lessonTitle: les.title,
+              status: newStatus,
+              durationType,
+              reason,
+              adminName: effectiveAdminName,
+            });
+            if (!sbRes?.success) {
+              failedCount += 1;
+              lastError = sbRes?.error || 'Bulk database update failed';
+              return;
             }
           }
 
@@ -566,7 +586,7 @@ export default function LectureAccessSection({
             status: newStatus,
             durationType,
             reason,
-            adminName: 'Administrator',
+            adminName: effectiveAdminName,
           });
         })
       );
@@ -575,6 +595,16 @@ export default function LectureAccessSection({
     if (isSupabaseConfigured) {
       if (refetchSbOverrides) await refetchSbOverrides();
       if (onOverridesChanged) await onOverridesChanged();
+    }
+
+    if (failedCount > 0) {
+      if (onShowToast) {
+        onShowToast(
+          `Database error: ${failedCount} of ${targetLessons.length} bulk update(s) failed (${lastError}).`,
+          true
+        );
+      }
+      return;
     }
 
     const scopeSuffix =

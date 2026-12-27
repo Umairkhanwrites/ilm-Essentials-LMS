@@ -67,6 +67,7 @@ import {
   resolveLibraryPdfUrl,
 } from '../hooks/useSupabaseData';
 import { useAuth } from '../context/AuthContext';
+import { isSupabaseConfigured } from '../services/supabase';
 import { SHOW_STUDENT_ACCOUNTS } from '../config/featureFlags';
 
 export default function CourseView() {
@@ -154,9 +155,9 @@ export default function CourseView() {
     return () => window.removeEventListener('ilm-lesson-access-updated', handleUpdate);
   }, [user, course.id]);
 
-  // Combine local overrides with live Supabase overrides
+  // Use live Supabase overrides exclusively when connected; fall back to localStorage only in offline mode
   const effectiveOverrides = useMemo(() => {
-    const merged = { ...accessOverrides };
+    const merged = isSupabaseConfigured ? {} : { ...accessOverrides };
     if (sbOverridesMap && user?.id) {
       Object.values(sbOverridesMap).forEach((o) => {
         const matchesUser = o.student_id === user.id ||
@@ -205,10 +206,19 @@ export default function CourseView() {
       } else {
         unlocked.add(les.id);
         if (accessResult.overrideInfo) {
+          const rawExpiry = accessResult.overrideInfo.expiresAt || accessResult.overrideInfo.expires_at;
+          const expiryDateFormatted = rawExpiry
+            ? new Date(rawExpiry).toLocaleDateString('en-US', {
+                month: 'short',
+                day: 'numeric',
+                year: 'numeric',
+              })
+            : null;
           details[les.id] = {
             type: 'granted',
             durationType: accessResult.overrideInfo.durationType,
-            expiresAt: accessResult.overrideInfo.expiresAt || accessResult.overrideInfo.expires_at,
+            expiresAt: rawExpiry,
+            expiryDateFormatted,
           };
         }
         canUnlock = Boolean(les.completed);
@@ -622,7 +632,7 @@ export default function CourseView() {
                       <Clock size={15} className="text-emerald-700 shrink-0" />
                       <span>
                         <strong>Special 7-Day Access:</strong> Granted by administration until{' '}
-                        <strong>{overrideDetails[currentLesson.id]?.expiryDateFormatted}</strong>.
+                        <strong>{overrideDetails[currentLesson.id]?.expiryDateFormatted || '7 days from grant'}</strong>.
                       </span>
                     </div>
                     <span className="text-[10px] font-bold uppercase bg-emerald-200/70 text-emerald-900 px-2 py-0.5 rounded tracking-wider shrink-0">
