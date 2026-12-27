@@ -2810,7 +2810,8 @@ export async function deletePathwaySupabase(pathwayId) {
  */
 export async function saveInstructorSupabase(instructorData) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
-  try {
+
+  const execute = async () => {
     const rawName = (instructorData.name || '').trim();
     if (!rawName) throw new Error('Instructor name is required.');
 
@@ -2849,7 +2850,24 @@ export async function saveInstructorSupabase(instructorData) {
       afterSnapshot: data,
     });
     return { success: true, data: normalizeInstructor(data) };
+  };
+
+  try {
+    return await execute();
   } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        console.error('Failed to save faculty scholar after session refresh:', retryErr);
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
     console.error('Failed to save faculty scholar in Supabase:', err);
     return { success: false, error: err.message };
   }
@@ -2857,11 +2875,13 @@ export async function saveInstructorSupabase(instructorData) {
 
 /**
  * Mutation: Delete a Faculty Scholar / Instructor from Supabase
- * Enforces relational integrity by checking courses, batches, and schedule slots.
+ * Enforces relational integrity by checking courses, batches, and schedule slots,
+ * and revokes any linked Faculty Portal auth login before deleting the row.
  */
 export async function deleteInstructorSupabase(instructorId) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
-  try {
+
+  const execute = async () => {
     const cleanId = (instructorId || '').trim();
     if (!cleanId) throw new Error('Instructor ID is required.');
 
@@ -2896,6 +2916,17 @@ export async function deleteInstructorSupabase(instructorId) {
     }
 
     const beforeInst = await captureRowSnapshot('instructors', cleanId);
+
+    // Revoke linked Faculty Portal login first so no orphaned auth.users account remains
+    if (beforeInst?.auth_user_id) {
+      const { error: revokeErr } = await supabase.functions.invoke('manage-faculty-auth', {
+        body: { action: 'revoke_access', instructor_id: cleanId },
+      });
+      if (revokeErr) {
+        throw new Error(`Could not revoke faculty portal login before deleting: ${revokeErr.message}`);
+      }
+    }
+
     const { error } = await supabase
       .from('instructors')
       .delete()
@@ -2913,7 +2944,24 @@ export async function deleteInstructorSupabase(instructorId) {
       });
     }
     return { success: true };
+  };
+
+  try {
+    return await execute();
   } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        console.error('Failed to delete instructor after session refresh:', retryErr);
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
     console.error('Failed to delete instructor in Supabase:', err);
     return { success: false, error: err.message };
   }
