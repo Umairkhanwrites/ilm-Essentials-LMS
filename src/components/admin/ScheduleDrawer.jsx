@@ -175,8 +175,8 @@ export default function ScheduleDrawer({
     scheduleType: 'recurring',
     status: 'scheduled',
     modality: 'online_meet',
-    meetLink: 'https://meet.google.com/cbh-ywhg-upu',
-    campusRoom: 'Room 204 • Main Academic Block',
+    meetLink: defaultCourse.enableLiveMeet === false ? '' : (defaultCourse.meetingLink || ''),
+    campusRoom: defaultCourse.campusRoom || 'Room 204 • Main Academic Block',
     roomCapacity: 35,
   });
 
@@ -184,8 +184,6 @@ export default function ScheduleDrawer({
   const [notifyStudents, setNotifyStudents] = useState(true);
   const [channels, setChannels] = useState({
     in_app: true,
-    email: true,
-    whatsapp: true,
   });
   const [customNote, setCustomNote] = useState('');
   const [allowConflictOverride, setAllowConflictOverride] = useState(false);
@@ -226,8 +224,11 @@ export default function ScheduleDrawer({
         scheduleType: initialSlot.scheduleType || 'recurring',
         status: initialSlot.status || 'scheduled',
         modality: initialSlot.modality || 'online_meet',
-        meetLink: initialSlot.meetLink || 'https://meet.google.com/cbh-ywhg-upu',
-        campusRoom: initialSlot.campusRoom || 'Room 204 • Main Academic Block',
+        meetLink:
+          matchedCourse?.enableLiveMeet === false
+            ? ''
+            : (initialSlot.meetLink || matchedCourse?.meetingLink || ''),
+        campusRoom: initialSlot.campusRoom || matchedCourse?.campusRoom || 'Room 204 • Main Academic Block',
         roomCapacity: initialSlot.roomCapacity || 35,
       });
       setNotifyStudents(true);
@@ -258,9 +259,9 @@ export default function ScheduleDrawer({
         endTime: '19:30',
         scheduleType: 'recurring',
         status: 'scheduled',
-        modality: 'online_meet',
-        meetLink: 'https://meet.google.com/cbh-ywhg-upu',
-        campusRoom: 'Room 204 • Main Academic Block',
+        modality: firstCrs.rawFormat === 'hybrid' ? 'hybrid' : firstCrs.rawFormat === 'onsite' ? 'onsite_campus' : 'online_meet',
+        meetLink: firstCrs.enableLiveMeet === false ? '' : (firstCrs.meetingLink || ''),
+        campusRoom: firstCrs.campusRoom || 'Room 204 • Main Academic Block',
         roomCapacity: 35,
       });
       setNotifyStudents(true);
@@ -673,24 +674,37 @@ export default function ScheduleDrawer({
               </div>
 
               {/* Minimal Segmented Control */}
-              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-sand-100 border border-sand-200">
+              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-sand-100 border border-sand-200">
                 <button
                   type="button"
                   onClick={() => setFormData({ ...formData, modality: 'online_meet' })}
-                  className={`py-2 px-3 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                  className={`py-2 px-2 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1 cursor-pointer ${
                     formData.modality === 'online_meet'
                       ? 'bg-white text-ink-900 shadow-2xs font-bold'
                       : 'text-ink-600 hover:text-ink-900'
                   }`}
                 >
                   <Video size={13} />
-                  <span>Google Meet</span>
+                  <span>Online</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setFormData({ ...formData, modality: 'hybrid' })}
+                  className={`py-2 px-2 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1 cursor-pointer ${
+                    formData.modality === 'hybrid'
+                      ? 'bg-white text-ink-900 shadow-2xs font-bold'
+                      : 'text-ink-600 hover:text-ink-900'
+                  }`}
+                >
+                  <Users size={13} />
+                  <span>Hybrid</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setFormData({ ...formData, modality: 'onsite_campus' })}
-                  className={`py-2 px-3 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                  className={`py-2 px-2 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1 cursor-pointer ${
                     formData.modality === 'onsite_campus'
                       ? 'bg-white text-ink-900 shadow-2xs font-bold'
                       : 'text-ink-600 hover:text-ink-900'
@@ -701,11 +715,11 @@ export default function ScheduleDrawer({
                 </button>
               </div>
 
-              {/* Modality Specific Input */}
-              {formData.modality === 'online_meet' ? (
+              {/* Modality Specific Inputs */}
+              {(formData.modality === 'online_meet' || formData.modality === 'hybrid') && (
                 <div className="space-y-1.5 pt-1">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-medium text-ink-700">Google Meet Link *</label>
+                    <label className="text-xs font-medium text-ink-700">Google Meet Link (Optional if no live link)</label>
                     <button
                       type="button"
                       onClick={handleAutoGenerateMeet}
@@ -718,7 +732,6 @@ export default function ScheduleDrawer({
                   <div className="flex items-center gap-2">
                     <input
                       type="url"
-                      required
                       value={formData.meetLink}
                       onChange={(e) => setFormData({ ...formData, meetLink: e.target.value })}
                       placeholder=""
@@ -727,19 +740,22 @@ export default function ScheduleDrawer({
                     <button
                       type="button"
                       onClick={handleCopyMeetLink}
-                      className="px-3 py-2 bg-sand-50 border border-sand-200 hover:bg-sand-100 rounded-xl text-xs font-semibold text-ink-700 transition-colors inline-flex items-center gap-1 cursor-pointer"
+                      disabled={!formData.meetLink}
+                      className="px-3 py-2 bg-sand-50 border border-sand-200 hover:bg-sand-100 rounded-xl text-xs font-semibold text-ink-700 transition-colors inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                     >
                       <Copy size={12} />
                       <span>{copiedLink ? 'Copied' : 'Copy'}</span>
                     </button>
                   </div>
                 </div>
-              ) : (
+              )}
+
+              {(formData.modality === 'onsite_campus' || formData.modality === 'hybrid') && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
                   <div className="sm:col-span-2">
-                    <label className="text-xs font-medium text-ink-700 block mb-1">Campus Room *</label>
+                    <label className="text-xs font-medium text-ink-700 block mb-1">Campus Room</label>
                     <select
-                      value={formData.campusRoom}
+                      value={CAMPUS_ROOMS.some((r) => r.name === formData.campusRoom) ? formData.campusRoom : CAMPUS_ROOMS[0].name}
                       onChange={(e) => handleRoomChange(e.target.value)}
                       className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20 font-medium text-ink-900"
                     >
@@ -808,36 +824,9 @@ export default function ScheduleDrawer({
 
               {notifyStudents && (
                 <div className="space-y-2.5 pl-5.5">
-                  <div className="flex flex-wrap gap-1.5">
-                    <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sand-50 border border-sand-200 text-[11px] font-medium text-ink-700 cursor-pointer hover:bg-sand-100">
-                      <input
-                        type="checkbox"
-                        checked={channels.in_app}
-                        onChange={(e) => setChannels({ ...channels, in_app: e.target.checked })}
-                        className="rounded text-primary-900 focus:ring-primary-500 accent-primary-900"
-                      />
-                      <span>In-App</span>
-                    </label>
-
-                    <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sand-50 border border-sand-200 text-[11px] font-medium text-ink-700 cursor-pointer hover:bg-sand-100">
-                      <input
-                        type="checkbox"
-                        checked={channels.email}
-                        onChange={(e) => setChannels({ ...channels, email: e.target.checked })}
-                        className="rounded text-primary-900 focus:ring-primary-500 accent-primary-900"
-                      />
-                      <span>Email</span>
-                    </label>
-
-                    <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sand-50 border border-sand-200 text-[11px] font-medium text-ink-700 cursor-pointer hover:bg-sand-100">
-                      <input
-                        type="checkbox"
-                        checked={channels.whatsapp}
-                        onChange={(e) => setChannels({ ...channels, whatsapp: e.target.checked })}
-                        className="rounded text-primary-900 focus:ring-primary-500 accent-primary-900"
-                      />
-                      <span>WhatsApp</span>
-                    </label>
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-900">
+                    <Bell size={11} />
+                    <span>Delivers real-time In-App Portal Notification to enrolled students</span>
                   </div>
 
                   <input

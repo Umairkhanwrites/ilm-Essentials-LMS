@@ -126,6 +126,8 @@ import {
   updateEnrollmentDeliveryModeSupabase,
   removeEnrollmentSupabase,
   useSupabaseSchedule,
+  saveScheduleSlotSupabase,
+  deleteScheduleSlotSupabase,
   useSupabaseInvoices,
   useSupabaseBatches,
   useSupabasePathways,
@@ -527,7 +529,7 @@ export default function AdminDashboard() {
           cohortId: s.cohort_id || 'standalone_courses',
           cohortName: cohortLabel,
           enrolledCount: realEnrolledCount,
-          topic: s.course?.title ? `${s.course.title} Lecture` : 'Lecture Session',
+          topic: s.topic || (s.course?.title ? `${s.course.title} Lecture` : 'Lecture Session'),
           instructorId: s.instructor_id,
           instructorName: s.instructor?.name || matchedCourse?.instructor || 'Instructor',
           dayOfWeek: s.day_of_week,
@@ -535,8 +537,14 @@ export default function AdminDashboard() {
           endTime: s.end_time ? s.end_time.slice(0, 5) : '19:30',
           durationMinutes: 60,
           scheduleType: 'recurring',
-          status: s.status === 'cancelled' ? 'cancelled' : 'scheduled',
+          status:
+            s.status === 'cancelled'
+              ? 'cancelled'
+              : s.status === 'rescheduled'
+              ? 'rescheduled'
+              : 'scheduled',
           modality: normalizedModality,
+          enableLiveMeet: s.course?.enable_live_meet !== false && matchedCourse?.enableLiveMeet !== false,
           meetLink: s.meet_link || '',
           campusRoom: s.campus_room || '',
           roomCapacity: 35,
@@ -2791,34 +2799,38 @@ export default function AdminDashboard() {
           day_of_week: slotData.dayOfWeek,
           start_time: startTime,
           end_time: endTime,
+          topic: (slotData.topic || '').trim() || null,
           modality:
             slotData.modality === 'onsite_campus' || slotData.modality === 'onsite'
               ? 'onsite_campus'
               : slotData.modality === 'hybrid'
               ? 'hybrid'
               : 'online_meet',
-          campus_room: slotData.campusRoom || '',
-          meet_link: slotData.meetLink || '',
-          status: slotData.status === 'cancelled' ? 'cancelled' : 'active',
+          campus_room: (slotData.campusRoom || '').trim() || null,
+          meet_link:
+            matchedCourse?.enableLiveMeet === false
+              ? null
+              : (slotData.meetLink || '').trim() || null,
+          status:
+            slotData.status === 'cancelled'
+              ? 'cancelled'
+              : slotData.status === 'rescheduled'
+              ? 'rescheduled'
+              : 'active',
         };
 
         if (slotData.id && slotData.id.includes('-')) {
           slotPayload.id = slotData.id;
         }
 
-        const { data: savedSbSlot, error: slotErr } = await supabase
-          .from('schedule_slots')
-          .upsert(slotPayload)
-          .select()
-          .single();
-
-        if (slotErr) {
-          console.warn('Schedule collision detected by Trigger B:', slotErr.message);
-          return { success: false, error: slotErr.message };
+        const saveRes = await saveScheduleSlotSupabase(slotPayload, matchedCourse?.title || slotData.courseTitle);
+        if (!saveRes.success) {
+          console.warn('Schedule save error:', saveRes.error);
+          return { success: false, error: saveRes.error };
         }
 
-        if (savedSbSlot?.id) {
-          slotData.id = savedSbSlot.id;
+        if (saveRes.slot?.id) {
+          slotData.id = saveRes.slot.id;
         }
       } catch (err) {
         return { success: false, error: err.message };
@@ -2829,10 +2841,33 @@ export default function AdminDashboard() {
     if (refetchSbSchedule) await refetchSbSchedule();
 
     if (notificationData) {
-      const { updatedNotifs } = recordScheduleNotification(notificationData);
+      const timeRange = formatSlotTimeRange(slotData.startTime, slotData.endTime);
+      const notifMsg = [
+        notificationData.changeSummary || `${slotData.dayOfWeek} at ${timeRange} PKT.`,
+        notificationData.customNote ? `Note: ${notificationData.customNote}` : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+      const notifRes = await notifyCourseEnrolledStudentsSupabase({
+        courseId: slotData.courseId,
+        type: 'schedule_update',
+        title: `Schedule Update: ${slotData.courseTitle}`,
+        message: notifMsg,
+        link: '/schedule',
+      });
+      const sentCount = notifRes?.success ? Number(notifRes.count || 0) : 0;
+
+      const { updatedNotifs } = recordScheduleNotification({
+        ...notificationData,
+        recipientCount: sentCount,
+        channels: ['in_app'],
+      });
       setScheduleNotifications(updatedNotifs.filter((n) => !['notif_001', 'notif_002', 'notif_003'].includes(n.id)));
       setScheduleToast({
-        message: `✓ Lecture schedule saved! Notification broadcasted to ${notificationData.recipientCount} students in ${notificationData.cohortName} via ${notificationData.channels.map(c => c === 'in_app' ? 'Portal' : c === 'email' ? 'Email' : 'WhatsApp').join(', ')}.`,
+        message: notifRes?.success
+          ? `✓ Lecture schedule saved! Portal notification sent to ${sentCount} enrolled student(s) for "${slotData.courseTitle}".`
+          : `✓ Lecture schedule saved, but notification could not be sent (${notifRes?.error || 'unknown error'}).`,
       });
     } else {
       setScheduleToast({
@@ -2850,9 +2885,9 @@ export default function AdminDashboard() {
   const handleDeleteScheduleSlotItem = async (slotId, courseTitle) => {
     if (window.confirm(`Are you sure you want to remove the lecture slot for "${courseTitle}"?`)) {
       if (isSupabaseConfigured && slotId?.includes('-')) {
-        const { error } = await supabase.from('schedule_slots').delete().eq('id', slotId);
-        if (error) {
-          alert(error.message || 'Failed to delete schedule slot from database.');
+        const res = await deleteScheduleSlotSupabase(slotId, courseTitle);
+        if (!res.success) {
+          alert(res.error || 'Failed to delete schedule slot from database.');
           return;
         }
       }
@@ -7847,15 +7882,24 @@ export default function AdminDashboard() {
                                       <span className="text-[10px] font-bold text-primary-900 uppercase tracking-wide">
                                         {slot.courseTitle}
                                       </span>
-                                      {isOnline ? (
+                                      {slot.modality === 'hybrid' ? (
+                                        <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-primary-50 text-primary-900 border border-primary-200 inline-flex items-center gap-1">
+                                          <Video size={10} />
+                                          Hybrid (Online + Campus)
+                                        </span>
+                                      ) : isOnline && slot.enableLiveMeet !== false ? (
                                         <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-primary-50 text-primary-900 border border-primary-200 inline-flex items-center gap-1">
                                           <Video size={10} />
                                           Google Meet
                                         </span>
-                                      ) : (
+                                      ) : !isOnline ? (
                                         <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-sand-100 text-ink-700 border border-sand-200 inline-flex items-center gap-1">
                                           <MapPin size={10} />
                                           DHA Phase 6
+                                        </span>
+                                      ) : (
+                                        <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-sand-100 text-ink-600 border border-sand-200">
+                                          No Live Meet
                                         </span>
                                       )}
                                       <span className="text-[10px] text-ink-400">
@@ -7879,32 +7923,30 @@ export default function AdminDashboard() {
 
                                     <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-ink-500">
                                       <span>Faculty: <strong className="text-ink-800 font-semibold">{slot.instructorName}</strong></span>
-                                      {isOnline ? (
-                                        slot.meetLink && (
-                                          <>
-                                            <span>•</span>
-                                            <a
-                                              href={/^https?:\/\//i.test(slot.meetLink) ? slot.meetLink : `https://${slot.meetLink}`}
-                                              target="_blank"
-                                              rel="noopener noreferrer"
-                                              className="text-primary-900 font-semibold hover:underline inline-flex items-center gap-0.5"
-                                            >
-                                              Launch Meet <ExternalLink size={10} />
-                                            </a>
-                                            <button
-                                              type="button"
-                                              onClick={() => handleCopyMeetLink(slot.id, slot.meetLink)}
-                                              className="text-[10px] text-ink-400 hover:text-ink-700 cursor-pointer"
-                                            >
-                                              {copiedSlotId === slot.id ? 'Copied!' : 'Copy'}
-                                            </button>
-                                          </>
-                                        )
-                                      ) : (
+                                      {(isOnline || slot.modality === 'hybrid') && slot.enableLiveMeet !== false && slot.meetLink && (
                                         <>
                                           <span>•</span>
-                                          <span>{slot.campusRoom || 'Room 204'}</span>
-                                          <span>(Cap: {slot.roomCapacity || 35})</span>
+                                          <a
+                                            href={/^https?:\/\//i.test(slot.meetLink) ? slot.meetLink : `https://${slot.meetLink}`}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="text-primary-900 font-semibold hover:underline inline-flex items-center gap-0.5"
+                                          >
+                                            Launch Meet <ExternalLink size={10} />
+                                          </a>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleCopyMeetLink(slot.id, slot.meetLink)}
+                                            className="text-[10px] text-ink-400 hover:text-ink-700 cursor-pointer"
+                                          >
+                                            {copiedSlotId === slot.id ? 'Copied!' : 'Copy'}
+                                          </button>
+                                        </>
+                                      )}
+                                      {(!isOnline || slot.modality === 'hybrid') && slot.campusRoom && (
+                                        <>
+                                          <span>•</span>
+                                          <span>{slot.campusRoom}</span>
                                         </>
                                       )}
                                       <span>•</span>

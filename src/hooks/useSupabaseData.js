@@ -499,13 +499,13 @@ export function useSupabaseSchedule(includeCancelled = false) {
         .from('schedule_slots')
         .select(`
           *,
-          course:courses(id, title, format, pathway_id),
+          course:courses(id, title, format, pathway_id, enable_live_meet),
           instructor:instructors(id, name, avatar_url)
         `)
         .order('start_time', { ascending: true });
 
       if (!includeCancelled) {
-        query = query.eq('status', 'active');
+        query = query.in('status', ['active', 'rescheduled']);
       }
 
       const { data, error: fetchErr } = await query;
@@ -527,6 +527,99 @@ export function useSupabaseSchedule(includeCancelled = false) {
   }, [fetchSchedule]);
 
   return { schedule, isLoading, hasLoaded, error, refetch: fetchSchedule };
+}
+
+/**
+ * Mutation: Save / Upsert a Schedule Slot in public.schedule_slots with 401 JWT retry & Admin History log
+ */
+export async function saveScheduleSlotSupabase(slotPayload, courseTitle = '') {
+  if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
+
+  const isUpdate = Boolean(slotPayload?.id && UUID_REGEX.test(String(slotPayload.id)));
+  const execute = async () => {
+    const { data, error } = await supabase
+      .from('schedule_slots')
+      .upsert(slotPayload)
+      .select()
+      .single();
+    if (error) throw error;
+
+    if (data?.id) {
+      await logAdminActivity({
+        category: 'schedule',
+        actionType: isUpdate ? 'update' : 'create',
+        entityType: 'schedule_slot',
+        entityId: data.id,
+        summary: `${isUpdate ? 'Updated' : 'Created'} schedule slot for "${courseTitle || data.course_id}" (${data.day_of_week} ${String(data.start_time || '').slice(0, 5)}–${String(data.end_time || '').slice(0, 5)})`,
+        afterSnapshot: data,
+      });
+    }
+    return { success: true, slot: data };
+  };
+
+  try {
+    return await execute();
+  } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
+    return { success: false, error: err.message || 'Failed to save schedule slot.' };
+  }
+}
+
+/**
+ * Mutation: Delete a Schedule Slot from public.schedule_slots with 401 JWT retry & Admin History log
+ */
+export async function deleteScheduleSlotSupabase(slotId, courseTitle = '') {
+  if (!isSupabaseConfigured || !slotId) return { success: false, error: 'Invalid slot ID' };
+
+  const execute = async () => {
+    const { data: beforeSnap } = await supabase
+      .from('schedule_slots')
+      .select('*')
+      .eq('id', slotId)
+      .maybeSingle();
+
+    const { error } = await supabase.from('schedule_slots').delete().eq('id', slotId);
+    if (error) throw error;
+
+    await logAdminActivity({
+      category: 'schedule',
+      actionType: 'delete',
+      entityType: 'schedule_slot',
+      entityId: slotId,
+      summary: `Deleted schedule slot for "${courseTitle || beforeSnap?.course_id || slotId}"${beforeSnap?.day_of_week ? ` (${beforeSnap.day_of_week})` : ''}`,
+      beforeSnapshot: beforeSnap || null,
+    });
+    return { success: true };
+  };
+
+  try {
+    return await execute();
+  } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
+    return { success: false, error: err.message || 'Failed to delete schedule slot.' };
+  }
 }
 
 /**
