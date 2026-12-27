@@ -11,10 +11,13 @@ import {
   Clock,
   ShieldAlert,
   Loader2,
+  Download,
+  Eye,
 } from 'lucide-react';
 import PaginationBar, { usePagination } from './PaginationBar';
 import {
   fetchAdminActivityLogs,
+  fetchAdminActivityLogById,
   revertAdminActivitySupabase,
   checkRevertSafetySupabase,
 } from '../../services/activityHistory';
@@ -26,6 +29,7 @@ const CATEGORY_OPTIONS = [
   { id: 'pathways', label: 'Pathways' },
   { id: 'lessons', label: 'Lessons & Handouts' },
   { id: 'attendance', label: 'Attendance' },
+  { id: 'schedule', label: 'Schedule' },
   { id: 'accounts', label: 'Accounts / Fees' },
   { id: 'faculty', label: 'Faculty' },
   { id: 'library', label: 'e-Library' },
@@ -74,6 +78,10 @@ export default function AdminHistoryTab({ onAfterRevert }) {
   const [revertError, setRevertError] = useState('');
   const [safetyCheck, setSafetyCheck] = useState(null); // { loading, status, reasons, newerLogs }
 
+  // Details inspector modal state (on-demand full snapshot fetch)
+  const [inspectLog, setInspectLog] = useState(null);
+  const [inspectLoading, setInspectLoading] = useState(false);
+
   const loadLogs = useCallback(async () => {
     setLoading(true);
     const data = await fetchAdminActivityLogs(500);
@@ -107,8 +115,43 @@ export default function AdminHistoryTab({ onAfterRevert }) {
     setBulkRevertMode('enrollments_only');
     setRevertError('');
     setSafetyCheck({ loading: true, status: null, reasons: [], newerLogs: [] });
-    const result = await checkRevertSafetySupabase(log);
+    const fullLog = (await fetchAdminActivityLogById(log.id)) || log;
+    setConfirmLog(fullLog);
+    const result = await checkRevertSafetySupabase(fullLog);
     setSafetyCheck({ loading: false, ...result });
+  };
+
+  const openDetailsModal = async (log) => {
+    setInspectLog(log);
+    setInspectLoading(true);
+    const fullLog = await fetchAdminActivityLogById(log.id);
+    if (fullLog) setInspectLog(fullLog);
+    setInspectLoading(false);
+  };
+
+  const handleExportCsv = () => {
+    if (filteredLogs.length === 0) return;
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const headers = ['Timestamp', 'Admin Name', 'Admin Email', 'Category', 'Action', 'Entity Type', 'Entity ID', 'Summary', 'Reverted At'];
+    const rows = filteredLogs.map((l) => [
+      esc(l.created_at),
+      esc(l.actor_name),
+      esc(l.actor_email),
+      esc(l.category),
+      esc(l.action_type),
+      esc(l.entity_type),
+      esc(l.entity_id),
+      esc(l.summary),
+      esc(l.reverted_at || ''),
+    ].join(','));
+    const csv = [headers.join(','), ...rows].join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ilm-activity-history-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleConfirmRevert = async () => {
@@ -169,15 +212,26 @@ export default function AdminHistoryTab({ onAfterRevert }) {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={loadLogs}
-          disabled={loading}
-          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-white hover:bg-sand-100 text-ink-800 border border-sand-300 text-xs font-bold transition-colors cursor-pointer shrink-0"
-        >
-          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-          Refresh Log
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={filteredLogs.length === 0}
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-white hover:bg-sand-100 text-ink-800 border border-sand-300 text-xs font-bold transition-colors cursor-pointer disabled:opacity-40"
+          >
+            <Download size={13} />
+            Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={loadLogs}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-white hover:bg-sand-100 text-ink-800 border border-sand-300 text-xs font-bold transition-colors cursor-pointer"
+          >
+            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+            Refresh Log
+          </button>
+        </div>
       </div>
 
       {/* Revert Success Toast */}
@@ -305,23 +359,33 @@ export default function AdminHistoryTab({ onAfterRevert }) {
                       )}
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
-                      {log.reverted_at ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-50 text-purple-800 border border-purple-200 text-[11px] font-bold">
-                          <CheckCircle2 size={11} />
-                          Reverted
-                        </span>
-                      ) : canRevert ? (
+                      <div className="inline-flex items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          onClick={() => openRevertModal(log)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-red-50 text-ink-800 hover:text-red-800 border border-sand-300 hover:border-red-300 text-[11px] font-bold transition-colors cursor-pointer shadow-2xs"
+                          onClick={() => openDetailsModal(log)}
+                          className="p-1.5 rounded-lg text-ink-400 hover:text-primary-900 hover:bg-sand-100 transition-colors cursor-pointer"
+                          title="Inspect event details"
                         >
-                          <RotateCcw size={12} />
-                          Revert
+                          <Eye size={13} />
                         </button>
-                      ) : (
-                        <span className="text-[11px] text-ink-400">Logged</span>
-                      )}
+                        {log.reverted_at ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-50 text-purple-800 border border-purple-200 text-[11px] font-bold">
+                            <CheckCircle2 size={11} />
+                            Reverted
+                          </span>
+                        ) : canRevert ? (
+                          <button
+                            type="button"
+                            onClick={() => openRevertModal(log)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-red-50 text-ink-800 hover:text-red-800 border border-sand-300 hover:border-red-300 text-[11px] font-bold transition-colors cursor-pointer shadow-2xs"
+                          >
+                            <RotateCcw size={12} />
+                            Revert
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-ink-400">Logged</span>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -495,6 +559,71 @@ export default function AdminHistoryTab({ onAfterRevert }) {
                     : 'Yes, Revert Action'}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Event Details & Snapshot Inspector Modal */}
+      {inspectLog && (
+        <div className="fixed inset-0 bg-primary-950/65 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[85vh] border border-sand-200 flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-sand-200 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-ink-900">Activity Event Details</h3>
+                <p className="text-[11px] text-ink-500 mt-0.5">
+                  {formatTimestamp(inspectLog.created_at)} · {inspectLog.actor_name || 'Administrator'}
+                  {inspectLog.actor_email ? ` (${inspectLog.actor_email})` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectLog(null)}
+                className="p-1.5 rounded-lg text-ink-400 hover:text-ink-700 hover:bg-sand-100 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-4 text-xs">
+              <div className="p-3 rounded-xl bg-sand-50 border border-sand-200 space-y-1">
+                <div className="font-bold text-ink-900">{inspectLog.summary}</div>
+                <div className="text-[11px] text-ink-500 font-mono">
+                  category={inspectLog.category} · action={inspectLog.action_type} · entity={inspectLog.entity_type}
+                  {inspectLog.entity_id ? ` (${inspectLog.entity_id})` : ''}
+                </div>
+              </div>
+              {inspectLoading ? (
+                <div className="py-6 text-center text-ink-500">
+                  <Loader2 size={16} className="animate-spin mx-auto mb-1.5 text-primary-700" />
+                  Loading snapshots...
+                </div>
+              ) : (
+                <>
+                  {inspectLog.before_snapshot && (
+                    <div>
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-ink-500 mb-1">
+                        Before Snapshot
+                      </div>
+                      <pre className="p-3 rounded-xl bg-sand-50 border border-sand-200 text-[11px] text-ink-800 overflow-x-auto max-h-52">
+                        {JSON.stringify(inspectLog.before_snapshot, null, 2)}
+                      </pre>
+                    </div>
+                  )}
+                  {inspectLog.after_snapshot && (
+                    <div>
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-ink-500 mb-1">
+                        After Snapshot
+                      </div>
+                      <pre className="p-3 rounded-xl bg-sand-50 border border-sand-200 text-[11px] text-ink-800 overflow-x-auto max-h-52">
+                        {JSON.stringify(inspectLog.after_snapshot, null, 2)}
+                      </pre>
+                    </div>
+                  )}
+                  {!inspectLog.before_snapshot && !inspectLog.after_snapshot && (
+                    <p className="text-ink-500 italic">No snapshot payload recorded for this event.</p>
+                  )}
+                </>
+              )}
             </div>
           </div>
         </div>

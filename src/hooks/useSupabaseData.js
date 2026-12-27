@@ -538,6 +538,7 @@ export async function saveScheduleSlotSupabase(slotPayload, courseTitle = '') {
 
   const isUpdate = Boolean(slotPayload?.id && UUID_REGEX.test(String(slotPayload.id)));
   const execute = async () => {
+    const beforeSnap = isUpdate ? await captureRowSnapshot('schedule_slots', slotPayload.id) : null;
     const { data, error } = await supabase
       .from('schedule_slots')
       .upsert(slotPayload)
@@ -552,6 +553,7 @@ export async function saveScheduleSlotSupabase(slotPayload, courseTitle = '') {
         entityType: 'schedule_slot',
         entityId: data.id,
         summary: `${isUpdate ? 'Updated' : 'Created'} schedule slot for "${courseTitle || data.course_id}" (${data.day_of_week} ${String(data.start_time || '').slice(0, 5)}–${String(data.end_time || '').slice(0, 5)})`,
+        beforeSnapshot: beforeSnap,
         afterSnapshot: data,
       });
     }
@@ -1556,6 +1558,7 @@ export async function resolveAttendanceReviewSupabase({
       entityId: reviewId,
       summary: `${decision === 'approved' ? 'Approved' : 'Rejected'} attendance review request${decision === 'approved' ? ' (marked Present)' : ''}`,
       afterSnapshot: data,
+      isReversible: false,
     });
 
     // Notify student about their attendance review resolution (non-blocking)
@@ -2126,6 +2129,7 @@ export async function toggleLibraryFeaturedSupabase(id, currentFeatured) {
       entityId: id,
       summary: `${nextFeatured ? 'Featured' : 'Unfeatured'} e-Library resource "${data?.title || id}"`,
       afterSnapshot: data,
+      isReversible: false,
     });
     return { success: true, data };
   };
@@ -2376,6 +2380,7 @@ export async function pinQuoteSupabase(id, shouldPin) {
       entityId: id,
       summary: `${shouldPin ? 'Pinned' : 'Unpinned'} daily quote (${data?.source || 'Wisdom'})`,
       afterSnapshot: data,
+      isReversible: false,
     });
     return { success: true, data };
   };
@@ -2425,6 +2430,7 @@ export async function toggleQuoteStatusSupabase(id, currentActive) {
       entityId: id,
       summary: `${nextActive ? 'Activated' : 'Archived'} daily quote (${data?.source || 'Wisdom'})`,
       afterSnapshot: data,
+      isReversible: false,
     });
     return { success: true, data };
   };

@@ -88,14 +88,16 @@ export async function logAdminActivity({
 }
 
 /**
- * Fetch recent admin activity logs from PostgreSQL
+ * Fetch recent admin activity logs from PostgreSQL (lightweight list projection without heavy JSONB snapshots)
  */
 export async function fetchAdminActivityLogs(limit = 500) {
   if (!isSupabaseConfigured) return [];
   try {
     const { data, error } = await supabase
       .from('admin_activity_logs')
-      .select('*')
+      .select(
+        'id, actor_id, actor_name, actor_email, category, action_type, entity_type, entity_id, summary, metadata, is_reversible, reverted_at, reverted_by_name, reverted_by_email, created_at'
+      )
       .order('created_at', { ascending: false })
       .limit(limit);
     if (error) throw error;
@@ -103,6 +105,25 @@ export async function fetchAdminActivityLogs(limit = 500) {
   } catch (err) {
     console.error('Failed to fetch admin activity logs:', err);
     return [];
+  }
+}
+
+/**
+ * Fetch a single activity log row including full before_snapshot and after_snapshot JSONB on demand
+ */
+export async function fetchAdminActivityLogById(logId) {
+  if (!isSupabaseConfigured || !logId) return null;
+  try {
+    const { data, error } = await supabase
+      .from('admin_activity_logs')
+      .select('*')
+      .eq('id', logId)
+      .maybeSingle();
+    if (error) throw error;
+    return data || null;
+  } catch (err) {
+    console.error('Failed to fetch activity log details:', err);
+    return null;
   }
 }
 
