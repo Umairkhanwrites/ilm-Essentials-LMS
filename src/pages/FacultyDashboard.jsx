@@ -35,6 +35,12 @@ import {
   Award,
   Download,
   Clock,
+  Users,
+  Calendar,
+  Video,
+  ExternalLink,
+  ClipboardList,
+  KeyRound,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../services/supabase';
@@ -42,6 +48,7 @@ import {
   uploadLessonHandoutSupabase,
   saveCourseHandoutSupabase,
   deleteCourseHandoutSupabase,
+  resolveAssignmentFileUrl,
 } from '../hooks/useSupabaseData';
 import { logAdminActivity } from '../services/activityHistory';
 import logoWhite from '../assets/logo-white.png';
@@ -65,9 +72,23 @@ export default function FacultyDashboard() {
 
   const [courses, setCourses] = useState([]);
   const [selectedCourseId, setSelectedCourseId] = useState('');
-  const [activeTab, setActiveTab] = useState('quizzes'); // 'quizzes' | 'reading' | 'resources' | 'results'
+  const [activeTab, setActiveTab] = useState('quizzes'); // 'quizzes' | 'reading' | 'resources' | 'results' | 'submissions' | 'roster'
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState(null);
+
+  // Schedule bar, Roster & Assignment Submissions state
+  const [courseScheduleSlots, setCourseScheduleSlots] = useState([]);
+  const [roster, setRoster] = useState([]);
+  const [loadingRoster, setLoadingRoster] = useState(false);
+  const [submissions, setSubmissions] = useState([]);
+  const [loadingSubmissions, setLoadingSubmissions] = useState(false);
+  const [gradingSub, setGradingSub] = useState(null);
+  const [gradeScore, setGradeScore] = useState('');
+  const [gradeFeedback, setGradeFeedback] = useState('');
+  const [savingGrade, setSavingGrade] = useState(false);
+
+  // Voluntary Change Password modal state
+  const [showChangePassModal, setShowChangePassModal] = useState(false);
 
   // Exam results tab state
   const [examResults, setExamResults] = useState([]);
@@ -99,6 +120,7 @@ export default function FacultyDashboard() {
 
   // Reading material lesson form state
   const [readingFormOpen, setReadingFormOpen] = useState(false);
+  const [editingReadingLessonId, setEditingReadingLessonId] = useState(null);
   const [readingModuleId, setReadingModuleId] = useState('');
   const [readingAfterLessonId, setReadingAfterLessonId] = useState('__END__');
   const [readingTitle, setReadingTitle] = useState('');
@@ -139,6 +161,9 @@ export default function FacultyDashboard() {
           semester,
           status,
           instructor_id,
+          enable_live_meet,
+          meeting_link,
+          schedule_notes,
           modules(
             id,
             title,
@@ -261,6 +286,111 @@ export default function FacultyDashboard() {
     }
   }, [activeTab, fetchCourseExamResults]);
 
+  // Fetch weekly schedule slots for the selected course
+  useEffect(() => {
+    if (!selectedCourseId) {
+      setCourseScheduleSlots([]);
+      return;
+    }
+    let cancelled = false;
+    supabase
+      .from('schedule_slots')
+      .select('id, day_of_week, start_time, end_time, modality, campus_room, meet_link, status')
+      .eq('course_id', selectedCourseId)
+      .in('status', ['active', 'rescheduled'])
+      .then(({ data }) => {
+        if (!cancelled) setCourseScheduleSlots(Array.isArray(data) ? data : []);
+      })
+      .catch(() => {
+        if (!cancelled) setCourseScheduleSlots([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCourseId]);
+
+  // Fetch enrolled students roster when Roster tab is active
+  const fetchCourseRoster = useCallback(async () => {
+    if (!selectedCourseId) {
+      setRoster([]);
+      return;
+    }
+    setLoadingRoster(true);
+    try {
+      const { data, error } = await supabase.rpc('get_faculty_course_roster', {
+        p_course_id: selectedCourseId,
+      });
+      if (error) throw error;
+      setRoster(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.warn('Roster load note:', err?.message);
+      setRoster([]);
+    } finally {
+      setLoadingRoster(false);
+    }
+  }, [selectedCourseId]);
+
+  useEffect(() => {
+    if (activeTab === 'roster') {
+      fetchCourseRoster();
+    }
+  }, [activeTab, fetchCourseRoster]);
+
+  // Fetch student assignment submissions when Submissions tab is active
+  const fetchCourseSubmissions = useCallback(async () => {
+    if (!selectedCourseId) {
+      setSubmissions([]);
+      return;
+    }
+    setLoadingSubmissions(true);
+    try {
+      const { data, error } = await supabase.rpc('get_faculty_course_submissions', {
+        p_course_id: selectedCourseId,
+      });
+      if (error) throw error;
+      setSubmissions(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.warn('Submissions load note:', err?.message);
+      setSubmissions([]);
+    } finally {
+      setLoadingSubmissions(false);
+    }
+  }, [selectedCourseId]);
+
+  useEffect(() => {
+    if (activeTab === 'submissions') {
+      fetchCourseSubmissions();
+    }
+  }, [activeTab, fetchCourseSubmissions]);
+
+  const handleSaveSubmissionGrade = async (e) => {
+    e.preventDefault();
+    if (!gradingSub || savingGrade) return;
+    const numericScore = Number(gradeScore);
+    if (Number.isNaN(numericScore) || numericScore < 0) {
+      showToast('Please enter a valid numeric score.', 'error');
+      return;
+    }
+    setSavingGrade(true);
+    try {
+      const { error } = await supabase.rpc('grade_faculty_submission', {
+        p_submission_id: gradingSub.submission_id,
+        p_score: numericScore,
+        p_feedback: gradeFeedback.trim() || null,
+      });
+      if (error) throw error;
+      setGradingSub(null);
+      setGradeScore('');
+      setGradeFeedback('');
+      await fetchCourseSubmissions();
+      showToast('Grade saved and student notified.');
+    } catch (err) {
+      showToast(err?.message || 'Failed to save grade.', 'error');
+    } finally {
+      setSavingGrade(false);
+    }
+  };
+
   const selectedCourse = useMemo(
     () => courses.find((c) => c.id === selectedCourseId) || null,
     [courses, selectedCourseId]
@@ -301,6 +431,11 @@ export default function FacultyDashboard() {
     [selectedCourse]
   );
 
+  const readingLessons = useMemo(
+    () => allLessons.filter((l) => !l.bunny_video_guid && (!l.quizzes || l.quizzes.length === 0)),
+    [allLessons]
+  );
+
   // ---- First-Login Password Setup ----
   const handleFirstLoginPassword = async (e) => {
     e.preventDefault();
@@ -321,6 +456,7 @@ export default function FacultyDashboard() {
       } else {
         setNewPass('');
         setConfirmPass('');
+        setShowChangePassModal(false);
         showToast('Your private password has been saved.');
       }
     } finally {
@@ -561,7 +697,20 @@ export default function FacultyDashboard() {
         entityType: 'quiz',
         entityId: quizId,
         summary: `Faculty (${user?.name}) ${editingQuizId ? 'updated' : 'published'} quiz "${quizTitle.trim()}" (${qRows.length} questions) in ${selectedCourse.title}`,
+        isReversible: false,
       });
+
+      // Notify enrolled students on new quiz/exam publish (respects Admin -> Communications ON/OFF controls)
+      if (!editingQuizId) {
+        supabase.rpc('notify_assigned_course_students', {
+          p_course_id: selectedCourse.id,
+          p_template_key: 'notif_exam_published',
+          p_type: 'new_quiz',
+          p_title: `New Assessment: ${quizTitle.trim()}`,
+          p_message: `A new ${quizAssessmentType === 'final' ? 'Final Exam' : quizAssessmentType === 'midterm' ? 'Midterm Exam' : 'Quiz'} "${quizTitle.trim()}" is now available in ${selectedCourse.title}.`,
+          p_link: `/course/${selectedCourse.id}?lessonId=${targetLessonId}`,
+        }).catch(() => {});
+      }
 
       setQuizFormOpen(false);
       setEditingQuizId(null);
@@ -594,6 +743,7 @@ export default function FacultyDashboard() {
         entityType: 'quiz',
         entityId: quiz.id,
         summary: `Faculty (${user?.name}) deleted quiz "${quiz.lessonTitle}" in ${selectedCourse?.title}`,
+        isReversible: false,
       });
 
       await fetchAssignedCourses();
@@ -603,7 +753,7 @@ export default function FacultyDashboard() {
     }
   };
 
-  // ---- Reading Material Lesson Handler ----
+  // ---- Reading Material Lesson Handler (Create or Edit) ----
   const handleSaveReadingLesson = async (e) => {
     e.preventDefault();
     if (!selectedCourse) return;
@@ -613,6 +763,49 @@ export default function FacultyDashboard() {
     }
     setSavingReading(true);
     try {
+      if (editingReadingLessonId) {
+        const { error: updErr } = await supabase
+          .from('lessons')
+          .update({
+            title: readingTitle.trim(),
+            reading_notes: readingNotes.trim() || null,
+          })
+          .eq('id', editingReadingLessonId);
+        if (updErr) throw updErr;
+
+        if (readingFile) {
+          const up = await uploadLessonHandoutSupabase(readingFile, selectedCourse.id);
+          if (!up.success) throw new Error(up.error);
+          const saveRes = await saveCourseHandoutSupabase({
+            courseId: selectedCourse.id,
+            lessonId: editingReadingLessonId,
+            title: up.title,
+            fileType: up.fileType,
+            storagePath: up.storagePath,
+            fileSizeBytes: up.fileSizeBytes,
+          });
+          if (!saveRes.success) throw new Error(saveRes.error);
+        }
+
+        await logAdminActivity({
+          category: 'lessons',
+          actionType: 'update',
+          entityType: 'lesson',
+          entityId: editingReadingLessonId,
+          summary: `Faculty (${user?.name}) updated reading material "${readingTitle.trim()}" in ${selectedCourse.title}`,
+          isReversible: false,
+        });
+
+        setEditingReadingLessonId(null);
+        setReadingTitle('');
+        setReadingNotes('');
+        setReadingFile(null);
+        setReadingFormOpen(false);
+        await fetchAssignedCourses();
+        showToast('Reading material updated.');
+        return;
+      }
+
       let targetModuleId = readingModuleId || selectedCourse.modules?.[0]?.id;
       if (!targetModuleId) {
         const { data: newMod, error: modErr } = await supabase
@@ -656,7 +849,17 @@ export default function FacultyDashboard() {
         entityType: 'lesson',
         entityId: createdLesson.id,
         summary: `Faculty (${user?.name}) published reading material "${createdLesson.title}" in ${selectedCourse.title}`,
+        isReversible: false,
       });
+
+      supabase.rpc('notify_assigned_course_students', {
+        p_course_id: selectedCourse.id,
+        p_template_key: 'notif_lesson_published',
+        p_type: 'new_lesson',
+        p_title: `New Reading: ${createdLesson.title}`,
+        p_message: `New reading material "${createdLesson.title}" has been published in ${selectedCourse.title}.`,
+        p_link: `/course/${selectedCourse.id}?lessonId=${createdLesson.id}`,
+      }).catch(() => {});
 
       setReadingTitle('');
       setReadingNotes('');
@@ -669,6 +872,26 @@ export default function FacultyDashboard() {
       showToast(err?.message || 'Failed to publish reading material.', 'error');
     } finally {
       setSavingReading(false);
+    }
+  };
+
+  const handleDeleteReadingLesson = async (les) => {
+    if (!window.confirm(`Delete reading lesson "${les.title}"?`)) return;
+    try {
+      const { error } = await supabase.from('lessons').delete().eq('id', les.id);
+      if (error) throw error;
+      await logAdminActivity({
+        category: 'lessons',
+        actionType: 'delete',
+        entityType: 'lesson',
+        entityId: les.id,
+        summary: `Faculty (${user?.name}) deleted reading material "${les.title}" in ${selectedCourse?.title}`,
+        isReversible: false,
+      });
+      await fetchAssignedCourses();
+      showToast('Reading lesson deleted.');
+    } catch (err) {
+      showToast(err?.message || 'Failed to delete reading lesson.', 'error');
     }
   };
 
@@ -696,6 +919,14 @@ export default function FacultyDashboard() {
 
       setHandoutTitle('');
       setHandoutFile(null);
+      supabase.rpc('notify_assigned_course_students', {
+        p_course_id: selectedCourse.id,
+        p_template_key: 'notif_handout_uploaded',
+        p_type: 'new_assignment',
+        p_title: `New Handout: ${handoutTitle.trim() || up.title}`,
+        p_message: `A new lesson handout "${handoutTitle.trim() || up.title}" has been uploaded in ${selectedCourse.title}.`,
+        p_link: `/course/${selectedCourse.id}?lessonId=${handoutLessonId}`,
+      }).catch(() => {});
       await fetchAssignedCourses();
       showToast('Lesson handout uploaded and published live.');
     } catch (err) {
@@ -769,6 +1000,20 @@ export default function FacultyDashboard() {
             </div>
             <button
               type="button"
+              onClick={() => {
+                setNewPass('');
+                setConfirmPass('');
+                setPassError('');
+                setShowChangePassModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white transition-colors cursor-pointer"
+              title="Change your password"
+            >
+              <KeyRound size={14} />
+              <span className="hidden sm:inline">Password</span>
+            </button>
+            <button
+              type="button"
               onClick={logout}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white transition-colors cursor-pointer"
             >
@@ -795,20 +1040,35 @@ export default function FacultyDashboard() {
         </div>
       )}
 
-      {/* Mandatory First-Login Password Setup Modal */}
-      {mustChangePassword && (
+      {/* Mandatory First-Login or Voluntary Change Password Modal */}
+      {(mustChangePassword || showChangePassModal) && (
         <div className="fixed inset-0 bg-primary-950/75 backdrop-blur-xs z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-sand-200 p-6 space-y-4">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-primary-900 text-white flex items-center justify-center">
-                <Lock size={16} />
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-primary-900 text-white flex items-center justify-center">
+                  <Lock size={16} />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-ink-900 font-heading">
+                    {mustChangePassword ? 'Set Your Private Password' : 'Change Faculty Password'}
+                  </h2>
+                  <p className="text-[11px] text-ink-500">
+                    {mustChangePassword
+                      ? 'Please replace your temporary password before continuing.'
+                      : 'Choose a new private password (at least 6 characters).'}
+                  </p>
+                </div>
               </div>
-              <div>
-                <h2 className="text-sm font-bold text-ink-900 font-heading">Set Your Private Password</h2>
-                <p className="text-[11px] text-ink-500">
-                  Please replace your temporary password before continuing.
-                </p>
-              </div>
+              {!mustChangePassword && (
+                <button
+                  type="button"
+                  onClick={() => setShowChangePassModal(false)}
+                  className="p-1 rounded-lg text-ink-400 hover:text-ink-700 hover:bg-sand-100 cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              )}
             </div>
 
             {passError && (
@@ -934,12 +1194,14 @@ export default function FacultyDashboard() {
                   </p>
                 </div>
 
-                <div className="inline-flex flex-wrap bg-sand-100 p-1 rounded-xl border border-sand-200 self-start">
+                <div className="inline-flex flex-wrap bg-sand-100 p-1 rounded-xl border border-sand-200 self-start gap-0.5">
                   {[
                     { id: 'quizzes', label: 'Quizzes & Exams', icon: HelpCircle, count: existingQuizzes.length },
-                    { id: 'reading', label: 'Reading & Handouts', icon: FileText, count: lessonHandouts.length },
-                    { id: 'resources', label: 'Course Resources', icon: FolderOpen, count: courseResources.length },
+                    { id: 'reading', label: 'Reading & Handouts', icon: FileText, count: readingLessons.length + lessonHandouts.length },
+                    { id: 'resources', label: 'Resources', icon: FolderOpen, count: courseResources.length },
+                    { id: 'submissions', label: 'Submissions', icon: ClipboardList, count: null },
                     { id: 'results', label: 'Exam Results', icon: Award, count: null },
+                    { id: 'roster', label: 'Students', icon: Users, count: null },
                   ].map((tab) => {
                     const Icon = tab.icon;
                     const active = activeTab === tab.id;
@@ -966,6 +1228,51 @@ export default function FacultyDashboard() {
                   })}
                 </div>
               </div>
+
+              {/* MY TEACHING SCHEDULE & JOIN MEET BAR */}
+              {(courseScheduleSlots.length > 0 || selectedCourse?.schedule_notes || (selectedCourse?.enable_live_meet !== false && selectedCourse?.meeting_link)) && (
+                <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-emerald-700/10 text-emerald-800 flex items-center justify-center shrink-0">
+                      <Calendar size={15} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-bold text-emerald-950">Teaching Schedule</div>
+                      <div className="text-[11px] text-emerald-900/90 flex flex-wrap gap-x-2 gap-y-0.5 mt-0.5">
+                        {courseScheduleSlots.length > 0 ? (
+                          courseScheduleSlots.map((s) => (
+                            <span key={s.id} className="font-medium">
+                              {s.day_of_week} ({String(s.start_time || '').slice(0, 5)}–{String(s.end_time || '').slice(0, 5)} PKT)
+                            </span>
+                          ))
+                        ) : (
+                          <span>{selectedCourse?.schedule_notes || 'Flexible / On-Demand'}</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  {(() => {
+                    const liveMeetUrl =
+                      selectedCourse?.enable_live_meet === false
+                        ? null
+                        : courseScheduleSlots.find((s) => s.meet_link)?.meet_link || selectedCourse?.meeting_link || null;
+                    if (!liveMeetUrl) return null;
+                    const href = /^https?:\/\//i.test(liveMeetUrl) ? liveMeetUrl : `https://${liveMeetUrl}`;
+                    return (
+                      <a
+                        href={href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold shrink-0 self-start sm:self-auto"
+                      >
+                        <Video size={13} />
+                        <span>Launch Meet</span>
+                        <ExternalLink size={12} />
+                      </a>
+                    );
+                  })()}
+                </div>
+              )}
 
               {/* TAB 1: QUIZZES */}
               {activeTab === 'quizzes' && (
@@ -1398,6 +1705,10 @@ export default function FacultyDashboard() {
                       <button
                         type="button"
                         onClick={() => {
+                          setEditingReadingLessonId(null);
+                          setReadingTitle('');
+                          setReadingNotes('');
+                          setReadingFile(null);
                           setReadingModuleId(selectedCourse?.modules?.[0]?.id || '');
                           setReadingFormOpen((prev) => !prev);
                         }}
@@ -1495,11 +1806,59 @@ export default function FacultyDashboard() {
                               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
                             >
                               {savingReading ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
-                              <span>Publish Reading</span>
+                              <span>{editingReadingLessonId ? 'Update Reading' : 'Publish Reading'}</span>
                             </button>
                           </div>
                         </div>
                       </form>
+                    )}
+
+                    {/* Existing Reading Material Lessons (with Edit & Delete) */}
+                    {readingLessons.length > 0 && (
+                      <div className="space-y-2">
+                        {readingLessons.map((les) => (
+                          <div
+                            key={les.id}
+                            className="p-3 rounded-xl border border-sand-200 bg-white flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <BookOpen size={15} className="text-emerald-700 shrink-0" />
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-ink-900 truncate">{les.title}</div>
+                                <div className="text-[11px] text-ink-500 truncate">
+                                  {les.moduleTitle}
+                                  {les.reading_notes ? ` · ${les.reading_notes.slice(0, 70)}${les.reading_notes.length > 70 ? '…' : ''}` : ''}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingReadingLessonId(les.id);
+                                  setReadingModuleId(les.module_id || selectedCourse?.modules?.[0]?.id || '');
+                                  setReadingTitle(les.title || '');
+                                  setReadingNotes(les.reading_notes || '');
+                                  setReadingFile(null);
+                                  setReadingFormOpen(true);
+                                }}
+                                className="p-1.5 rounded-lg text-ink-500 hover:text-primary-900 hover:bg-sand-100 cursor-pointer"
+                                title="Edit reading lesson"
+                              >
+                                <Edit3 size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteReadingLesson(les)}
+                                className="p-1.5 rounded-lg text-ink-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                                title="Delete reading lesson"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     )}
 
                     {/* Existing Lesson Handouts List */}
@@ -1811,6 +2170,283 @@ export default function FacultyDashboard() {
                   </div>
                 );
               })()}
+
+              {/* TAB 5: ASSIGNMENT SUBMISSIONS & GRADING */}
+              {activeTab === 'submissions' && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="text-sm font-bold text-ink-900">Assignment Submissions &amp; Grading</h2>
+                      <p className="text-[11px] text-ink-500 mt-0.5">
+                        Review written responses or uploaded files and post grades directly to students.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={fetchCourseSubmissions}
+                      className="px-3 py-1.5 rounded-xl border border-sand-200 bg-white hover:bg-sand-50 text-xs font-semibold text-ink-700 cursor-pointer"
+                    >
+                      Refresh
+                    </button>
+                  </div>
+
+                  {loadingSubmissions ? (
+                    <div className="py-10 text-center text-xs text-ink-500">
+                      <Loader2 size={18} className="animate-spin mx-auto mb-1.5 text-primary-700" />
+                      Loading student submissions...
+                    </div>
+                  ) : submissions.length === 0 ? (
+                    <div className="p-8 rounded-xl border border-dashed border-sand-300 text-center text-xs text-ink-500">
+                      No assignment submissions received yet for this course.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-sand-200">
+                      <table className="w-full text-left text-xs min-w-[720px]">
+                        <thead className="bg-sand-50 border-b border-sand-200 text-[11px] font-bold uppercase tracking-wider text-ink-500">
+                          <tr>
+                            <th className="py-2.5 px-3">Student</th>
+                            <th className="py-2.5 px-3">Assignment</th>
+                            <th className="py-2.5 px-3">Submission</th>
+                            <th className="py-2.5 px-3">Grade</th>
+                            <th className="py-2.5 px-3 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-sand-100">
+                          {submissions.map((sub) => (
+                            <tr key={sub.submission_id} className="hover:bg-sand-50/70">
+                              <td className="py-2.5 px-3">
+                                <div className="font-bold text-ink-900">{sub.student_name}</div>
+                                <div className="text-[10px] text-ink-500">
+                                  {sub.roll_number ? `${sub.roll_number} · ` : ''}{sub.student_email}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <div className="font-semibold text-ink-900">{sub.assignment_title}</div>
+                                <div className="text-[10px] text-ink-400">
+                                  {sub.submitted_at ? new Date(sub.submitted_at).toLocaleString() : '—'}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3 max-w-xs space-y-1">
+                                {sub.submission_text && (
+                                  <p className="text-ink-700 line-clamp-2">{sub.submission_text}</p>
+                                )}
+                                {sub.attachment_url && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const url = await resolveAssignmentFileUrl(sub.attachment_url);
+                                      if (url) window.open(url, '_blank', 'noopener,noreferrer');
+                                    }}
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary-800 hover:underline cursor-pointer"
+                                  >
+                                    <Paperclip size={11} />
+                                    Open Attachment
+                                  </button>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                {sub.status === 'graded' ? (
+                                  <div>
+                                    <span className="font-bold text-emerald-800">
+                                      {sub.score} / {sub.max_score}
+                                    </span>
+                                    {sub.feedback && (
+                                      <div className="text-[10px] text-ink-500 max-w-[160px] truncate" title={sub.feedback}>
+                                        {sub.feedback}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                                    Needs Grading
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setGradingSub(sub);
+                                    setGradeScore(sub.score !== null && sub.score !== undefined ? String(sub.score) : '');
+                                    setGradeFeedback(sub.feedback || '');
+                                  }}
+                                  className="px-3 py-1 rounded-lg bg-primary-900 hover:bg-primary-800 text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  {sub.status === 'graded' ? 'Edit Grade' : 'Grade'}
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {gradingSub && (
+                    <div className="fixed inset-0 bg-primary-950/65 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+                      <form
+                        onSubmit={handleSaveSubmissionGrade}
+                        className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-sand-200 p-5 space-y-4"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <h3 className="text-sm font-bold text-ink-900">Grade Submission</h3>
+                            <p className="text-[11px] text-ink-500">
+                              {gradingSub.student_name} · {gradingSub.assignment_title}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setGradingSub(null)}
+                            className="p-1 text-ink-400 hover:text-ink-700 cursor-pointer"
+                          >
+                            <X size={16} />
+                          </button>
+                        </div>
+
+                        {gradingSub.submission_text && (
+                          <div className="p-3 rounded-xl bg-sand-50 border border-sand-200 text-xs text-ink-800 max-h-36 overflow-y-auto whitespace-pre-wrap">
+                            {gradingSub.submission_text}
+                          </div>
+                        )}
+
+                        <div>
+                          <label className="block text-xs font-semibold text-ink-700 mb-1">
+                            Score (out of {gradingSub.max_score}) *
+                          </label>
+                          <input
+                            type="number"
+                            required
+                            min={0}
+                            max={gradingSub.max_score}
+                            step="0.5"
+                            value={gradeScore}
+                            onChange={(e) => setGradeScore(e.target.value)}
+                            className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-ink-700 mb-1">
+                            Instructor Feedback (Optional)
+                          </label>
+                          <textarea
+                            rows={3}
+                            value={gradeFeedback}
+                            onChange={(e) => setGradeFeedback(e.target.value)}
+                            className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl resize-none"
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setGradingSub(null)}
+                            className="px-3 py-1.5 text-xs font-semibold text-ink-600 cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={savingGrade}
+                            className="px-4 py-2 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            {savingGrade ? 'Saving...' : 'Save & Notify Student'}
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 6: ENROLLED STUDENTS ROSTER (READ-ONLY) */}
+              {activeTab === 'roster' && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="text-sm font-bold text-ink-900">
+                        Enrolled Students ({roster.length})
+                      </h2>
+                      <p className="text-[11px] text-ink-500 mt-0.5">
+                        Live roster and lesson completion progress for {selectedCourse?.title}.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={fetchCourseRoster}
+                      className="px-3 py-1.5 rounded-xl border border-sand-200 bg-white hover:bg-sand-50 text-xs font-semibold text-ink-700 cursor-pointer"
+                    >
+                      Refresh
+                    </button>
+                  </div>
+
+                  {loadingRoster ? (
+                    <div className="py-10 text-center text-xs text-ink-500">
+                      <Loader2 size={18} className="animate-spin mx-auto mb-1.5 text-primary-700" />
+                      Loading enrolled students...
+                    </div>
+                  ) : roster.length === 0 ? (
+                    <div className="p-8 rounded-xl border border-dashed border-sand-300 text-center text-xs text-ink-500">
+                      No students are currently enrolled in this course.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-sand-200">
+                      <table className="w-full text-left text-xs min-w-[640px]">
+                        <thead className="bg-sand-50 border-b border-sand-200 text-[11px] font-bold uppercase tracking-wider text-ink-500">
+                          <tr>
+                            <th className="py-2.5 px-3">Student</th>
+                            <th className="py-2.5 px-3">Roll Number</th>
+                            <th className="py-2.5 px-3">Group</th>
+                            <th className="py-2.5 px-3">Course Progress</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-sand-100">
+                          {roster.map((st) => {
+                            const completed = Number(st.completed_lessons) || 0;
+                            const total = Number(st.total_lessons) || 0;
+                            const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+                            return (
+                              <tr key={st.student_id} className="hover:bg-sand-50/70">
+                                <td className="py-2.5 px-3">
+                                  <div className="font-bold text-ink-900">{st.name}</div>
+                                  <div className="text-[10px] text-ink-500">{st.email}</div>
+                                </td>
+                                <td className="py-2.5 px-3 font-mono text-[11px] text-ink-700">
+                                  {st.roll_number || '—'}
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <span
+                                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                      st.delivery_mode === 'onsite'
+                                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                        : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    }`}
+                                  >
+                                    {st.delivery_mode === 'onsite' ? 'On-Site' : 'Online'}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 w-48">
+                                  <div className="flex items-center justify-between text-[11px] mb-1">
+                                    <span className="text-ink-600">{completed}/{total} lessons</span>
+                                    <span className="font-bold text-primary-900">{pct}%</span>
+                                  </div>
+                                  <div className="w-full h-1.5 rounded-full bg-sand-100 overflow-hidden">
+                                    <div
+                                      className="h-full rounded-full bg-primary-800"
+                                      style={{ width: `${pct}%` }}
+                                    />
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
           </div>
         )}
