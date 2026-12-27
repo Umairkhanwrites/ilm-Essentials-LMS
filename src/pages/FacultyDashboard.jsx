@@ -47,6 +47,7 @@ import { supabase } from '../services/supabase';
 import {
   uploadLessonHandoutSupabase,
   saveCourseHandoutSupabase,
+  updateCourseHandoutSectionSupabase,
   deleteCourseHandoutSupabase,
   resolveAssignmentFileUrl,
 } from '../hooks/useSupabaseData';
@@ -136,8 +137,12 @@ export default function FacultyDashboard() {
 
   // Course-wide resource upload state
   const [resourceTitle, setResourceTitle] = useState('');
+  const [resourceSection, setResourceSection] = useState('General Resources');
   const [resourceFile, setResourceFile] = useState(null);
   const [uploadingResource, setUploadingResource] = useState(false);
+  const [editingSectionResourceId, setEditingSectionResourceId] = useState(null);
+  const [editingSectionValue, setEditingSectionValue] = useState('');
+  const [savingSectionId, setSavingSectionId] = useState(null);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
@@ -430,6 +435,30 @@ export default function FacultyDashboard() {
     () => (selectedCourse?.resources || []).filter((r) => !r.lesson_id),
     [selectedCourse]
   );
+
+  const resourceSectionOptions = useMemo(() => {
+    const existing = courseResources
+      .map((r) => (r.section_name || '').trim())
+      .filter(Boolean);
+    const defaults = ['Lecture Slides', 'Grammar Notes', 'Vocabulary', 'General Resources'];
+    return Array.from(new Set([...existing, ...defaults]));
+  }, [courseResources]);
+
+  const groupedCourseResources = useMemo(() => {
+    const map = new Map();
+    for (const r of courseResources) {
+      const sec = (r.section_name || 'General Resources').trim() || 'General Resources';
+      if (!map.has(sec)) map.set(sec, []);
+      map.get(sec).push(r);
+    }
+    const entries = Array.from(map.entries());
+    entries.sort((a, b) => {
+      if (a[0] === 'General Resources' && b[0] !== 'General Resources') return 1;
+      if (b[0] === 'General Resources' && a[0] !== 'General Resources') return -1;
+      return 0;
+    });
+    return entries;
+  }, [courseResources]);
 
   const readingLessons = useMemo(
     () => allLessons.filter((l) => !l.bunny_video_guid && (!l.quizzes || l.quizzes.length === 0)),
@@ -952,6 +981,7 @@ export default function FacultyDashboard() {
         courseId: selectedCourse.id,
         lessonId: null,
         title: resourceTitle.trim() || up.title,
+        sectionName: resourceSection.trim() || 'General Resources',
         fileType: up.fileType,
         storagePath: up.storagePath,
         fileSizeBytes: up.fileSizeBytes,
@@ -966,6 +996,24 @@ export default function FacultyDashboard() {
       showToast(err?.message || 'Failed to upload course resource.', 'error');
     } finally {
       setUploadingResource(false);
+    }
+  };
+
+  const handleSaveResourceSection = async (resItem) => {
+    const cleanSection = editingSectionValue.trim() || 'General Resources';
+    setSavingSectionId(resItem.id);
+    try {
+      const res = await updateCourseHandoutSectionSupabase(resItem.id, cleanSection);
+      if (!res.success) {
+        showToast(res.error || 'Could not update section.', 'error');
+        return;
+      }
+      setEditingSectionResourceId(null);
+      setEditingSectionValue('');
+      await fetchAssignedCourses();
+      showToast(`Moved "${resItem.title}" to "${cleanSection}".`);
+    } finally {
+      setSavingSectionId(null);
     }
   };
 
@@ -1910,7 +1958,7 @@ export default function FacultyDashboard() {
                   >
                     <div className="flex items-center gap-1.5 text-xs font-bold text-ink-900">
                       <UploadCloud size={14} className="text-primary-700" />
-                      <span>Upload General Course Resource (Visible in Student Resources Tab)</span>
+                      <span>Upload Course Resource (Visible in Student Resources Tab)</span>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
                       <input
@@ -1921,17 +1969,44 @@ export default function FacultyDashboard() {
                         className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
                       />
                       <input
+                        type="text"
+                        placeholder="Section heading (type new or pick below)"
+                        value={resourceSection}
+                        onChange={(e) => setResourceSection(e.target.value)}
+                        className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-ink-500 mr-1">Sections:</span>
+                      {resourceSectionOptions.map((sec) => {
+                        const active = resourceSection.trim() === sec;
+                        return (
+                          <button
+                            key={sec}
+                            type="button"
+                            onClick={() => setResourceSection(sec)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-primary-900 text-white'
+                                : 'bg-white border border-sand-300 text-ink-700 hover:bg-sand-100'
+                            }`}
+                          >
+                            {sec}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                      <input
                         type="file"
                         accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.png,.jpg,.jpeg"
                         onChange={(e) => setResourceFile(e.target.files?.[0] || null)}
                         className="text-xs text-ink-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-white file:text-primary-900 hover:file:bg-sand-100"
                       />
-                    </div>
-                    <div className="flex justify-end">
                       <button
                         type="submit"
                         disabled={uploadingResource || !resourceFile}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold cursor-pointer disabled:opacity-45"
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold cursor-pointer disabled:opacity-45 shrink-0"
                       >
                         {uploadingResource ? <Loader2 size={13} className="animate-spin" /> : <UploadCloud size={14} />}
                         <span>{uploadingResource ? 'Uploading...' : 'Publish Course Resource'}</span>
@@ -1944,29 +2019,95 @@ export default function FacultyDashboard() {
                       No general course resources uploaded yet.
                     </div>
                   ) : (
-                    <div className="space-y-2">
-                      {courseResources.map((r) => (
-                        <div
-                          key={r.id}
-                          className="p-3.5 rounded-xl border border-sand-200 bg-white flex items-center justify-between gap-3"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <FileText size={15} className="text-primary-700 shrink-0" />
-                            <div className="min-w-0">
-                              <div className="text-xs font-bold text-ink-900 truncate">{r.title}</div>
-                              <div className="text-[11px] text-ink-500">
-                                {(r.file_type || 'file').toUpperCase()} {r.file_size_bytes ? `· ${formatBytes(r.file_size_bytes)}` : ''}
-                              </div>
-                            </div>
+                    <div className="space-y-5">
+                      {groupedCourseResources.map(([sectionTitle, items]) => (
+                        <div key={sectionTitle} className="space-y-2">
+                          <div className="flex items-center justify-between border-b border-sand-200 pb-1.5">
+                            <h4 className="text-xs font-bold uppercase tracking-wider text-ink-700">
+                              {sectionTitle}
+                            </h4>
+                            <span className="text-[11px] font-semibold text-ink-500 bg-sand-100 px-2 py-0.5 rounded-full">
+                              {items.length} {items.length === 1 ? 'file' : 'files'}
+                            </span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteResource(r)}
-                            className="p-1.5 rounded-lg text-ink-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                            title="Delete course resource"
-                          >
-                            <Trash2 size={14} />
-                          </button>
+                          <div className="space-y-2">
+                            {items.map((r) => {
+                              const isEditingThis = editingSectionResourceId === r.id;
+                              return (
+                                <div
+                                  key={r.id}
+                                  className="p-3.5 rounded-xl border border-sand-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <FileText size={15} className="text-primary-700 shrink-0" />
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-bold text-ink-900 truncate">{r.title}</div>
+                                      <div className="text-[11px] text-ink-500">
+                                        {(r.file_type || 'file').toUpperCase()} {r.file_size_bytes ? `· ${formatBytes(r.file_size_bytes)}` : ''}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    {isEditingThis ? (
+                                      <div className="flex items-center gap-1.5">
+                                        <input
+                                          type="text"
+                                          value={editingSectionValue}
+                                          onChange={(e) => setEditingSectionValue(e.target.value)}
+                                          list="faculty-resource-sections"
+                                          className="px-2.5 py-1 text-xs border border-sand-300 rounded-lg bg-sand-50 w-40"
+                                          placeholder="Section name"
+                                        />
+                                        <datalist id="faculty-resource-sections">
+                                          {resourceSectionOptions.map((opt) => (
+                                            <option key={opt} value={opt} />
+                                          ))}
+                                        </datalist>
+                                        <button
+                                          type="button"
+                                          disabled={savingSectionId === r.id}
+                                          onClick={() => handleSaveResourceSection(r)}
+                                          className="px-2.5 py-1 rounded-lg bg-primary-900 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                                        >
+                                          {savingSectionId === r.id ? 'Saving...' : 'Save'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setEditingSectionResourceId(null);
+                                            setEditingSectionValue('');
+                                          }}
+                                          className="px-2 py-1 rounded-lg text-ink-500 hover:bg-sand-100 text-[11px] font-semibold cursor-pointer"
+                                        >
+                                          Cancel
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingSectionResourceId(r.id);
+                                          setEditingSectionValue(r.section_name || 'General Resources');
+                                        }}
+                                        className="px-2.5 py-1 rounded-lg border border-sand-200 text-[11px] font-semibold text-ink-600 hover:text-primary-900 hover:bg-sand-50 cursor-pointer"
+                                        title="Move to another section"
+                                      >
+                                        Move Section
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteResource(r)}
+                                      className="p-1.5 rounded-lg text-ink-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                                      title="Delete course resource"
+                                    >
+                                      <Trash2 size={14} />
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
                       ))}
                     </div>

@@ -262,6 +262,7 @@ export default function CreateCourse() {
   const [saveErrorBanner, setSaveErrorBanner] = useState('');
   const [newResourceData, setNewResourceData] = useState({
     title: '',
+    sectionName: 'General Resources',
     type: 'pdf',
     size: '',
     downloadUrl: '',
@@ -499,6 +500,7 @@ export default function CreateCourse() {
         ? sbMatch.courseResources.map((r) => ({
             id: r.id,
             title: r.title,
+            sectionName: r.sectionName || r.section_name || 'General Resources',
             type: r.fileType || 'pdf',
             size: r.fileSizeBytes
               ? r.fileSizeBytes >= 1024 * 1024
@@ -1157,9 +1159,12 @@ export default function CreateCourse() {
     setEditingResourceId(null);
     setNewResourceData({
       title: '',
+      sectionName: 'General Resources',
       type: 'pdf',
       size: '1.5 MB',
       downloadUrl: '',
+      storagePath: '',
+      fileSizeBytes: 0,
       description: '',
     });
     setIsAddResourceOpen(true);
@@ -1169,9 +1174,12 @@ export default function CreateCourse() {
     setEditingResourceId(res.id);
     setNewResourceData({
       title: res.title || '',
+      sectionName: res.sectionName || res.section_name || 'General Resources',
       type: res.type || 'pdf',
       size: res.size || '1.0 MB',
       downloadUrl: res.downloadUrl || '',
+      storagePath: res.storagePath || '',
+      fileSizeBytes: Number(res.fileSizeBytes) || 0,
       description: res.description || '',
     });
     setIsAddResourceOpen(true);
@@ -1180,6 +1188,8 @@ export default function CreateCourse() {
   const handleSaveResource = (e) => {
     if (e && e.preventDefault) e.preventDefault();
     if (!newResourceData.title.trim()) return;
+
+    const cleanSection = String(newResourceData.sectionName || 'General Resources').trim() || 'General Resources';
 
     setIsDirty(true);
     if (editingResourceId) {
@@ -1190,6 +1200,7 @@ export default function CreateCourse() {
             ? {
                 ...res,
                 title: newResourceData.title.trim(),
+                sectionName: cleanSection,
                 type: newResourceData.type,
                 size: newResourceData.size || '',
                 storagePath: newResourceData.storagePath || res.storagePath || '',
@@ -1204,6 +1215,7 @@ export default function CreateCourse() {
       const newEntry = {
         id: `res_${Date.now()}`,
         title: newResourceData.title.trim(),
+        sectionName: cleanSection,
         type: newResourceData.type || 'pdf',
         size: newResourceData.size || '',
         storagePath: newResourceData.storagePath || '',
@@ -2945,9 +2957,12 @@ export default function CreateCourse() {
                                     {res.description}
                                   </p>
                                 )}
-                                <div className="flex items-center gap-2 mt-1">
+                                <div className="flex flex-wrap items-center gap-1.5 mt-1">
                                   <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded uppercase ${typeColor}`}>
                                     {res.type?.toUpperCase() || 'FILE'}
+                                  </span>
+                                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sand-100 text-ink-600 border border-sand-200">
+                                    {res.sectionName || res.section_name || 'General Resources'}
                                   </span>
                                   <span className="text-[11px] text-ink-400">
                                     {res.size || '1.0 MB'}
@@ -3339,6 +3354,53 @@ export default function CreateCourse() {
                       }
                       className="w-full px-3.5 py-2.5 border border-sand-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                     />
+                  </div>
+
+                  {/* Resource Section Heading */}
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-ink-700 mb-1">
+                      Section Heading
+                    </label>
+                    <input
+                      type="text"
+                      value={newResourceData.sectionName || ''}
+                      onChange={(e) =>
+                        setNewResourceData({ ...newResourceData, sectionName: e.target.value })
+                      }
+                      placeholder="Type a section name or pick one below"
+                      className="w-full px-3.5 py-2 border border-sand-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                    />
+                    <div className="flex flex-wrap gap-1.5 mt-2">
+                      {Array.from(
+                        new Set([
+                          ...(formData.resources || [])
+                            .map((r) => (r.sectionName || r.section_name || '').trim())
+                            .filter(Boolean),
+                          'Lecture Slides',
+                          'Grammar Notes',
+                          'Vocabulary',
+                          'General Resources',
+                        ])
+                      ).map((sec) => {
+                        const active = (newResourceData.sectionName || '').trim() === sec;
+                        return (
+                          <button
+                            key={sec}
+                            type="button"
+                            onClick={() =>
+                              setNewResourceData({ ...newResourceData, sectionName: sec })
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-primary-900 text-white'
+                                : 'bg-sand-50 border border-sand-200 text-ink-700 hover:bg-sand-100'
+                            }`}
+                          >
+                            {sec}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   {/* Format & Size Row */}

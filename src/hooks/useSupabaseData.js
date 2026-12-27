@@ -191,6 +191,8 @@ export function normalizeSupabaseCourse(c) {
           courseId: r.course_id,
           lessonId: r.lesson_id || null,
           title: r.title,
+          sectionName: r.section_name || 'General Resources',
+          section_name: r.section_name || 'General Resources',
           fileType: r.file_type || 'pdf',
           storagePath: r.storage_path,
           fileSizeBytes: Number(r.file_size_bytes) || 0,
@@ -3860,31 +3862,63 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
           const finalPath = path || (url && !url.startsWith('blob:') && url !== '#' ? url : '');
           if (!finalPath) continue;
 
+          const cleanSection = String(r.sectionName || r.section_name || 'General Resources').trim() || 'General Resources';
+
           if (r.id && UUID_REGEX.test(String(r.id))) {
-            const { data: updRes } = await supabase
+            let { data: updRes, error: updErr } = await supabase
               .from('lesson_resources')
               .update({
                 title: String(r.title || 'Course Handout').trim(),
+                section_name: cleanSection,
                 file_type: r.type || r.fileType || 'pdf',
                 storage_path: finalPath,
               })
               .eq('id', r.id)
               .select('id')
               .maybeSingle();
+            if (updErr && /section_name/i.test(updErr.message || '')) {
+              const retry = await supabase
+                .from('lesson_resources')
+                .update({
+                  title: String(r.title || 'Course Handout').trim(),
+                  file_type: r.type || r.fileType || 'pdf',
+                  storage_path: finalPath,
+                })
+                .eq('id', r.id)
+                .select('id')
+                .maybeSingle();
+              updRes = retry.data;
+            }
             if (updRes?.id) persistedResIds.push(updRes.id);
           } else {
-            const { data: insRes } = await supabase
+            let { data: insRes, error: insErr } = await supabase
               .from('lesson_resources')
               .insert({
                 course_id: cleanId,
                 lesson_id: null,
                 title: String(r.title || 'Course Handout').trim(),
+                section_name: cleanSection,
                 file_type: r.type || r.fileType || 'pdf',
                 storage_path: finalPath,
                 file_size_bytes: Number(r.fileSizeBytes) || 0,
               })
               .select('id')
               .maybeSingle();
+            if (insErr && /section_name/i.test(insErr.message || '')) {
+              const retry = await supabase
+                .from('lesson_resources')
+                .insert({
+                  course_id: cleanId,
+                  lesson_id: null,
+                  title: String(r.title || 'Course Handout').trim(),
+                  file_type: r.type || r.fileType || 'pdf',
+                  storage_path: finalPath,
+                  file_size_bytes: Number(r.fileSizeBytes) || 0,
+                })
+                .select('id')
+                .maybeSingle();
+              insRes = retry.data;
+            }
             if (insRes?.id) persistedResIds.push(insRes.id);
           }
         }
@@ -4704,6 +4738,8 @@ export function useSupabaseCourseDetail(courseId, studentId = null) {
         const flatCourseResources = (courseRes.data.courseResources || []).map((r) => ({
           id: r.id,
           title: r.title,
+          sectionName: r.section_name || 'General Resources',
+          section_name: r.section_name || 'General Resources',
           type: r.file_type || 'pdf',
           storagePath: r.storage_path,
           storage_path: r.storage_path,
@@ -6050,6 +6086,7 @@ export async function saveCourseHandoutSupabase({
   courseId,
   lessonId = null,
   title,
+  sectionName = 'General Resources',
   fileType = 'pdf',
   storagePath,
   fileSizeBytes = 0,
@@ -6057,19 +6094,37 @@ export async function saveCourseHandoutSupabase({
   if (!isSupabaseConfigured || !courseId || !storagePath) {
     return { success: false, error: 'Course and uploaded file are required.' };
   }
+  const cleanSection = String(sectionName || 'General Resources').trim() || 'General Resources';
   try {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('lesson_resources')
       .insert({
         course_id: courseId,
         lesson_id: lessonId || null,
         title: String(title || 'Course Handout').trim(),
+        section_name: cleanSection,
         file_type: fileType || 'pdf',
         storage_path: storagePath,
         file_size_bytes: Number(fileSizeBytes) || 0,
       })
       .select()
       .single();
+    if (error && /section_name/i.test(error.message || '')) {
+      const retry = await supabase
+        .from('lesson_resources')
+        .insert({
+          course_id: courseId,
+          lesson_id: lessonId || null,
+          title: String(title || 'Course Handout').trim(),
+          file_type: fileType || 'pdf',
+          storage_path: storagePath,
+          file_size_bytes: Number(fileSizeBytes) || 0,
+        })
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
     await logAdminActivity({
       category: 'lessons',
@@ -6082,6 +6137,45 @@ export async function saveCourseHandoutSupabase({
     return { success: true, resource: data };
   } catch (err) {
     console.error('Failed to save course handout:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Mutation: Update the heading section of an existing course resource in public.lesson_resources
+ */
+export async function updateCourseHandoutSectionSupabase(resourceId, sectionName) {
+  if (!isSupabaseConfigured || !resourceId) {
+    return { success: false, error: 'Resource ID is required.' };
+  }
+  const cleanSection = String(sectionName || 'General Resources').trim() || 'General Resources';
+  try {
+    const { data, error } = await supabase
+      .from('lesson_resources')
+      .update({ section_name: cleanSection })
+      .eq('id', resourceId)
+      .select()
+      .single();
+    if (error) {
+      if (/section_name/i.test(error.message || '')) {
+        return {
+          success: false,
+          error: 'Resource sections require the pending database migration (20261227000014) to be applied on the server.',
+        };
+      }
+      throw error;
+    }
+    await logAdminActivity({
+      category: 'lessons',
+      actionType: 'update',
+      entityType: 'handout',
+      entityId: resourceId,
+      summary: `Moved resource "${data.title}" to section "${cleanSection}"`,
+      afterSnapshot: data,
+    });
+    return { success: true, resource: data };
+  } catch (err) {
+    console.error('Failed to update resource section:', err);
     return { success: false, error: err.message };
   }
 }
@@ -6491,11 +6585,17 @@ export async function duplicateCourseSupabase({
         course_id: newCourseId,
         lesson_id: r.lesson_id ? (lessonIdMap.get(r.lesson_id) || null) : null,
         title: r.title,
+        section_name: r.section_name || 'General Resources',
         file_type: r.file_type || 'pdf',
         storage_path: r.storage_path,
         file_size_bytes: Number(r.file_size_bytes) || 0,
       }));
-      await supabase.from('lesson_resources').insert(resourceRows);
+      const { error: resCloneErr } = await supabase.from('lesson_resources').insert(resourceRows);
+      if (resCloneErr && /section_name/i.test(resCloneErr.message || '')) {
+        await supabase.from('lesson_resources').insert(
+          resourceRows.map(({ section_name, ...rest }) => rest)
+        );
+      }
     }
 
     await logAdminActivity({
