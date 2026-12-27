@@ -73,6 +73,7 @@ import {
 import {
   saveCourseSupabase,
   savePathwaySupabase,
+  uploadLessonHandoutSupabase,
   useSupabaseCourses,
   useSupabasePathways,
   useSupabaseInstructors,
@@ -257,11 +258,15 @@ export default function CreateCourse() {
   // Downloadable Handouts & Reading Materials State
   const [isAddResourceOpen, setIsAddResourceOpen] = useState(false);
   const [editingResourceId, setEditingResourceId] = useState(null);
+  const [uploadingResourceFile, setUploadingResourceFile] = useState(false);
+  const [saveErrorBanner, setSaveErrorBanner] = useState('');
   const [newResourceData, setNewResourceData] = useState({
     title: '',
     type: 'pdf',
-    size: '1.5 MB',
+    size: '',
     downloadUrl: '',
+    storagePath: '',
+    fileSizeBytes: 0,
     description: '',
   });
 
@@ -401,8 +406,9 @@ export default function CreateCourse() {
     let cancelled = false;
 
     const hydrateEditCourse = async () => {
-      const sbMatch = Array.isArray(sbCourses) ? sbCourses.find((c) => c.id === id) : null;
-      const localExisting = getCourseDetailById(id);
+      // Always fetch fresh directly from PostgreSQL (never trust stale localStorage cache!)
+      let sbMatch = Array.isArray(sbCourses) ? sbCourses.find((c) => c.id === id) : null;
+      const localExisting = !sbMatch ? getCourseDetailById(id) : null;
 
       // Fetch real schedule slots for this course from PostgreSQL so days, times, Meet link & room are exact
       let dbSlots = [];
@@ -456,18 +462,14 @@ export default function CreateCourse() {
 
       const existing = sbMatch
         ? {
-            ...(localExisting || {}),
             ...sbMatch,
             instructor: sbMatch.instructorObj || {
               id: sbMatch.instructor_id,
               name: sbMatch.instructor,
-              title: localExisting?.instructor?.title || 'Instructor of Islamic Sciences',
-              bio: localExisting?.instructor?.bio || '',
+              title: 'Instructor of Islamic Sciences',
+              bio: '',
             },
-            modules:
-              Array.isArray(sbMatch.modules) && sbMatch.modules.length > 0
-                ? sbMatch.modules
-                : (localExisting?.modules || []),
+            modules: Array.isArray(sbMatch.modules) ? sbMatch.modules : [],
           }
         : localExisting;
 
@@ -502,41 +504,30 @@ export default function CreateCourse() {
                 : `${Math.max(1, Math.round(r.fileSizeBytes / 1024))} KB`
               : '',
             storagePath: r.storagePath,
+            fileSizeBytes: Number(r.fileSizeBytes) || 0,
             downloadUrl: r.storagePath || '',
             description: '',
           }))
         : [];
 
-      const mergedResources =
-        dbResources.length > 0
-          ? dbResources
-          : Array.isArray(localExisting?.resources)
-          ? localExisting.resources
-          : [];
-
-      const resolvedDays =
-        dbDays.length > 0
-          ? dbDays
-          : Array.isArray(localExisting?.selectedDays)
-          ? localExisting.selectedDays
-          : [];
-
-      const resolvedStartTime = dbStartTime || localExisting?.startTime || '';
-      const resolvedEndTime = dbEndTime || localExisting?.endTime || '';
+      const resolvedDays = dbDays;
+      const resolvedStartTime = dbStartTime;
+      const resolvedEndTime = dbEndTime;
       const resolvedScheduleNotes =
-        resolvedDays.length > 0 && resolvedStartTime && resolvedEndTime
+        existing.schedule ||
+        (resolvedDays.length > 0 && resolvedStartTime && resolvedEndTime
           ? `${resolvedDays.join(' & ')}, ${resolvedStartTime} – ${resolvedEndTime} PKT`
-          : (localExisting?.schedule || existing.schedule || '');
+          : '');
 
       const resolvedFee = isFoundations
         ? 'Ilm Foundations'
         : Number(existing.tuition_fee) > 0
         ? `PKR ${Number(existing.tuition_fee).toLocaleString()}`
-        : (localExisting?.fee || '');
+        : '';
 
       setFormData({
         title: existing.title || '',
-        subtitle: localExisting?.subtitle || (existing.subtitle && existing.subtitle !== existing.description ? existing.subtitle : ''),
+        subtitle: existing.subtitle || '',
         category: existing.category || 'foundations',
         semester: existing.semester
           ? typeof existing.semester === 'number'
@@ -554,7 +545,7 @@ export default function CreateCourse() {
         classCategory: existingClassCat,
         level: existing.level || 'Beginner',
         description: existing.description || '',
-        color: localExisting?.color || existing.color || '#0B4A3F',
+        color: existing.color || '#0B4A3F',
         instructorType: matchesFacultyList ? 'preset' : 'custom',
         selectedPresetInstructor: matchesFacultyList
           ? instName
@@ -562,20 +553,20 @@ export default function CreateCourse() {
         customInstructorName: instName,
         customInstructorTitle: existing.instructor?.title || '',
         customInstructorBio: existing.instructor?.bio || '',
-        startDate: localExisting?.startDate || existing.startDate || todayStr,
-        endDate: localExisting?.endDate || existing.endDate || defaultEndStr,
-        duration: localExisting?.duration || existing.duration || '',
+        startDate: existing.startDate || '',
+        endDate: existing.endDate || '',
+        duration: existing.duration || '',
         selectedDays: resolvedDays,
         startTime: resolvedStartTime,
         endTime: resolvedEndTime,
         scheduleNotes: resolvedScheduleNotes,
-        meetingLink: dbMeetLink || localExisting?.meetingLink || '',
-        meetingPlatform: localExisting?.meetingPlatform || existing.meetingPlatform || 'Google Meet',
-        meetingPasscode: localExisting?.meetingPasscode || existing.meetingPasscode || '',
-        meetingInstructions: localExisting?.meetingInstructions || existing.meetingInstructions || '',
-        campusLocation: localExisting?.campusLocation || existing.campusLocation || '',
-        campusRoom: dbCampusRoom || localExisting?.campusRoom || '',
-        venue: localExisting?.venue || existing.venue || '',
+        meetingLink: existing.meetingLink || dbMeetLink || '',
+        meetingPlatform: existing.meetingPlatform || 'Google Meet',
+        meetingPasscode: existing.meetingPasscode || '',
+        meetingInstructions: existing.meetingInstructions || '',
+        campusLocation: existing.campusLocation || '',
+        campusRoom: existing.campusRoom || dbCampusRoom || '',
+        venue: existing.venue || '',
         fee: resolvedFee,
         capacity: existing.capacity || (isFoundations ? 150 : 100),
         status: existing.status || 'Active',
@@ -585,7 +576,7 @@ export default function CreateCourse() {
             : Array.isArray(existing.learning_objectives)
             ? existing.learning_objectives
             : [],
-        resources: mergedResources,
+        resources: dbResources,
         modules: existing.modules || [],
       });
 
@@ -1196,8 +1187,10 @@ export default function CreateCourse() {
                 ...res,
                 title: newResourceData.title.trim(),
                 type: newResourceData.type,
-                size: newResourceData.size || '1.2 MB',
-                downloadUrl: newResourceData.downloadUrl || '#',
+                size: newResourceData.size || '',
+                storagePath: newResourceData.storagePath || res.storagePath || '',
+                fileSizeBytes: Number(newResourceData.fileSizeBytes) || res.fileSizeBytes || 0,
+                downloadUrl: newResourceData.storagePath || newResourceData.downloadUrl || '#',
                 description: newResourceData.description || '',
               }
             : res
@@ -1208,8 +1201,10 @@ export default function CreateCourse() {
         id: `res_${Date.now()}`,
         title: newResourceData.title.trim(),
         type: newResourceData.type || 'pdf',
-        size: newResourceData.size || '1.2 MB',
-        downloadUrl: newResourceData.downloadUrl || '#',
+        size: newResourceData.size || '',
+        storagePath: newResourceData.storagePath || '',
+        fileSizeBytes: Number(newResourceData.fileSizeBytes) || 0,
+        downloadUrl: newResourceData.storagePath || newResourceData.downloadUrl || '#',
         description: newResourceData.description || '',
       };
       setFormData((prev) => ({
@@ -1230,30 +1225,36 @@ export default function CreateCourse() {
     }));
   };
 
-  const handleFileUploadSimulated = (e) => {
+  const handleFileUploadSimulated = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const sizeInMb = (file.size / (1024 * 1024)).toFixed(1);
-    const formattedSize = `${parseFloat(sizeInMb) > 0 ? sizeInMb : '0.5'} MB`;
+    setUploadingResourceFile(true);
+    try {
+      const targetCourseId = id || draftCourseIdRef.current;
+      const up = await uploadLessonHandoutSupabase(file, targetCourseId);
+      if (!up.success) {
+        alert(up.error || 'Failed to upload handout file to cloud storage.');
+        return;
+      }
 
-    let inferredType = 'pdf';
-    const ext = file.name.split('.').pop()?.toLowerCase();
-    if (ext === 'pdf') inferredType = 'pdf';
-    else if (['doc', 'docx'].includes(ext)) inferredType = 'doc';
-    else if (['xls', 'xlsx', 'csv'].includes(ext)) inferredType = 'xls';
-    else if (['ppt', 'pptx'].includes(ext)) inferredType = 'slides';
-    else if (['png', 'jpg', 'jpeg'].includes(ext)) inferredType = 'img';
+      const formattedSize =
+        up.fileSizeBytes >= 1024 * 1024
+          ? `${(up.fileSizeBytes / (1024 * 1024)).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(up.fileSizeBytes / 1024))} KB`;
 
-    const objectUrl = URL.createObjectURL(file);
-
-    setNewResourceData((prev) => ({
-      ...prev,
-      title: prev.title.trim() ? prev.title : file.name.replace(/\.[^/.]+$/, ''),
-      size: formattedSize,
-      type: inferredType,
-      downloadUrl: objectUrl,
-    }));
+      setNewResourceData((prev) => ({
+        ...prev,
+        title: prev.title.trim() ? prev.title : up.title,
+        size: formattedSize,
+        type: up.fileType || 'pdf',
+        storagePath: up.storagePath,
+        fileSizeBytes: up.fileSizeBytes,
+        downloadUrl: up.storagePath,
+      }));
+    } finally {
+      setUploadingResourceFile(false);
+    }
   };
 
   // Final Submit / Save Course (locked against double-clicks & duplicate creation)
@@ -1321,18 +1322,32 @@ export default function CreateCourse() {
         learningObjectives: formData.learningObjectives.filter((o) => o.trim().length > 0),
       };
 
-      // 1. Sync to Supabase PostgreSQL (courses, modules, lessons, schedule_slots)
-      const res = await saveCourseSupabase(courseToSave, formData.modules);
+      // 1. Sync to Supabase PostgreSQL (courses, modules, lessons, schedule_slots, course handouts)
+      setSaveErrorBanner('');
+      let res = await saveCourseSupabase(courseToSave, formData.modules);
+      if (!res.success && /jwt|expired|unauthorized/i.test(String(res.error || ''))) {
+        await supabase.auth.refreshSession().catch(() => {});
+        res = await saveCourseSupabase(courseToSave, formData.modules);
+      }
       if (!res.success) {
-        console.warn('Supabase course save notice:', res.error);
+        const msg = res.error || 'Could not save course to database. Please check your connection and try again.';
+        setSaveErrorBanner(msg);
+        alert(`Save failed: ${msg}`);
+        publishingRef.current = false;
+        setIsPublishing(false);
+        return;
       }
 
-      // 2. Persist local cache & navigate
+      // 2. Persist local cache, notify live listeners & navigate
       saveCourse(courseToSave);
+      window.dispatchEvent(new CustomEvent('ilm-course-progress-updated'));
       setIsDirty(false);
       navigate('/admin');
     } catch (sbErr) {
       console.error('Error saving course to Supabase:', sbErr);
+      const msg = sbErr?.message || 'Unexpected error while saving course.';
+      setSaveErrorBanner(msg);
+      alert(`Save failed: ${msg}`);
       publishingRef.current = false;
       setIsPublishing(false);
     }
@@ -3284,15 +3299,24 @@ export default function CreateCourse() {
                         Attach File from Computer
                       </label>
                       <label className="flex flex-col items-center justify-center p-3.5 border-2 border-dashed border-sand-300 hover:border-primary-500 rounded-xl cursor-pointer bg-sand-50/60 hover:bg-primary-50/20 transition-all">
-                        <Upload size={18} className="text-primary-700 mb-1" />
+                        {uploadingResourceFile ? (
+                          <Loader2 size={18} className="text-primary-700 animate-spin mb-1" />
+                        ) : (
+                          <Upload size={18} className="text-primary-700 mb-1" />
+                        )}
                         <span className="text-xs font-semibold text-ink-800">
-                          Click to browse and upload file
+                          {uploadingResourceFile
+                            ? 'Uploading file to cloud storage...'
+                            : newResourceData.storagePath
+                            ? 'File uploaded — click to replace'
+                            : 'Click to browse and upload file'}
                         </span>
                         <span className="text-[10px] text-ink-400">
-                          Auto-fills title, format, and calculated file size
+                          Saves directly to Supabase Storage (Max 15 MB)
                         </span>
                         <input
                           type="file"
+                          disabled={uploadingResourceFile}
                           onChange={handleFileUploadSimulated}
                           className="hidden"
                         />

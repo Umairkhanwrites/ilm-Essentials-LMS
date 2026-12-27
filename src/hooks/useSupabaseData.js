@@ -141,7 +141,7 @@ export function normalizeSupabaseCourse(c) {
     ...c,
     id: c.id,
     title: c.title,
-    subtitle: c.description || c.pathway?.name || c.title,
+    subtitle: c.subtitle || '',
     description: c.description || '',
     category: c.pathway_id || 'foundations',
     pathway_id: c.pathway_id || 'foundations',
@@ -155,7 +155,18 @@ export function normalizeSupabaseCourse(c) {
     level: c.level || 'Beginner',
     enrolledStudentIds,
     enrolledCount: enrolledStudentIds.length,
-    capacity: isFoundations ? 150 : 100,
+    capacity: Number(c.capacity) || (isFoundations ? 150 : 100),
+    color: c.color || '#0B4A3F',
+    startDate: c.start_date || '',
+    endDate: c.end_date || '',
+    duration: c.duration || '',
+    schedule: c.schedule_notes || '',
+    meetingLink: c.meeting_link || '',
+    meetingPlatform: c.meeting_platform || 'Google Meet',
+    meetingPasscode: c.meeting_passcode || '',
+    meetingInstructions: c.meeting_instructions || '',
+    campusLocation: c.campus_location || '',
+    campusRoom: c.campus_room || '',
     tuition_fee: Number(c.tuition_fee) || 0,
     fee:
       isFoundations && (!c.tuition_fee || Number(c.tuition_fee) === 0)
@@ -2639,12 +2650,25 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
       instructor_id: instructorId,
       title: rawTitle,
       slug: cleanSlug,
-      description: (courseData.description || courseData.subtitle || '').trim() || null,
+      subtitle: (courseData.subtitle || '').trim() || null,
+      description: (courseData.description || '').trim() || null,
       format,
       level: courseData.level || 'Beginner',
       tuition_fee: tuitionFee,
       status,
       semester: semNum,
+      start_date: courseData.startDate || courseData.start_date || null,
+      end_date: courseData.endDate || courseData.end_date || null,
+      duration: (courseData.duration || '').trim() || null,
+      schedule_notes: (courseData.schedule || courseData.scheduleNotes || courseData.schedule_notes || '').trim() || null,
+      meeting_link: (courseData.meetingLink || courseData.meeting_link || '').trim() || null,
+      meeting_platform: (courseData.meetingPlatform || courseData.meeting_platform || '').trim() || null,
+      meeting_passcode: (courseData.meetingPasscode || courseData.meeting_passcode || '').trim() || null,
+      meeting_instructions: (courseData.meetingInstructions || courseData.meeting_instructions || '').trim() || null,
+      campus_location: (courseData.campusLocation || courseData.campus_location || '').trim() || null,
+      campus_room: (courseData.campusRoom || courseData.campus_room || '').trim() || null,
+      capacity: Number(courseData.capacity) || null,
+      color: (courseData.color || '').trim() || null,
       learning_objectives: Array.isArray(courseData.learningObjectives)
         ? courseData.learningObjectives.map((o) => String(o || '').trim()).filter(Boolean)
         : Array.isArray(courseData.learning_objectives)
@@ -2662,8 +2686,10 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
     if (courseErr) throw courseErr;
 
     // 2. Process modules, lessons & quizzes if provided
-    const modules = modulesData || courseData.modules || [];
-    if (Array.isArray(modules) && modules.length > 0) {
+    const modules = modulesData !== null ? modulesData : courseData.modules;
+    if (Array.isArray(modules) && modules.length === 0) {
+      await supabase.from('modules').delete().eq('course_id', cleanId);
+    } else if (Array.isArray(modules) && modules.length > 0) {
       const persistedModuleIds = [];
 
       for (let modIdx = 0; modIdx < modules.length; modIdx++) {
@@ -2917,9 +2943,67 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
           if (slotErr) {
             console.warn('Auto-sync schedule_slots notice:', slotErr.message);
           }
+        } else if (normalizedDays.length === 0) {
+          // Course switched to flexible/self-paced or days cleared -> remove stale weekly slots
+          await supabase.from('schedule_slots').delete().eq('course_id', cleanId);
         }
       } catch (schedErr) {
         console.warn('Auto-sync schedule_slots error:', schedErr?.message || schedErr);
+      }
+    }
+
+    // 3b. Sync course-wide downloadable handouts (lesson_id IS NULL) in public.lesson_resources
+    if (Array.isArray(courseData.resources)) {
+      try {
+        const persistedResIds = [];
+        for (const r of courseData.resources) {
+          const path = (r?.storagePath || r?.storage_path || '').trim();
+          const url = (r?.downloadUrl || '').trim();
+          // Skip unsaved placeholder/blob URLs
+          const finalPath = path || (url && !url.startsWith('blob:') && url !== '#' ? url : '');
+          if (!finalPath) continue;
+
+          if (r.id && UUID_REGEX.test(String(r.id))) {
+            const { data: updRes } = await supabase
+              .from('lesson_resources')
+              .update({
+                title: String(r.title || 'Course Handout').trim(),
+                file_type: r.type || r.fileType || 'pdf',
+                storage_path: finalPath,
+              })
+              .eq('id', r.id)
+              .select('id')
+              .maybeSingle();
+            if (updRes?.id) persistedResIds.push(updRes.id);
+          } else {
+            const { data: insRes } = await supabase
+              .from('lesson_resources')
+              .insert({
+                course_id: cleanId,
+                lesson_id: null,
+                title: String(r.title || 'Course Handout').trim(),
+                file_type: r.type || r.fileType || 'pdf',
+                storage_path: finalPath,
+                file_size_bytes: Number(r.fileSizeBytes) || 0,
+              })
+              .select('id')
+              .maybeSingle();
+            if (insRes?.id) persistedResIds.push(insRes.id);
+          }
+        }
+
+        // Remove course-wide handouts deleted by the admin in Edit mode
+        let delQuery = supabase
+          .from('lesson_resources')
+          .delete()
+          .eq('course_id', cleanId)
+          .is('lesson_id', null);
+        if (persistedResIds.length > 0) {
+          delQuery = delQuery.not('id', 'in', `(${persistedResIds.join(',')})`);
+        }
+        await delQuery;
+      } catch (resSyncErr) {
+        console.warn('Course handouts sync notice:', resSyncErr?.message || resSyncErr);
       }
     }
 
