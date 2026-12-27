@@ -623,38 +623,6 @@ export async function deleteScheduleSlotSupabase(slotId, courseTitle = '') {
 }
 
 /**
- * Hook to retrieve daily quotes and wisdom
- */
-export function useSupabaseDailyQuotes() {
-  const [quotes, setQuotes] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
-
-  useEffect(() => {
-    async function loadQuotes() {
-      if (!isSupabaseConfigured) {
-        setIsLoading(false);
-        return;
-      }
-      try {
-        const { data } = await supabase
-          .from('daily_quotes')
-          .select('*')
-          .eq('active', true)
-          .order('pinned', { ascending: false });
-        setQuotes(data || []);
-      } catch (e) {
-        console.warn('Quotes load note:', e);
-      } finally {
-        setIsLoading(false);
-      }
-    }
-    loadQuotes();
-  }, []);
-
-  return { quotes, isLoading };
-}
-
-/**
  * Mutation Hook: Student submits payment receipt proof via secure RPC & Supabase Storage
  */
 export function useSubmitReceiptProof() {
@@ -2106,7 +2074,8 @@ export function useSupabaseQuotes(includeInactive = false) {
  */
 export async function saveQuoteSupabase(quoteData) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
-  try {
+
+  const execute = async () => {
     // PostgreSQL CHECK: type IN ('hadith', 'quran', 'scholar', 'wisdom')
     let normalizedType = (quoteData.type || 'hadith').toLowerCase();
     if (normalizedType === 'scholarly') normalizedType = 'scholar';
@@ -2115,8 +2084,11 @@ export async function saveQuoteSupabase(quoteData) {
     }
 
     const shouldPin = Boolean(quoteData.pinned);
-    if (shouldPin) {
-      // Unpin all other quotes first so at most 1 quote is pinned in DB
+    // Pinning automatically activates the quote; archiving automatically unpins it
+    const finalActive = shouldPin ? true : quoteData.active !== undefined ? Boolean(quoteData.active) : true;
+    const finalPinned = finalActive ? shouldPin : false;
+
+    if (finalPinned) {
       await supabase.from('daily_quotes').update({ pinned: false }).eq('pinned', true);
     }
 
@@ -2124,8 +2096,8 @@ export async function saveQuoteSupabase(quoteData) {
       text: quoteData.text?.trim(),
       source: quoteData.source?.trim() || 'Hadith',
       type: normalizedType,
-      pinned: shouldPin,
-      active: quoteData.active !== undefined ? Boolean(quoteData.active) : true,
+      pinned: finalPinned,
+      active: finalActive,
     };
 
     let result;
@@ -2157,51 +2129,123 @@ export async function saveQuoteSupabase(quoteData) {
       afterSnapshot: result.data,
     });
     return { success: true, data: result.data };
+  };
+
+  try {
+    return await execute();
   } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        console.error('Failed to save quote after session refresh:', retryErr);
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
     console.error('Failed to save quote in Supabase:', err);
     return { success: false, error: err.message };
   }
 }
 
 /**
- * Mutation: Pin or Unpin a Daily Quote (strictly unpins any previously pinned quote)
+ * Mutation: Pin or Unpin a Daily Quote (strictly unpins any previously pinned quote & activates when pinned)
  */
 export async function pinQuoteSupabase(id, shouldPin) {
   if (!isSupabaseConfigured || !id) return { success: false, error: 'Invalid quote ID' };
-  try {
+
+  const execute = async () => {
     if (shouldPin) {
       await supabase.from('daily_quotes').update({ pinned: false }).neq('id', id);
     }
+    const updateFields = shouldPin ? { pinned: true, active: true } : { pinned: false };
     const { data, error } = await supabase
       .from('daily_quotes')
-      .update({ pinned: Boolean(shouldPin) })
+      .update(updateFields)
       .eq('id', id)
       .select()
       .single();
     if (error) throw error;
+
+    await logAdminActivity({
+      category: 'quotes',
+      actionType: 'update',
+      entityType: 'quote',
+      entityId: id,
+      summary: `${shouldPin ? 'Pinned' : 'Unpinned'} daily quote (${data?.source || 'Wisdom'})`,
+      afterSnapshot: data,
+    });
     return { success: true, data };
+  };
+
+  try {
+    return await execute();
   } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
     console.error('Failed to toggle quote pin in Supabase:', err);
     return { success: false, error: err.message };
   }
 }
 
 /**
- * Mutation: Toggle Daily Quote Active State
+ * Mutation: Toggle Daily Quote Active State (archiving automatically unpins)
  */
 export async function toggleQuoteStatusSupabase(id, currentActive) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
-  try {
+
+  const execute = async () => {
+    const nextActive = !currentActive;
+    const updateFields = nextActive ? { active: true } : { active: false, pinned: false };
     const { data, error } = await supabase
       .from('daily_quotes')
-      .update({ active: !currentActive })
+      .update(updateFields)
       .eq('id', id)
       .select()
       .single();
 
     if (error) throw error;
+
+    await logAdminActivity({
+      category: 'quotes',
+      actionType: 'update',
+      entityType: 'quote',
+      entityId: id,
+      summary: `${nextActive ? 'Activated' : 'Archived'} daily quote (${data?.source || 'Wisdom'})`,
+      afterSnapshot: data,
+    });
     return { success: true, data };
+  };
+
+  try {
+    return await execute();
   } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
     console.error('Failed to toggle quote active in Supabase:', err);
     return { success: false, error: err.message };
   }
@@ -2212,7 +2256,8 @@ export async function toggleQuoteStatusSupabase(id, currentActive) {
  */
 export async function deleteQuoteSupabase(id) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
-  try {
+
+  const execute = async () => {
     const beforeQuote = await captureRowSnapshot('daily_quotes', id);
     const { error } = await supabase
       .from('daily_quotes')
@@ -2230,10 +2275,24 @@ export async function deleteQuoteSupabase(id) {
         beforeSnapshot: beforeQuote,
       });
     }
-
-    if (error) throw error;
     return { success: true };
+  };
+
+  try {
+    return await execute();
   } catch (err) {
+    const isAuthErr =
+      err?.status === 401 ||
+      err?.code === 'PGRST301' ||
+      /jwt|expired|unauthorized/i.test(String(err?.message || ''));
+    if (isAuthErr) {
+      try {
+        await supabase.auth.refreshSession();
+        return await execute();
+      } catch (retryErr) {
+        return { success: false, error: retryErr.message || 'Session expired. Please sign in again.' };
+      }
+    }
     console.error('Failed to delete quote from Supabase:', err);
     return { success: false, error: err.message };
   }
