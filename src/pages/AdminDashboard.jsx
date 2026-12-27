@@ -3349,31 +3349,47 @@ export default function AdminDashboard() {
       const studentName = app.applicant_name || app.name;
       const studentEmail = app.applicant_email || app.email;
       const studentPhone = app.applicant_phone || app.phone;
+      const studentAge = app.age ?? null;
+      const studentCity = app.city || '';
+      const studentCountry = app.country || '';
+      const resolvedTimezone = resolveTimezoneFromLocation(studentCity, studentCountry);
       const pathwayId = app.applied_pathway_id || 'foundations';
       const cohortId = app.applied_cohort_id || 'foundations_sem1';
+      const appliedCourseId = app.applied_course_id || null;
       const format = app.preferred_format || 'online';
+      const deliveryMode = format === 'onsite' ? 'onsite' : 'online';
 
-      // 1. Provision student account
+      // 1. Provision student account with age, city, country & auto-detected timezone
       const provisioned = await saveStudent({
         name: studentName,
         email: studentEmail,
         phone: studentPhone,
+        age: studentAge,
+        city: studentCity,
+        country: studentCountry,
+        timezone: resolvedTimezone,
         format,
         cohort_id: cohortId,
         program: pathwayId === 'foundations' ? 'Ilm Foundations' : 'Ilm Intensives',
       });
 
+      if (provisioned?.provisionError) {
+        throw new Error(provisioned.provisionError);
+      }
       const studentId = provisioned?.id;
 
       // 2. Create enrollments & invoice in Supabase
       if (isSupabaseConfigured && studentId) {
         try {
-          const relevantCourses = courses.filter((c) => c.category === pathwayId || c.pathway_id === pathwayId);
+          const relevantCourses = appliedCourseId
+            ? courses.filter((c) => c.id === appliedCourseId)
+            : courses.filter((c) => c.category === pathwayId || c.pathway_id === pathwayId);
           const enrollmentsData = relevantCourses.map((c) => ({
             student_id: studentId,
             course_id: c.id,
             pathway_id: pathwayId,
             cohort_id: cohortId,
+            delivery_mode: deliveryMode,
             status: 'active',
           }));
           if (enrollmentsData.length > 0) {
@@ -3381,7 +3397,8 @@ export default function AdminDashboard() {
           }
 
           const batch = (sbBatches || []).find((b) => b.id === cohortId);
-          const tuitionFee = batch?.tuition_fee || 30000;
+          const chosenCourse = appliedCourseId ? courses.find((c) => c.id === appliedCourseId) : null;
+          const tuitionFee = chosenCourse?.tuition_fee || batch?.tuition_fee || 30000;
           const invoiceNo = `INV-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
           const { data: invData } = await supabase.from('invoices').insert({
             invoice_no: invoiceNo,
@@ -3409,9 +3426,23 @@ export default function AdminDashboard() {
         }
       }
 
-      // 3. Mark application APPROVED and link converted student ID
+      // 3. Mark application APPROVED, link converted student ID & send Welcome Credentials email
       if (isSupabaseConfigured && app.id) {
         await updateApplicationStatusSupabase(app.id, 'APPROVED', studentId);
+        if (studentEmail && provisioned?.tempPassword) {
+          sendLmsEmail({
+            to: studentEmail,
+            templateKey: 'email_student_welcome',
+            variables: {
+              student_name: studentName,
+              roll_number: provisioned?.rollNumber || provisioned?.roll_number || '',
+              email: studentEmail,
+              temporary_password: provisioned.tempPassword,
+              program_name: pathwayId === 'foundations' ? 'Ilm Foundations' : 'Ilm Intensives',
+              portal_url: 'https://learn.ilmessentials.pk/login',
+            },
+          }).catch(() => {});
+        }
         if (refetchApplications) await refetchApplications();
         if (refetchSbStudents) await refetchSbStudents();
       }

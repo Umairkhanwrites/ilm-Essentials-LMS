@@ -2567,12 +2567,20 @@ export function useSupabaseAdmissions() {
 export async function submitApplicationSupabase(appData) {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
   try {
+    const parsedAge = appData.age !== '' && appData.age !== null && appData.age !== undefined
+      ? parseInt(appData.age, 10)
+      : null;
+
     const payload = {
       applicant_name: (appData.name || appData.applicant_name || '').trim(),
       applicant_email: (appData.email || appData.applicant_email || '').trim().toLowerCase(),
       applicant_phone: (appData.phone || appData.applicant_phone || '').trim(),
+      age: Number.isFinite(parsedAge) ? parsedAge : null,
+      city: (appData.city || '').trim() || null,
+      country: (appData.country || '').trim() || null,
       applied_pathway_id: appData.pathway_id || appData.applied_pathway_id || 'foundations',
       applied_cohort_id: appData.cohort_id || appData.applied_cohort_id || null,
+      applied_course_id: appData.course_id || appData.applied_course_id || null,
       preferred_format: appData.format || appData.preferred_format || 'online',
       prior_islamic_education: appData.prior_islamic_education || appData.education || null,
       statement_of_intent: appData.statement_of_intent || appData.statement || null,
@@ -2583,7 +2591,15 @@ export async function submitApplicationSupabase(appData) {
       .from('admissions_applications')
       .insert(payload);
 
-    if (error) throw error;
+    if (error) {
+      if (error.code === '23505') {
+        return {
+          success: false,
+          error: 'An application with this email is already under review for this program.',
+        };
+      }
+      throw error;
+    }
     return { success: true };
   } catch (err) {
     console.error('Failed to submit application to Supabase:', err);
@@ -2612,14 +2628,15 @@ export async function updateApplicationStatusSupabase(applicationId, status, con
 
     if (error) throw error;
 
-    // Fire Admission Approved Email when status becomes 'approved' (non-blocking)
-    if (String(status || '').toLowerCase() === 'approved' && data?.email) {
+    // Fire Admission Approved Email when status becomes 'APPROVED' (non-blocking)
+    const recipientEmail = data?.applicant_email || data?.email;
+    if (String(status || '').toUpperCase() === 'APPROVED' && recipientEmail) {
       sendLmsEmail({
-        to: data.email,
+        to: recipientEmail,
         templateKey: 'email_admission_approved',
         variables: {
-          student_name: data.full_name || data.name || 'Student',
-          program_name: data.program || 'Ilm Essentials',
+          student_name: data.applicant_name || data.name || 'Student',
+          program_name: data.applied_pathway_id === 'foundations' ? 'Ilm Foundations' : 'Ilm Intensives',
           portal_url: 'https://learn.ilmessentials.pk/login',
         },
       }).catch(() => {});

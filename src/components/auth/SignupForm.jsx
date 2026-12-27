@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { 
   User, Mail, Phone, Calendar, MapPin, 
-  BookOpen, FileText, CheckCircle2, Loader2, ArrowRight 
+  BookOpen, FileText, CheckCircle2, Loader2, ArrowLeft, Globe
 } from 'lucide-react';
-import { useSupabaseBatches, submitApplicationSupabase } from '../../hooks/useSupabaseData';
+import { useSupabaseBatches, useSupabaseCourses, submitApplicationSupabase } from '../../hooks/useSupabaseData';
 
 /**
  * SignupForm — Public Admissions & Student Registration Form
@@ -15,12 +15,17 @@ import { useSupabaseBatches, submitApplicationSupabase } from '../../hooks/useSu
  */
 export function SignupForm() {
   const { batches, isLoading: isBatchesLoading } = useSupabaseBatches();
+  const { courses } = useSupabaseCourses();
 
   const [formData, setFormData] = useState({
     name: '',
     email: '',
     phone: '',
+    age: '',
+    city: '',
+    country: '',
     cohort_id: '',
+    course_id: '',
     format: 'online',
     prior_islamic_education: '',
     statement_of_intent: '',
@@ -31,10 +36,31 @@ export function SignupForm() {
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [submittedData, setSubmittedData] = useState(null);
 
-  // Filter batches to active/enrolling ones only
-  const activeBatches = (batches || []).filter(
-    (b) => b.status === 'enrolling' || b.status === 'active'
+  // Filter batches to public active/enrolling ones only (exclude internal fallback/staff cohorts)
+  const activeBatches = useMemo(
+    () =>
+      (batches || []).filter(
+        (b) =>
+          (b.status === 'enrolling' || b.status === 'active') &&
+          !['cohort_2026', 'admin_staff', 'faculty_staff'].includes(b.id)
+      ),
+    [batches]
   );
+
+  const selectedCohortId = formData.cohort_id || activeBatches[0]?.id || 'foundations_sem1';
+  const selectedBatch = activeBatches.find((b) => b.id === selectedCohortId);
+  const isIntensiveBatch =
+    Boolean(selectedBatch) &&
+    (selectedBatch.pathway_id !== 'foundations' || selectedBatch.id.includes('intensive'));
+
+  const intensiveCourses = useMemo(() => {
+    if (!isIntensiveBatch || !Array.isArray(courses)) return [];
+    return courses.filter(
+      (c) =>
+        (c.category === selectedBatch?.pathway_id || c.pathway_id === selectedBatch?.pathway_id) &&
+        (c.rawStatus || c.status || '').toLowerCase() !== 'draft'
+    );
+  }, [isIntensiveBatch, courses, selectedBatch]);
 
   const validate = () => {
     const newErrors = {};
@@ -56,9 +82,16 @@ export function SignupForm() {
       newErrors.phone = 'Please provide a valid contact number';
     }
 
-    const selectedBatch = formData.cohort_id || (activeBatches[0]?.id || 'foundations_sem1');
-    if (!selectedBatch) {
+    if (formData.age && (Number(formData.age) < 5 || Number(formData.age) > 120)) {
+      newErrors.age = 'Please enter a valid age (5–120)';
+    }
+
+    if (!selectedCohortId) {
       newErrors.cohort_id = 'Please select an intake batch';
+    }
+
+    if (isIntensiveBatch && intensiveCourses.length > 0 && !formData.course_id) {
+      newErrors.course_id = 'Please select the Intensive course you are applying for';
     }
 
     setErrors(newErrors);
@@ -78,17 +111,22 @@ export function SignupForm() {
 
     setIsLoading(true);
 
-    const chosenCohortId = formData.cohort_id || activeBatches[0]?.id || 'foundations_sem1';
-    const chosenBatch = activeBatches.find((b) => b.id === chosenCohortId);
+    const chosenCohortId = selectedCohortId;
+    const chosenBatch = selectedBatch;
     const chosenPathway = chosenBatch?.pathway_id || 'foundations';
+    const chosenCourse = intensiveCourses.find((c) => c.id === formData.course_id);
 
     try {
       const res = await submitApplicationSupabase({
         name: formData.name.trim(),
         email: formData.email.trim().toLowerCase(),
         phone: formData.phone.trim(),
+        age: formData.age ? Number(formData.age) : null,
+        city: formData.city.trim(),
+        country: formData.country.trim(),
         pathway_id: chosenPathway,
         cohort_id: chosenCohortId,
+        course_id: isIntensiveBatch ? formData.course_id || null : null,
         format: formData.format,
         prior_islamic_education: formData.prior_islamic_education.trim() || 'No formal prior study',
         statement_of_intent: formData.statement_of_intent.trim() || 'Desire to seek sacred knowledge',
@@ -102,7 +140,7 @@ export function SignupForm() {
 
       setSubmittedData({
         ...formData,
-        batchName: chosenBatch?.name || 'Selected Intake Batch',
+        batchName: chosenCourse ? `${chosenBatch?.name} — ${chosenCourse.title}` : (chosenBatch?.name || 'Selected Intake Batch'),
       });
       setIsSubmitted(true);
     } catch (err) {
@@ -149,16 +187,16 @@ export function SignupForm() {
         </div>
 
         <p className="text-xs text-ink-500">
-          Our admissions committee will contact you with interview details and onboarding instructions within 1–2 business days.
+          Our admissions committee will review your application within 1–2 business days. Once approved, your portal login credentials will be emailed to you from <strong className="text-ink-700">admin@ilmessentials.pk</strong>.
         </p>
 
         <div className="pt-2">
           <Link
             to="/login"
-            className="inline-flex items-center justify-center gap-2 w-full py-3 px-4 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-sm font-semibold transition-colors"
+            className="inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl bg-sand-100 hover:bg-sand-200 text-ink-800 border border-sand-300 text-sm font-semibold transition-colors"
           >
-            <span>Proceed to Sign In</span>
-            <ArrowRight size={16} />
+            <ArrowLeft size={15} />
+            <span>Back to Login</span>
           </Link>
         </div>
       </motion.div>
@@ -234,6 +272,59 @@ export function SignupForm() {
         </div>
       </div>
 
+      {/* Age, City & Country */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div>
+          <label className="block text-xs font-semibold text-ink-700 mb-1">
+            Age
+          </label>
+          <input
+            type="number"
+            min={5}
+            max={120}
+            value={formData.age}
+            onChange={(e) => handleChange('age', e.target.value)}
+            placeholder=""
+            className={`w-full px-3 py-2.5 rounded-xl border bg-white text-ink-900 placeholder:text-ink-400 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/30 ${
+              errors.age ? 'border-red-400' : 'border-sand-200 hover:border-sand-300'
+            }`}
+          />
+          {errors.age && <p className="text-red-500 text-[11px] mt-1">{errors.age}</p>}
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-ink-700 mb-1">
+            City
+          </label>
+          <div className="relative">
+            <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-ink-400" />
+            <input
+              type="text"
+              value={formData.city}
+              onChange={(e) => handleChange('city', e.target.value)}
+              placeholder=""
+              className="w-full pl-8 pr-3 py-2.5 rounded-xl border border-sand-200 hover:border-sand-300 bg-white text-ink-900 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/30"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-ink-700 mb-1">
+            Country
+          </label>
+          <div className="relative">
+            <Globe className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-ink-400" />
+            <input
+              type="text"
+              value={formData.country}
+              onChange={(e) => handleChange('country', e.target.value)}
+              placeholder=""
+              className="w-full pl-8 pr-3 py-2.5 rounded-xl border border-sand-200 hover:border-sand-300 bg-white text-ink-900 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/30"
+            />
+          </div>
+        </div>
+      </div>
+
       {/* Program Batch & Intake Selection */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
@@ -243,8 +334,11 @@ export function SignupForm() {
           <div className="relative">
             <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-400" />
             <select
-              value={formData.cohort_id || (activeBatches[0]?.id || '')}
-              onChange={(e) => handleChange('cohort_id', e.target.value)}
+              value={selectedCohortId}
+              onChange={(e) => {
+                handleChange('cohort_id', e.target.value);
+                handleChange('course_id', '');
+              }}
               className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-sand-200 bg-white text-ink-900 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/30 font-medium"
             >
               {isBatchesLoading && <option>Loading available batches...</option>}
@@ -279,6 +373,33 @@ export function SignupForm() {
           </div>
         </div>
       </div>
+
+      {/* Intensive Course Picker (only when applying to an Intensive / Modular program) */}
+      {isIntensiveBatch && intensiveCourses.length > 0 && (
+        <div>
+          <label className="block text-xs font-semibold text-ink-700 mb-1">
+            Select Intensive Course <span className="text-red-500">*</span>
+          </label>
+          <div className="relative">
+            <BookOpen className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-400" />
+            <select
+              value={formData.course_id}
+              onChange={(e) => handleChange('course_id', e.target.value)}
+              className={`w-full pl-9 pr-3 py-2.5 rounded-xl border bg-white text-ink-900 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/30 font-medium ${
+                errors.course_id ? 'border-red-400' : 'border-sand-200'
+              }`}
+            >
+              <option value="">-- Choose a course --</option>
+              {intensiveCourses.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.title}
+                </option>
+              ))}
+            </select>
+          </div>
+          {errors.course_id && <p className="text-red-500 text-[11px] mt-1">{errors.course_id}</p>}
+        </div>
+      )}
 
       {/* Prior Islamic Education */}
       <div>
