@@ -35,7 +35,6 @@ import { DEFAULT_BUNNY_VIDEO_URL } from '../../data/mockData';
 import {
   getEmbedVideoUrl,
   getStudentVideoRestriction,
-  fetchSignedBunnyPlaybackUrl,
 } from '../../services/courseStorage';
 import { useAuth } from '../../context/AuthContext';
 import { supabase, isSupabaseConfigured } from '../../services/supabase';
@@ -96,9 +95,6 @@ export default function MediaPlayer({
     };
   }, [currentLesson?.id, currentLesson?.assignmentId, currentLesson?.type, user?.id]);
   const [restriction, setRestriction] = useState(() => getStudentVideoRestriction(null, courseCategory));
-  const [signedPlaybackUrl, setSignedPlaybackUrl] = useState('');
-  const [tokenLoading, setTokenLoading] = useState(false);
-  const [tokenExpiresAt, setTokenExpiresAt] = useState(null);
 
   useEffect(() => {
     const handleRestrictionUpdate = () => {
@@ -119,44 +115,10 @@ export default function MediaPlayer({
   const embedUrl = getEmbedVideoUrl(rawVideoUrl);
   const isGrantedByAdmin = currentLesson?.overrideInfo?.type === 'granted';
 
-  // Request fresh server-side signed token (bounded 30-45s TTL) whenever video lesson mounts
+  // Reset iframe loading state cleanly whenever the active lesson or stream URL changes
   useEffect(() => {
-    let isCancelled = false;
-
-    async function loadSignedVideo() {
-      if (lessonType !== 'video' || currentLesson?.isLocked || (restriction.isVideoRestricted && !isGrantedByAdmin)) {
-        return;
-      }
-
-      setTokenLoading(true);
-      try {
-        const tokenRes = await fetchSignedBunnyPlaybackUrl({
-          videoUrl: rawVideoUrl,
-          ttlSeconds: 45, // strictly 30..45s max
-        });
-
-        if (!isCancelled && tokenRes?.signedUrl) {
-          setSignedPlaybackUrl(tokenRes.signedUrl);
-          setTokenExpiresAt(tokenRes.expiresAt);
-        }
-      } catch (err) {
-        console.warn('Failed to obtain signed video token, falling back:', err);
-        if (!isCancelled) {
-          setSignedPlaybackUrl(embedUrl);
-        }
-      } finally {
-        if (!isCancelled) {
-          setTokenLoading(false);
-        }
-      }
-    }
-
-    loadSignedVideo();
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [currentLesson?.id, rawVideoUrl, currentLesson?.isLocked, restriction.isVideoRestricted, isGrantedByAdmin, embedUrl, lessonType]);
+    setIframeLoaded(false);
+  }, [currentLesson?.id, embedUrl]);
 
   // ---- 0.1 SEQUENTIAL / ADMIN LOCK GUARD ----
   if (currentLesson?.isLocked) {
@@ -533,13 +495,13 @@ export default function MediaPlayer({
           </div>
         </div>
 
-        {/* Real Embedded Bunny.net Stream Video Iframe (Time-bound SHA-256 Token Signed) */}
-        {signedPlaybackUrl || embedUrl ? (
+        {/* Real Embedded Bunny.net Stream Video Iframe (Clean remount per lesson) */}
+        {embedUrl ? (
           <>
             <iframe
+              key={`${currentLesson?.id || 'lesson'}-${embedUrl}`}
               ref={iframeRef}
-              src={signedPlaybackUrl || embedUrl}
-              loading="lazy"
+              src={embedUrl}
               title={currentLesson?.title || 'Lesson Video Player'}
               className="absolute inset-0 w-full h-full border-0 z-10"
               allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture; fullscreen"
@@ -558,11 +520,11 @@ export default function MediaPlayer({
         )}
 
         {/* Loading Spinner Skeleton before Iframe finishes initialization */}
-        {(!iframeLoaded || tokenLoading) && (
+        {!iframeLoaded && (
           <div className="absolute inset-0 bg-ink-950 flex flex-col items-center justify-center text-white/60 z-0">
             <div className="w-8 h-8 border-2 border-primary-500 border-t-transparent rounded-full animate-spin mb-3" />
             <span className="text-xs font-medium">
-              {tokenLoading ? 'Authenticating secure stream handshake...' : 'Loading high-definition stream...'}
+              Loading high-definition stream...
             </span>
           </div>
         )}

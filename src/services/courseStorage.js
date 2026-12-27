@@ -1688,8 +1688,8 @@ export function getEmbedVideoUrl(url) {
   if (bunnyMatch) {
     const libId = bunnyMatch[1];
     const vidId = bunnyMatch[2];
-    const query = bunnyMatch[3] || '?autoplay=true&loop=false&muted=true&preload=true&responsive=true';
-    return `https://player.mediadelivery.net/embed/${libId}/${vidId}${query}`;
+    const query = bunnyMatch[3] || '?autoplay=false&loop=false&muted=false&preload=true&responsive=true';
+    return `https://iframe.mediadelivery.net/embed/${libId}/${vidId}${query}`;
   }
 
   // YouTube
