@@ -176,6 +176,7 @@ export function normalizeSupabaseCourse(c) {
     semester_number: semNum,
     semester: `Semester ${semNum}`,
     academic_year: academicYear,
+    academicYear: academicYear,
     year: academicYear,
     status: uiStatus,
     rawStatus: c.status || 'active',

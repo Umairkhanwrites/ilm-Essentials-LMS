@@ -70,10 +70,17 @@ export default function EnrollStudentModal({
     );
   }, [students, studentSearch]);
 
+  const getCourseYear = (c) => Number(c?.academicYear ?? c?.academic_year ?? c?.year ?? 0) || null;
+
   const availableYears = useMemo(() => {
     const yrs = new Set();
     (courses || []).forEach((c) => {
-      if (c.academicYear) yrs.add(Number(c.academicYear));
+      const cy = getCourseYear(c);
+      if (cy && cy >= 2020) yrs.add(cy);
+    });
+    (pathways || []).forEach((p) => {
+      const py = Number(p?.academicYear ?? p?.academic_year ?? p?.year ?? 0);
+      if (py >= 2020) yrs.add(py);
     });
     (batches || []).forEach((b) => {
       if (b.start_date) {
@@ -83,7 +90,7 @@ export default function EnrollStudentModal({
     });
     if (yrs.size === 0) yrs.add(new Date().getFullYear());
     return Array.from(yrs).sort((a, b) => b - a);
-  }, [courses, batches]);
+  }, [courses, pathways, batches]);
 
   const yearFilteredPathways = useMemo(() => {
     if (!selectedYear) return pathways;
@@ -91,9 +98,11 @@ export default function EnrollStudentModal({
     return pathways.filter((p) => {
       const pid = (p.id || '').toLowerCase();
       const pSlug = (p.slug || '').toLowerCase();
+      const pYr = Number(p.academicYear ?? p.academic_year ?? p.year ?? 0) || null;
+      if (pYr === yr) return true;
       const hasCourseInYear = (courses || []).some((c) => {
         const cPid = (c.pathway_id || c.category || '').toLowerCase();
-        return (cPid === pid || (pSlug && cPid === pSlug)) && Number(c.academicYear) === yr;
+        return (cPid === pid || (pSlug && cPid === pSlug)) && getCourseYear(c) === yr;
       });
       const hasBatchInYear = (batches || []).some((b) => {
         const bPid = (b.pathway_id || '').toLowerCase();
@@ -128,7 +137,8 @@ export default function EnrollStudentModal({
       const cid = (c.pathway_id || c.category || '').toLowerCase();
       const matchesPathway = cid === pid || (pSlug && cid === pSlug);
       if (!matchesPathway) return false;
-      if (selectedYear && c.academicYear && Number(c.academicYear) !== Number(selectedYear)) {
+      const cYr = getCourseYear(c);
+      if (selectedYear && cYr && cYr !== Number(selectedYear)) {
         return false;
       }
       return true;
