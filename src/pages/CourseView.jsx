@@ -900,6 +900,15 @@ export default function CourseView() {
                 <Tabs key={showNotesTab ? 'with-notes' : 'no-notes'} tabs={tabItems} defaultIndex={0}>
                   {/* Tab 1: Overview */}
                   <div className="space-y-6 pt-2">
+                    <div>
+                      <h3 className="font-heading text-xl font-bold text-ink-900 mb-3">
+                        About this Course
+                      </h3>
+                      <p className="text-ink-600 leading-relaxed text-sm sm:text-base">
+                        {course.description}
+                      </p>
+                    </div>
+
                     {/* Course Schedule, Duration & Campus Details */}
                     {(() => {
                       const fmtDate = (dStr) => {
@@ -948,15 +957,6 @@ export default function CourseView() {
                         </div>
                       );
                     })()}
-
-                    <div>
-                      <h3 className="font-heading text-xl font-bold text-ink-900 mb-3">
-                        About this Course
-                      </h3>
-                      <p className="text-ink-600 leading-relaxed text-sm sm:text-base">
-                        {course.description}
-                      </p>
-                    </div>
 
                     {/* Learning Objectives (synced strictly from PostgreSQL public.courses.learning_objectives) */}
                     {(() => {
