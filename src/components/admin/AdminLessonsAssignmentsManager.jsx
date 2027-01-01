@@ -642,7 +642,10 @@ export default function AdminLessonsAssignmentsManager({
         assessmentType: formState.assessmentType || 'quiz',
         maxAttempts: formState.maxAttempts ? Number(formState.maxAttempts) : null,
         timeLimitMinutes: formState.timeLimitMinutes ? Number(formState.timeLimitMinutes) : null,
-        examDate: formState.examDate || null,
+        examDate:
+          formState.assessmentType === 'midterm' || formState.assessmentType === 'final'
+            ? formState.examDate || null
+            : null,
         handouts: formState.handouts || [],
         adminName,
       });
@@ -1388,7 +1391,13 @@ export default function AdminLessonsAssignmentsManager({
             {/* QUIZ / MIDTERM / FINAL EXAM */}
             {formState.type === 'assessment' && (
               <div className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                <div
+                  className={`grid grid-cols-1 sm:grid-cols-2 gap-3 ${
+                    formState.assessmentType === 'midterm' || formState.assessmentType === 'final'
+                      ? 'lg:grid-cols-5'
+                      : 'lg:grid-cols-4'
+                  }`}
+                >
                   <div>
                     <label className="block text-xs font-semibold text-ink-800 mb-1">Assessment Type</label>
                     <select
@@ -1398,6 +1407,8 @@ export default function AdminLessonsAssignmentsManager({
                         setFormState((s) => ({
                           ...s,
                           assessmentType: nextType,
+                          examDate:
+                            nextType === 'midterm' || nextType === 'final' ? s.examDate : '',
                           maxAttempts:
                             (nextType === 'midterm' || nextType === 'final') && !s.maxAttempts
                               ? '1'
@@ -1452,15 +1463,17 @@ export default function AdminLessonsAssignmentsManager({
                       className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs bg-white"
                     />
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-ink-800 mb-1">Exam Date</label>
-                    <input
-                      type="date"
-                      value={formState.examDate || ''}
-                      onChange={(e) => setFormState((s) => ({ ...s, examDate: e.target.value }))}
-                      className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs bg-white"
-                    />
-                  </div>
+                  {(formState.assessmentType === 'midterm' || formState.assessmentType === 'final') && (
+                    <div>
+                      <label className="block text-xs font-semibold text-ink-800 mb-1">Exam Date</label>
+                      <input
+                        type="date"
+                        value={formState.examDate || ''}
+                        onChange={(e) => setFormState((s) => ({ ...s, examDate: e.target.value }))}
+                        className="w-full rounded-xl border border-sand-300 px-3 py-2 text-xs bg-white"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex justify-end">

@@ -670,7 +670,10 @@ export default function FacultyDashboard() {
             assessment_type: quizAssessmentType || 'quiz',
             max_attempts: parsedAttempts,
             time_limit_minutes: parsedTimeLimit,
-            exam_date: quizExamDate || null,
+            exam_date:
+              quizAssessmentType === 'midterm' || quizAssessmentType === 'final'
+                ? quizExamDate || null
+                : null,
           })
           .eq('id', quizId);
         if (updErr) throw updErr;
@@ -697,7 +700,10 @@ export default function FacultyDashboard() {
             assessment_type: quizAssessmentType || 'quiz',
             max_attempts: parsedAttempts,
             time_limit_minutes: parsedTimeLimit,
-            exam_date: quizExamDate || null,
+            exam_date:
+              quizAssessmentType === 'midterm' || quizAssessmentType === 'final'
+                ? quizExamDate || null
+                : null,
           })
           .select()
           .single();
@@ -1386,7 +1392,13 @@ export default function FacultyDashboard() {
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div
+                        className={`grid grid-cols-2 gap-3 ${
+                          quizAssessmentType === 'midterm' || quizAssessmentType === 'final'
+                            ? 'sm:grid-cols-4'
+                            : 'sm:grid-cols-3'
+                        }`}
+                      >
                         <div>
                           <label className="block text-xs font-semibold text-ink-700 mb-1">Allowed Attempts</label>
                           <select
@@ -1426,15 +1438,17 @@ export default function FacultyDashboard() {
                             className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
                           />
                         </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-ink-700 mb-1">Exam Date (Optional)</label>
-                          <input
-                            type="date"
-                            value={quizExamDate}
-                            onChange={(e) => setQuizExamDate(e.target.value)}
-                            className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
-                          />
-                        </div>
+                        {(quizAssessmentType === 'midterm' || quizAssessmentType === 'final') && (
+                          <div>
+                            <label className="block text-xs font-semibold text-ink-700 mb-1">Exam Date (Optional)</label>
+                            <input
+                              type="date"
+                              value={quizExamDate}
+                              onChange={(e) => setQuizExamDate(e.target.value)}
+                              className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
+                            />
+                          </div>
+                        )}
                       </div>
 
                       {(quizAssessmentType === 'midterm' || quizAssessmentType === 'final') && (
