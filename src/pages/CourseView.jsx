@@ -31,7 +31,9 @@ import {
   ExternalLink,
   Lock,
   Clock,
+  Calendar,
   CalendarCheck,
+  MapPin,
   Download,
   Paperclip,
   StickyNote,
@@ -898,6 +900,55 @@ export default function CourseView() {
                 <Tabs key={showNotesTab ? 'with-notes' : 'no-notes'} tabs={tabItems} defaultIndex={0}>
                   {/* Tab 1: Overview */}
                   <div className="space-y-6 pt-2">
+                    {/* Course Schedule, Duration & Campus Details */}
+                    {(() => {
+                      const fmtDate = (dStr) => {
+                        if (!dStr) return null;
+                        try {
+                          const d = new Date(dStr + (dStr.includes('T') ? '' : 'T00:00:00'));
+                          return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+                        } catch {
+                          return dStr;
+                        }
+                      };
+                      const fStart = fmtDate(course.startDate);
+                      const fEnd = fmtDate(course.endDate);
+                      const isOnsiteCourse =
+                        course.classCategory === 'onsite' ||
+                        course.format === 'on-site' ||
+                        course.format === 'onsite';
+                      const campusVenue = course.campusLocation || course.venue || null;
+                      if (!fStart && !course.duration && !course.schedule && !(isOnsiteCourse && campusVenue)) {
+                        return null;
+                      }
+                      return (
+                        <div className="flex flex-wrap items-center gap-2.5 text-xs text-ink-700">
+                          {(fStart || course.duration) && (
+                            <div className="inline-flex items-center gap-1.5 bg-sand-100/80 px-3 py-1.5 rounded-lg border border-sand-200">
+                              <Calendar size={13} className="text-primary-700 shrink-0" />
+                              <span>
+                                <strong>Course Duration:</strong>{' '}
+                                {fStart ? `${fStart}${fEnd ? ` – ${fEnd}` : ''}` : ''}
+                                {course.duration ? `${fStart ? ' ' : ''}(${course.duration})` : ''}
+                              </span>
+                            </div>
+                          )}
+                          {course.schedule && (
+                            <div className="inline-flex items-center gap-1.5 bg-sand-100/80 px-3 py-1.5 rounded-lg border border-sand-200">
+                              <Clock size={13} className="text-primary-700 shrink-0" />
+                              <span>{course.schedule}</span>
+                            </div>
+                          )}
+                          {isOnsiteCourse && campusVenue && (
+                            <div className="inline-flex items-center gap-1.5 bg-amber-50 px-3 py-1.5 rounded-lg border border-amber-200 text-amber-900 font-semibold">
+                              <MapPin size={13} className="text-amber-700 shrink-0" />
+                              <span>{campusVenue}</span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
                     <div>
                       <h3 className="font-heading text-xl font-bold text-ink-900 mb-3">
                         About this Course

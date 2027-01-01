@@ -108,33 +108,6 @@ export default function CourseHeader({ course, formatMeta, onBack }) {
           <p className="text-xs sm:text-sm md:text-base text-ink-500">
             {course.subtitle}
           </p>
-
-          {/* Course Specific Duration & Starting/Ending Dates */}
-          {(formattedStart || course.duration || (isOnsite && campusVenue)) && (
-            <div className="flex flex-wrap items-center gap-3 text-xs text-ink-600 pt-1">
-              {formattedStart && (
-                <div className="flex items-center gap-1.5 bg-sand-100/80 px-2.5 py-1 rounded-lg border border-sand-200">
-                  <Calendar size={13} className="text-primary-700" />
-                  <span>
-                    <strong>Course Duration:</strong> {formattedStart} {formattedEnd ? `– ${formattedEnd}` : ''}
-                    {course.duration ? ` (${course.duration})` : ''}
-                  </span>
-                </div>
-              )}
-              {course.schedule && (
-                <div className="flex items-center gap-1.5 bg-sand-100/80 px-2.5 py-1 rounded-lg border border-sand-200">
-                  <Clock size={13} className="text-primary-700" />
-                  <span>{course.schedule}</span>
-                </div>
-              )}
-              {isOnsite && campusVenue && (
-                <div className="flex items-center gap-1.5 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200 text-amber-900 font-semibold">
-                  <MapPin size={13} className="text-amber-700" />
-                  <span>{campusVenue}</span>
-                </div>
-              )}
-            </div>
-          )}
         </div>
       </div>
     </motion.header>
