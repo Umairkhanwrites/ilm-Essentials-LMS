@@ -53,6 +53,7 @@ export function normalizeSupabaseCourse(c) {
     .sort((a, b) => (Number(a.display_order) || 0) - (Number(b.display_order) || 0))
     .map((mod) => {
       const sortedLessons = [...(Array.isArray(mod.lessons) ? mod.lessons : [])]
+        .filter((les) => !les.deleted_at)
         .sort((a, b) => (Number(a.display_order) || 0) - (Number(b.display_order) || 0))
         .map((les) => {
           const videoUrl =
@@ -244,6 +245,7 @@ export function useSupabaseCourses() {
           enrollments(id, student_id, cohort_id, pathway_id, status, delivery_mode),
           courseResources:lesson_resources(*)
         `)
+        .is('deleted_at', null)
         .order('id', { ascending: true });
 
       if (fetchErr) throw fetchErr;
@@ -325,6 +327,7 @@ export function useSupabaseStudents() {
           enrollments(id, course_id, pathway_id, cohort_id, status, delivery_mode)
         `)
         .eq('role', 'student')
+        .is('deleted_at', null)
         .order('name', { ascending: true });
 
       if (fetchErr) throw fetchErr;
@@ -2964,6 +2967,7 @@ export function useSupabaseInstructors() {
       const { data, error: fetchErr } = await supabase
         .from('instructors')
         .select('*')
+        .is('deleted_at', null)
         .order('name', { ascending: true });
 
       if (fetchErr) throw fetchErr;
@@ -3354,51 +3358,22 @@ export async function deleteInstructorSupabase(instructorId) {
     const cleanId = (instructorId || '').trim();
     if (!cleanId) throw new Error('Instructor ID is required.');
 
-    // Check course dependency
+    // Check active (non-trashed) course dependency
     const { count: courseCount, error: crsErr } = await supabase
       .from('courses')
       .select('id', { count: 'exact', head: true })
-      .eq('instructor_id', cleanId);
+      .eq('instructor_id', cleanId)
+      .is('deleted_at', null);
     if (crsErr) throw crsErr;
     if (courseCount > 0) {
-      throw new Error(`Cannot delete scholar because they are assigned as primary instructor to ${courseCount} course(s).`);
-    }
-
-    // Check batch course instructors
-    const { count: batchInstCount, error: bInstErr } = await supabase
-      .from('batch_course_instructors')
-      .select('id', { count: 'exact', head: true })
-      .eq('instructor_id', cleanId);
-    if (bInstErr) throw bInstErr;
-    if (batchInstCount > 0) {
-      throw new Error(`Cannot delete scholar because they are assigned to ${batchInstCount} cohort batch intake(s).`);
-    }
-
-    // Check schedule slots
-    const { count: slotCount, error: slotErr } = await supabase
-      .from('schedule_slots')
-      .select('id', { count: 'exact', head: true })
-      .eq('instructor_id', cleanId);
-    if (slotErr) throw slotErr;
-    if (slotCount > 0) {
-      throw new Error(`Cannot delete scholar because they are scheduled for ${slotCount} timetable lecture slot(s).`);
+      throw new Error(`Cannot move scholar to Trash because they are assigned as primary instructor to ${courseCount} active course(s).`);
     }
 
     const beforeInst = await captureRowSnapshot('instructors', cleanId);
 
-    // Revoke linked Faculty Portal login first so no orphaned auth.users account remains
-    if (beforeInst?.auth_user_id) {
-      const { error: revokeErr } = await supabase.functions.invoke('manage-faculty-auth', {
-        body: { action: 'revoke_access', instructor_id: cleanId },
-      });
-      if (revokeErr) {
-        throw new Error(`Could not revoke faculty portal login before deleting: ${revokeErr.message}`);
-      }
-    }
-
     const { error } = await supabase
       .from('instructors')
-      .delete()
+      .update({ deleted_at: new Date().toISOString() })
       .eq('id', cleanId);
 
     if (error) throw error;
@@ -3408,8 +3383,9 @@ export async function deleteInstructorSupabase(instructorId) {
         actionType: 'delete',
         entityType: 'instructor',
         entityId: cleanId,
-        summary: `Deleted faculty scholar "${beforeInst.name}"`,
+        summary: `Moved faculty scholar "${beforeInst.name}" to Trash`,
         beforeSnapshot: beforeInst,
+        isReversible: false,
       });
     }
     return { success: true };
@@ -4052,24 +4028,24 @@ export async function deleteCourseSupabase(courseId) {
       throw new Error(`Cannot delete course '${cleanId}' because it is linked to ${batchCount} intake batch(es).`);
     }
 
-    // 3. Capture full pre-delete snapshot (course + modules + lessons + quizzes + assignments + handouts + enrollments + schedule)
-    const beforeCourseSnap = await captureCourseSnapshot(cleanId);
+    // 3. Soft-delete course into Trash (preserves modules, lessons, quizzes, grades & enrollments for 1-click restore)
+    const beforeCourse = await captureRowSnapshot('courses', cleanId);
 
-    // 4. Delete from courses (cascades to modules, lessons, enrollments, schedule_slots)
     const { error } = await supabase
       .from('courses')
-      .delete()
+      .update({ deleted_at: new Date().toISOString() })
       .eq('id', cleanId);
 
     if (error) throw error;
-    if (beforeCourseSnap) {
+    if (beforeCourse) {
       await logAdminActivity({
         category: 'courses',
         actionType: 'delete',
         entityType: 'course',
         entityId: cleanId,
-        summary: `Deleted course "${beforeCourseSnap.course?.title || cleanId}" (${beforeCourseSnap.modules?.length || 0} modules, ${beforeCourseSnap.lessons?.length || 0} lessons, ${beforeCourseSnap.enrollments?.length || 0} enrollments)`,
-        beforeSnapshot: beforeCourseSnap,
+        summary: `Moved course "${beforeCourse.title || cleanId}" to Trash`,
+        beforeSnapshot: beforeCourse,
+        isReversible: false,
       });
     }
     return { success: true };
@@ -4120,31 +4096,29 @@ export async function updateCourseStatusSupabase(courseId, newStatus) {
 export async function deleteStudentSupabase(studentId, studentEmail = '') {
   if (!isSupabaseConfigured) return { success: false, error: 'Supabase not configured' };
   try {
-    const beforeSnap = UUID_REGEX.test(String(studentId || ''))
-      ? await captureStudentSnapshot(studentId)
-      : null;
-    const { data, error } = await supabase.functions.invoke('provision-student', {
-      body: {
-        action: 'delete',
-        id: studentId,
-        email: studentEmail,
-      },
-    });
+    if (!UUID_REGEX.test(String(studentId || ''))) {
+      return { success: false, error: 'Valid student UUID required' };
+    }
+    const beforeStd = await captureRowSnapshot('students', studentId);
+    const { error } = await supabase
+      .from('students')
+      .update({ deleted_at: new Date().toISOString() })
+      .eq('id', studentId);
     if (error) throw error;
-    if (data?.error) throw new Error(data.error);
-    if (beforeSnap) {
+    if (beforeStd) {
       await logAdminActivity({
         category: 'students',
         actionType: 'delete',
         entityType: 'student',
         entityId: studentId,
-        summary: `Deleted student account "${beforeSnap.student?.name || studentEmail}" (${beforeSnap.student?.email || studentEmail})`,
-        beforeSnapshot: beforeSnap,
+        summary: `Moved student "${beforeStd.name || studentEmail}" (${beforeStd.email || studentEmail}) to Trash`,
+        beforeSnapshot: beforeStd,
+        isReversible: false,
       });
     }
-    return { success: true, data };
+    return { success: true };
   } catch (err) {
-    console.error('Failed to delete student from Supabase:', err);
+    console.error('Failed to move student to Trash:', err);
     return { success: false, error: err.message };
   }
 }
@@ -4728,7 +4702,7 @@ export function useStudentEnrolledCourses(studentId = null) {
       const seen = new Set();
       const enriched = [];
       for (const row of enrollRes.data || []) {
-        if (!row.course || seen.has(row.course.id)) continue;
+        if (!row.course || row.course.deleted_at || seen.has(row.course.id)) continue;
         seen.add(row.course.id);
         const norm = normalizeSupabaseCourse(row.course);
         enriched.push({
@@ -4804,6 +4778,7 @@ export function useSupabaseCourseDetail(courseId, studentId = null) {
             courseResources:lesson_resources(*)
           `)
           .eq('id', courseId)
+          .is('deleted_at', null)
           .maybeSingle(),
       ];
 
@@ -5937,17 +5912,21 @@ export async function deleteLessonSupabase(lessonId) {
     return { success: false, error: 'Valid lesson UUID required' };
   }
   try {
-    const beforeSnap = await captureLessonSnapshot(lessonId);
-    const { error } = await supabase.from('lessons').delete().eq('id', lessonId);
+    const beforeLes = await captureRowSnapshot('lessons', lessonId);
+    const { error } = await supabase
+      .from('lessons')
+      .update({ deleted_at: new Date().toISOString() })
+      .eq('id', lessonId);
     if (error) throw error;
-    if (beforeSnap) {
+    if (beforeLes) {
       await logAdminActivity({
         category: 'lessons',
         actionType: 'delete',
         entityType: 'lesson',
         entityId: lessonId,
-        summary: `Deleted lesson "${beforeSnap.lesson?.title || lessonId}"`,
-        beforeSnapshot: beforeSnap,
+        summary: `Moved lesson "${beforeLes.title || lessonId}" to Trash`,
+        beforeSnapshot: beforeLes,
+        isReversible: false,
       });
     }
     try {
@@ -5956,7 +5935,171 @@ export async function deleteLessonSupabase(lessonId) {
     } catch (_) {}
     return { success: true };
   } catch (err) {
-    console.error('Failed to delete lesson:', err);
+    console.error('Failed to move lesson to Trash:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Fetch all soft-deleted items currently in Trash across students, faculty, courses, and lessons
+ */
+export async function fetchTrashItemsSupabase() {
+  if (!isSupabaseConfigured) return [];
+  try {
+    const [stdRes, instRes, crsRes, lesRes] = await Promise.all([
+      supabase
+        .from('students')
+        .select('id, name, email, roll_number, deleted_at')
+        .eq('role', 'student')
+        .not('deleted_at', 'is', null)
+        .order('deleted_at', { ascending: false }),
+      supabase
+        .from('instructors')
+        .select('id, name, email, title, auth_user_id, deleted_at')
+        .not('deleted_at', 'is', null)
+        .order('deleted_at', { ascending: false }),
+      supabase
+        .from('courses')
+        .select('id, title, format, deleted_at')
+        .not('deleted_at', 'is', null)
+        .order('deleted_at', { ascending: false }),
+      supabase
+        .from('lessons')
+        .select('id, title, bunny_video_guid, deleted_at, module:modules(title, course:courses(id, title)), quizzes:lesson_quizzes(id, assessment_type)')
+        .not('deleted_at', 'is', null)
+        .order('deleted_at', { ascending: false }),
+    ]);
+
+    const items = [];
+    (stdRes.data || []).forEach((s) => {
+      items.push({
+        entityType: 'student',
+        id: s.id,
+        title: s.name || s.email || 'Student',
+        subtitle: [s.roll_number, s.email].filter(Boolean).join(' · '),
+        email: s.email || '',
+        deletedAt: s.deleted_at,
+      });
+    });
+    (instRes.data || []).forEach((i) => {
+      items.push({
+        entityType: 'instructor',
+        id: i.id,
+        title: i.name || 'Faculty Scholar',
+        subtitle: [i.title, i.email].filter(Boolean).join(' · '),
+        email: i.email || '',
+        hasAuth: Boolean(i.auth_user_id),
+        deletedAt: i.deleted_at,
+      });
+    });
+    (crsRes.data || []).forEach((c) => {
+      items.push({
+        entityType: 'course',
+        id: c.id,
+        title: c.title || c.id,
+        subtitle: c.format ? `Course (${c.format})` : 'Course',
+        deletedAt: c.deleted_at,
+      });
+    });
+    (lesRes.data || []).forEach((l) => {
+      const qArr = Array.isArray(l.quizzes) ? l.quizzes : l.quizzes ? [l.quizzes] : [];
+      const isQuiz = qArr.length > 0 && !l.bunny_video_guid;
+      const courseTitle = l.module?.course?.title || '';
+      const modTitle = l.module?.title || '';
+      items.push({
+        entityType: 'lesson',
+        id: l.id,
+        title: l.title || 'Lesson',
+        subtitle: [isQuiz ? 'Quiz / Exam' : 'Lesson', courseTitle, modTitle].filter(Boolean).join(' · '),
+        deletedAt: l.deleted_at,
+      });
+    });
+
+    items.sort((a, b) => new Date(b.deletedAt).getTime() - new Date(a.deletedAt).getTime());
+    return items;
+  } catch (err) {
+    console.error('Failed to fetch Trash items:', err);
+    return [];
+  }
+}
+
+/**
+ * Restore a soft-deleted item from Trash (clears deleted_at — restores 100% intact)
+ */
+export async function restoreTrashItemSupabase(entityType, id, label = '') {
+  if (!isSupabaseConfigured || !id) return { success: false, error: 'Missing item ID' };
+  const tableMap = {
+    student: { table: 'students', category: 'students', noun: 'student' },
+    instructor: { table: 'instructors', category: 'faculty', noun: 'faculty scholar' },
+    course: { table: 'courses', category: 'courses', noun: 'course' },
+    lesson: { table: 'lessons', category: 'lessons', noun: 'lesson' },
+  };
+  const cfg = tableMap[entityType];
+  if (!cfg) return { success: false, error: 'Unsupported Trash entity type' };
+  try {
+    const { error } = await supabase
+      .from(cfg.table)
+      .update({ deleted_at: null })
+      .eq('id', id);
+    if (error) throw error;
+    await logAdminActivity({
+      category: cfg.category,
+      actionType: 'revert',
+      entityType,
+      entityId: id,
+      summary: `Restored ${cfg.noun} "${label || id}" from Trash`,
+      isReversible: false,
+    });
+    return { success: true };
+  } catch (err) {
+    console.error('Failed to restore Trash item:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Permanently delete a trashed item (irreversible hard delete + revokes auth for students/faculty)
+ */
+export async function permanentlyDeleteTrashItemSupabase(entityType, id, { email = '', label = '' } = {}) {
+  if (!isSupabaseConfigured || !id) return { success: false, error: 'Missing item ID' };
+  try {
+    if (entityType === 'student') {
+      const { data, error } = await supabase.functions.invoke('provision-student', {
+        body: { action: 'delete', id, email },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+    } else if (entityType === 'instructor') {
+      const beforeInst = await captureRowSnapshot('instructors', id);
+      if (beforeInst?.auth_user_id) {
+        const { error: revokeErr } = await supabase.functions.invoke('manage-faculty-auth', {
+          body: { action: 'revoke_access', instructor_id: id },
+        });
+        if (revokeErr) throw new Error(revokeErr.message);
+      }
+      const { error } = await supabase.from('instructors').delete().eq('id', id);
+      if (error) throw error;
+    } else if (entityType === 'course') {
+      const { error } = await supabase.from('courses').delete().eq('id', id);
+      if (error) throw error;
+    } else if (entityType === 'lesson') {
+      const { error } = await supabase.from('lessons').delete().eq('id', id);
+      if (error) throw error;
+    } else {
+      return { success: false, error: 'Unsupported entity type' };
+    }
+
+    await logAdminActivity({
+      category: entityType === 'instructor' ? 'faculty' : `${entityType}s`,
+      actionType: 'delete',
+      entityType,
+      entityId: id,
+      summary: `Permanently deleted ${entityType} "${label || id}" from Trash`,
+      isReversible: false,
+    });
+    return { success: true };
+  } catch (err) {
+    console.error('Failed to permanently delete Trash item:', err);
     return { success: false, error: err.message };
   }
 }

@@ -197,13 +197,26 @@ export function AuthProvider({ children }) {
           .maybeSingle();
 
         let instructorProfile = null;
-        if (resolveVerifiedRole(session.user, profile) === 'instructor') {
+        const verifiedRole = resolveVerifiedRole(session.user, profile);
+        if (verifiedRole === 'instructor') {
           const { data: instRow } = await supabase
             .from('instructors')
             .select('*')
             .eq('auth_user_id', session.user.id)
             .maybeSingle();
           instructorProfile = instRow || null;
+        }
+
+        // Block session restoration if student or faculty account has been moved to Trash
+        if (
+          (verifiedRole === 'student' && profile?.deleted_at) ||
+          (verifiedRole === 'instructor' && instructorProfile?.deleted_at)
+        ) {
+          await forceLocalSignOut(
+            'This account has been deactivated. Please contact administration.'
+          );
+          if (isMounted) setAuthLoading(false);
+          return;
         }
 
         const verifiedUser = buildAuthenticatedUser(session.user, profile, meta, instructorProfile);
@@ -410,6 +423,19 @@ export function AuthProvider({ children }) {
           .eq('auth_user_id', sbUser.id)
           .maybeSingle();
         instructorProfile = instRow || null;
+      }
+
+      // Block login if student or faculty account has been moved to Trash
+      if (
+        (detectedRole === 'student' && profile?.deleted_at) ||
+        (detectedRole === 'instructor' && instructorProfile?.deleted_at)
+      ) {
+        await supabase.auth.signOut({ scope: 'local' });
+        clearStoredAuth();
+        return {
+          success: false,
+          error: 'This account has been deactivated. Please contact administration.',
+        };
       }
 
       const now = Date.now();

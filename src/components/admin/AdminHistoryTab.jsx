@@ -13,6 +13,7 @@ import {
   Loader2,
   Download,
   Eye,
+  Trash2,
 } from 'lucide-react';
 import PaginationBar, { usePagination } from './PaginationBar';
 import {
@@ -21,6 +22,11 @@ import {
   revertAdminActivitySupabase,
   checkRevertSafetySupabase,
 } from '../../services/activityHistory';
+import {
+  fetchTrashItemsSupabase,
+  restoreTrashItemSupabase,
+  permanentlyDeleteTrashItemSupabase,
+} from '../../hooks/useSupabaseData';
 
 const CATEGORY_OPTIONS = [
   { id: 'all', label: 'All Activity' },
@@ -65,11 +71,18 @@ function formatTimestamp(ts) {
 }
 
 export default function AdminHistoryTab({ onAfterRevert }) {
+  const [subView, setSubView] = useState('log'); // 'log' | 'trash'
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [toast, setToast] = useState(null);
+
+  // Trash / Recycle Bin state
+  const [trashItems, setTrashItems] = useState([]);
+  const [trashLoading, setTrashLoading] = useState(false);
+  const [trashTypeFilter, setTrashTypeFilter] = useState('all'); // 'all' | 'student' | 'instructor' | 'course' | 'lesson'
+  const [trashBusyId, setTrashBusyId] = useState(null);
 
   // Revert confirmation modal state + live pre-revert safety check
   const [confirmLog, setConfirmLog] = useState(null);
@@ -89,9 +102,69 @@ export default function AdminHistoryTab({ onAfterRevert }) {
     setLoading(false);
   }, []);
 
+  const loadTrash = useCallback(async () => {
+    setTrashLoading(true);
+    const data = await fetchTrashItemsSupabase();
+    setTrashItems(data);
+    setTrashLoading(false);
+  }, []);
+
   useEffect(() => {
     loadLogs();
-  }, [loadLogs]);
+    loadTrash();
+  }, [loadLogs, loadTrash]);
+
+  const filteredTrash = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return trashItems.filter((item) => {
+      if (trashTypeFilter !== 'all' && item.entityType !== trashTypeFilter) return false;
+      if (!q) return true;
+      return (
+        (item.title || '').toLowerCase().includes(q) ||
+        (item.subtitle || '').toLowerCase().includes(q) ||
+        (item.entityType || '').toLowerCase().includes(q)
+      );
+    });
+  }, [trashItems, trashTypeFilter, searchQuery]);
+
+  const handleRestoreTrash = async (item) => {
+    setTrashBusyId(item.id);
+    try {
+      const res = await restoreTrashItemSupabase(item.entityType, item.id, item.title);
+      if (!res.success) {
+        setToast({ type: 'error', message: res.error || 'Could not restore item.' });
+        return;
+      }
+      setToast({ type: 'success', message: `Restored "${item.title}" cleanly.` });
+      await Promise.all([loadTrash(), loadLogs(), onAfterRevert ? onAfterRevert() : Promise.resolve()]);
+    } finally {
+      setTrashBusyId(null);
+    }
+  };
+
+  const handlePermanentDeleteTrash = async (item) => {
+    const confirmed = window.confirm(
+      `Permanently delete "${item.title}"? This will wipe all linked records${
+        item.entityType === 'student' || item.entityType === 'instructor' ? ' and revoke their login' : ''
+      } and CANNOT be undone.`
+    );
+    if (!confirmed) return;
+    setTrashBusyId(item.id);
+    try {
+      const res = await permanentlyDeleteTrashItemSupabase(item.entityType, item.id, {
+        email: item.email || '',
+        label: item.title,
+      });
+      if (!res.success) {
+        setToast({ type: 'error', message: res.error || 'Permanent delete failed.' });
+        return;
+      }
+      setToast({ type: 'success', message: `Permanently deleted "${item.title}".` });
+      await Promise.all([loadTrash(), loadLogs(), onAfterRevert ? onAfterRevert() : Promise.resolve()]);
+    } finally {
+      setTrashBusyId(null);
+    }
+  };
 
   const filteredLogs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -213,44 +286,208 @@ export default function AdminHistoryTab({ onAfterRevert }) {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {subView === 'log' && (
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={filteredLogs.length === 0}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-white hover:bg-sand-100 text-ink-800 border border-sand-300 text-xs font-bold transition-colors cursor-pointer disabled:opacity-40"
+            >
+              <Download size={13} />
+              Export CSV
+            </button>
+          )}
           <button
             type="button"
-            onClick={handleExportCsv}
-            disabled={filteredLogs.length === 0}
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-white hover:bg-sand-100 text-ink-800 border border-sand-300 text-xs font-bold transition-colors cursor-pointer disabled:opacity-40"
-          >
-            <Download size={13} />
-            Export CSV
-          </button>
-          <button
-            type="button"
-            onClick={loadLogs}
-            disabled={loading}
+            onClick={() => (subView === 'trash' ? loadTrash() : loadLogs())}
+            disabled={loading || trashLoading}
             className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-white hover:bg-sand-100 text-ink-800 border border-sand-300 text-xs font-bold transition-colors cursor-pointer"
           >
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-            Refresh Log
+            <RefreshCw size={13} className={loading || trashLoading ? 'animate-spin' : ''} />
+            Refresh
           </button>
         </div>
       </div>
 
-      {/* Revert Success Toast */}
+      {/* Sub-view Switcher: Activity Log vs Trash / Recycle Bin */}
+      <div className="flex items-center gap-2 border-b border-sand-200 pb-3">
+        <button
+          type="button"
+          onClick={() => setSubView('log')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+            subView === 'log'
+              ? 'bg-primary-900 text-white shadow-2xs'
+              : 'bg-sand-100 text-ink-700 hover:bg-sand-200'
+          }`}
+        >
+          <History size={13} />
+          <span>Activity Log</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setSubView('trash');
+            loadTrash();
+          }}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+            subView === 'trash'
+              ? 'bg-red-700 text-white shadow-2xs'
+              : 'bg-sand-100 text-ink-700 hover:bg-sand-200'
+          }`}
+        >
+          <Trash2 size={13} />
+          <span>Trash</span>
+          <span
+            className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+              subView === 'trash' ? 'bg-white/20 text-white' : 'bg-white text-ink-700 border border-sand-200'
+            }`}
+          >
+            {trashItems.length}
+          </span>
+        </button>
+      </div>
+
+      {/* Toast */}
       {toast && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center justify-between gap-3">
+        <div
+          className={`p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+            toast.type === 'error'
+              ? 'bg-red-50 border-red-200 text-red-900'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+          }`}
+        >
           <div className="flex items-center gap-2">
-            <CheckCircle2 size={15} className="text-emerald-700 shrink-0" />
+            {toast.type === 'error' ? (
+              <AlertTriangle size={15} className="text-red-700 shrink-0" />
+            ) : (
+              <CheckCircle2 size={15} className="text-emerald-700 shrink-0" />
+            )}
             <span className="font-semibold">{toast.message}</span>
           </div>
           <button
             type="button"
             onClick={() => setToast(null)}
-            className="text-emerald-700 hover:text-emerald-950 cursor-pointer"
+            className="opacity-70 hover:opacity-100 cursor-pointer"
           >
             <X size={14} />
           </button>
         </div>
       )}
 
+      {subView === 'trash' ? (
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {[
+                { id: 'all', label: `All (${trashItems.length})` },
+                { id: 'student', label: `Students (${trashItems.filter((i) => i.entityType === 'student').length})` },
+                { id: 'instructor', label: `Faculty (${trashItems.filter((i) => i.entityType === 'instructor').length})` },
+                { id: 'course', label: `Courses (${trashItems.filter((i) => i.entityType === 'course').length})` },
+                { id: 'lesson', label: `Lessons & Quizzes (${trashItems.filter((i) => i.entityType === 'lesson').length})` },
+              ].map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setTrashTypeFilter(pill.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                    trashTypeFilter === pill.id
+                      ? 'bg-primary-900 text-white border-primary-900'
+                      : 'bg-white text-ink-700 border-sand-200 hover:bg-sand-50'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+            <div className="relative w-full sm:w-64">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search deleted items..."
+                className="w-full h-9 pl-9 pr-4 rounded-xl border border-sand-200 bg-sand-50/50 focus:bg-white text-xs focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+              />
+            </div>
+          </div>
+
+          <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 text-[11px] text-amber-900">
+            Items in Trash are hidden from students and logins are blocked, while preserving grades, attendance, enrollments, and passwords. Click <strong>Restore</strong> to bring any item back 100% intact, or <strong>Delete Permanently</strong> to remove it forever.
+          </div>
+
+          {trashLoading && trashItems.length === 0 ? (
+            <div className="py-12 text-center text-xs text-ink-500">Loading Trash...</div>
+          ) : filteredTrash.length === 0 ? (
+            <div className="py-12 rounded-xl border border-dashed border-sand-300 text-center text-xs text-ink-500">
+              Trash is empty. Deleted students, faculty, courses, and lessons/quizzes will appear here.
+            </div>
+          ) : (
+            <div className="divide-y divide-sand-100 rounded-xl border border-sand-200 bg-white overflow-hidden">
+              {filteredTrash.map((item) => {
+                const badgeMap = {
+                  student: 'bg-sky-50 text-sky-800 border-sky-200',
+                  instructor: 'bg-purple-50 text-purple-800 border-purple-200',
+                  course: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+                  lesson: 'bg-amber-50 text-amber-900 border-amber-200',
+                };
+                const labelMap = {
+                  student: 'Student',
+                  instructor: 'Faculty',
+                  course: 'Course',
+                  lesson: 'Lesson / Quiz',
+                };
+                const busy = trashBusyId === item.id;
+                return (
+                  <div
+                    key={`${item.entityType}_${item.id}`}
+                    className="p-3.5 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-sand-50/50 transition-colors"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span
+                          className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                            badgeMap[item.entityType] || 'bg-sand-100 text-ink-700 border-sand-200'
+                          }`}
+                        >
+                          {labelMap[item.entityType] || item.entityType}
+                        </span>
+                        <span className="text-xs sm:text-sm font-bold text-ink-900 truncate">
+                          {item.title}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-ink-500 flex items-center gap-2 flex-wrap">
+                        {item.subtitle && <span>{item.subtitle}</span>}
+                        <span>· Deleted {formatTimestamp(item.deletedAt)}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleRestoreTrash(item)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        <RotateCcw size={12} />
+                        <span>{busy ? 'Working...' : 'Restore'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handlePermanentDeleteTrash(item)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 size={12} />
+                        <span>Delete Permanently</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+      <>
       {/* Filter Pills + Search */}
       <div className="space-y-3">
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -404,6 +641,8 @@ export default function AdminHistoryTab({ onAfterRevert }) {
         onPageSizeChange={pg.setPageSize}
         itemLabel="events"
       />
+      </>
+      )}
 
       {/* Revert Confirmation Modal */}
       {confirmLog && (
