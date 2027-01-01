@@ -62,6 +62,7 @@ import {
 } from 'lucide-react';
 
 import Layout from '../components/layout/Layout';
+import BunnyVideoUploader from '../components/admin/BunnyVideoUploader';
 import { useAuth } from '../context/AuthContext';
 import {
   saveCourse,
@@ -2640,9 +2641,20 @@ export default function CreateCourse() {
                                             <Video size={14} />
                                             <span>Video Lecture Details &amp; Streaming Link</span>
                                           </div>
+                                          <BunnyVideoUploader
+                                            compact
+                                            lessonTitle={lesson.title || ''}
+                                            courseTitle={formData.title || ''}
+                                            onUploaded={({ embedUrl, durationMinutes }) => {
+                                              handleLessonFieldChange(modIdx, lesIdx, 'videoUrl', embedUrl);
+                                              if (durationMinutes > 0) {
+                                                handleLessonFieldChange(modIdx, lesIdx, 'duration', `${durationMinutes} min`);
+                                              }
+                                            }}
+                                          />
                                           <div>
                                             <label className="block text-[11px] font-semibold text-ink-600 mb-1">
-                                              Video Stream / Embed URL (Bunny.net Stream, YouTube, Vimeo, or MP4)
+                                              Or Paste Video Stream / Embed URL (Bunny.net Stream, YouTube, Vimeo, or MP4)
                                             </label>
                                             <input
                                               type="text"

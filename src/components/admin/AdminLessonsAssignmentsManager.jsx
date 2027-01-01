@@ -39,6 +39,7 @@ import {
   detectVideoDurationMinutes,
 } from '../../hooks/useSupabaseData';
 import PaginationBar, { usePagination } from './PaginationBar';
+import BunnyVideoUploader from './BunnyVideoUploader';
 
 const TYPE_META = {
   video: {
@@ -1219,10 +1220,22 @@ export default function AdminLessonsAssignmentsManager({
             {/* VIDEO */}
             {formState.type === 'video' && (
               <div className="space-y-4">
+                <BunnyVideoUploader
+                  lessonTitle={formState.title}
+                  courseTitle={courses.find((c) => c.id === formState.courseId)?.title || ''}
+                  onUploaded={({ embedUrl, durationMinutes, fileName }) => {
+                    setFormState((s) => ({
+                      ...s,
+                      videoUrl: embedUrl,
+                      durationMinutes: durationMinutes > 0 ? durationMinutes : s.durationMinutes,
+                      title: s.title.trim() ? s.title : fileName.replace(/\.[^/.]+$/, ''),
+                    }));
+                  }}
+                />
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <label className="block text-xs font-semibold text-ink-800">
-                      Bunny Stream / Video Embed URL
+                      Or Paste Existing Bunny Stream / Video Embed URL
                     </label>
                     <span className="text-[11px] text-ink-500">
                       {isDetectingDuration
