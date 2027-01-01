@@ -82,6 +82,7 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
   const [submitting, setSubmitting] = useState(false);
   const [activeResult, setActiveResult] = useState(null);
   const [isRetaking, setIsRetaking] = useState(false);
+  const [showDetailedReview, setShowDetailedReview] = useState(false);
 
   // Timed exam state (persisted in PostgreSQL + localStorage so leaving/refreshing cannot reset the clock)
   const [examStarted, setExamStarted] = useState(false);
@@ -160,6 +161,7 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
     setSelectedAnswers({});
     setIsRetaking(false);
     setActiveResult(null);
+    setShowDetailedReview(false);
     setExamStarted(false);
     setExamEndsAt(null);
     setSecondsLeft(null);
@@ -340,6 +342,7 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
       } finally {
         await clearActiveSession(attempts.length + 1);
         setActiveResult(resultObj);
+        setShowDetailedReview(true);
         setIsRetaking(false);
         setExamStarted(false);
         setExamEndsAt(null);
@@ -413,6 +416,7 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
     if (!canRetake) return;
     setSelectedAnswers({});
     setIsRetaking(true);
+    setShowDetailedReview(false);
     autoSubmittedRef.current = false;
     if (timeLimitMinutes) {
       setExamStarted(false);
@@ -555,30 +559,46 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
                 {isOfficialExam
                   ? 'Your official exam grade has been recorded and shared with your instructor.'
                   : activeResult.passed
-                  ? 'Alhamdulillah! You passed this quiz. Review the correct answers below.'
-                  : `Minimum passing score is ${passingScore}%. Review the correct answers below.`}
+                  ? showDetailedReview
+                    ? 'Alhamdulillah! You passed this quiz. Review the correct answers below.'
+                    : 'Alhamdulillah! You passed this quiz.'
+                  : showDetailedReview
+                  ? `Minimum passing score is ${passingScore}%. Review the correct answers below.`
+                  : `Minimum passing score is ${passingScore}%.`}
               </p>
             </div>
           </div>
 
-          {canRetake ? (
-            <button
-              type="button"
-              onClick={handleStartRetake}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-sand-50 border border-sand-300 text-xs font-bold text-ink-900 shadow-2xs transition-colors cursor-pointer shrink-0 self-start sm:self-center"
-            >
-              <RotateCcw size={13} />
-              <span>
-                Retake {isOfficialExam ? 'Exam' : 'Quiz'}
-                {attemptsRemaining !== null ? ` (${attemptsRemaining} left)` : ''}
+          <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
+            {!isOfficialExam && (
+              <button
+                type="button"
+                onClick={() => setShowDetailedReview((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+              >
+                <FileCheck size={13} />
+                <span>{showDetailedReview ? 'Hide Answers' : 'Review Answers'}</span>
+              </button>
+            )}
+            {canRetake ? (
+              <button
+                type="button"
+                onClick={handleStartRetake}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-sand-50 border border-sand-300 text-xs font-bold text-ink-900 shadow-2xs transition-colors cursor-pointer"
+              >
+                <RotateCcw size={13} />
+                <span>
+                  Retake {isOfficialExam ? 'Exam' : 'Quiz'}
+                  {attemptsRemaining !== null ? ` (${attemptsRemaining} left)` : ''}
+                </span>
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/80 border border-sand-300 text-[11px] font-bold text-ink-600">
+                <Lock size={12} />
+                All attempts used ({attemptsUsed}/{maxAttempts})
               </span>
-            </button>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/80 border border-sand-300 text-[11px] font-bold text-ink-600 shrink-0 self-start sm:self-center">
-              <Lock size={12} />
-              All attempts used ({attemptsUsed}/{maxAttempts})
-            </span>
-          )}
+            )}
+          </div>
         </div>
       )}
 
@@ -606,6 +626,74 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
               To preserve academic integrity, individual questions and correct answers for{' '}
               <strong>{ASSESSMENT_LABELS[assessmentType]}s</strong> are not disclosed after submission. Your official score (<strong>{activeResult.scorePercentage}%</strong>) has been recorded for your instructor and administration.
             </p>
+          </div>
+        ) : showReviewMode && !showDetailedReview ? (
+          /* Compact Result Summary Card when revisiting a completed/attempted quiz */
+          <div className="p-5 sm:p-6 rounded-xl bg-sand-50/70 border border-sand-200 space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3 rounded-xl bg-white border border-sand-200">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-ink-400">Latest Score</div>
+                <div className="text-lg font-extrabold font-heading text-ink-900 mt-0.5">
+                  {activeResult.scorePercentage}%
+                </div>
+                <div className="text-[11px] text-ink-500">
+                  {activeResult.correctCount}/{activeResult.totalQuestions} correct
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-white border border-sand-200">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-ink-400">Best Grade</div>
+                <div className="text-lg font-extrabold font-heading text-primary-900 mt-0.5">
+                  {bestScore !== null ? `${bestScore}% (${getGradeLetter(bestScore)})` : '—'}
+                </div>
+                <div className="text-[11px] text-ink-500">
+                  Passing: {passingScore}%
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-white border border-sand-200">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-ink-400">Attempts</div>
+                <div className="text-lg font-extrabold font-heading text-ink-900 mt-0.5">
+                  {maxAttempts ? `${attemptsUsed} / ${maxAttempts}` : attemptsUsed}
+                </div>
+                <div className="text-[11px] text-ink-500">
+                  {attemptsRemaining !== null
+                    ? `${attemptsRemaining} remaining`
+                    : 'Unlimited retakes'}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-white border border-sand-200">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-ink-400">Status</div>
+                <div
+                  className={`text-sm font-extrabold font-heading mt-1 ${
+                    activeResult.passed ? 'text-emerald-700' : 'text-amber-700'
+                  }`}
+                >
+                  {activeResult.passed ? 'Passed' : 'Needs Review'}
+                </div>
+                {activeResult.createdAt && (
+                  <div className="text-[11px] text-ink-500 mt-0.5">
+                    {new Date(activeResult.createdAt).toLocaleDateString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-sand-200/80">
+              <p className="text-xs text-ink-600">
+                Want to check which questions you got right or wrong?
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowDetailedReview(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+              >
+                <FileCheck size={14} />
+                <span>Review Questions &amp; Answers ({questions.length})</span>
+              </button>
+            </div>
           </div>
         ) : needsStartGate ? (
           /* Timed Exam Start Screen */
