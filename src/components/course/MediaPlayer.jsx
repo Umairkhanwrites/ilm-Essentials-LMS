@@ -53,6 +53,7 @@ export default function MediaPlayer({
   isLive = false,
   onGoToUnlockedLesson,
   onAssignmentSubmitted,
+  onQuizCompleted,
   onVideoWatchProgress,
   onVideoWatchComplete,
 }) {
@@ -621,6 +622,7 @@ export default function MediaPlayer({
         currentLesson={currentLesson}
         courseId={courseId}
         user={user}
+        onQuizCompleted={onQuizCompleted}
       />
     );
   }

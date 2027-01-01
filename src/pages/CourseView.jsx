@@ -825,6 +825,11 @@ export default function CourseView() {
                             handleToggleLessonCompletion(lessonId);
                           }
                         }}
+                        onQuizCompleted={(lessonId) => {
+                          if (lessonId && !currentLesson?.completed) {
+                            handleToggleLessonCompletion(lessonId);
+                          }
+                        }}
                         onVideoWatchProgress={(pct) => setVideoWatchPct(pct)}
                         onVideoWatchComplete={(lessonId) => {
                           if (lessonId && !currentLesson?.completed) {

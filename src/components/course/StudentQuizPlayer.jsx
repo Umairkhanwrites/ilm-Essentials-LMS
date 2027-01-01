@@ -58,7 +58,7 @@ const ASSESSMENT_LABELS = {
   final: 'Final Exam',
 };
 
-export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
+export default function StudentQuizPlayer({ currentLesson, courseId, user, onQuizCompleted }) {
   const questions = useMemo(
     () => (Array.isArray(currentLesson?.quizQuestions) ? currentLesson.quizQuestions : []),
     [currentLesson]
@@ -327,13 +327,14 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
             setAttempts((prev) => [savedRow, ...prev]);
           }
 
-          if (passed && !currentLesson.completed) {
+          if ((passed || isOfficialExam) && !currentLesson.completed) {
             await toggleLessonProgressSupabase({
               studentId: user.id,
               courseId,
               lessonId: currentLesson.id,
               completed: true,
             });
+            onQuizCompleted?.(currentLesson.id);
             window.dispatchEvent(new CustomEvent('ilm-course-progress-updated'));
           }
         }

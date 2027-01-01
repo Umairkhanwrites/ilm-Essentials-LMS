@@ -4859,6 +4859,14 @@ export function useSupabaseCourseDetail(courseId, studentId = null) {
     fetchDetail();
   }, [fetchDetail]);
 
+  useEffect(() => {
+    const handleRefresh = () => {
+      fetchDetail();
+    };
+    window.addEventListener('ilm-course-progress-updated', handleRefresh);
+    return () => window.removeEventListener('ilm-course-progress-updated', handleRefresh);
+  }, [fetchDetail]);
+
   return { course, isVideoRestricted, isLoading, hasLoaded, error, refetch: fetchDetail };
 }
 
