@@ -34,6 +34,7 @@ import {
   CalendarCheck,
   Download,
   Paperclip,
+  StickyNote,
 } from 'lucide-react';
 
 import Layout from '../components/layout/Layout';
@@ -42,6 +43,7 @@ import MediaPlayer from '../components/course/MediaPlayer';
 import CurriculumSidebar from '../components/course/CurriculumSidebar';
 import ResourceTab from '../components/course/ResourceTab';
 import AttendanceTab from '../components/course/AttendanceTab';
+import NotesTab from '../components/course/NotesTab';
 import CommunityTab from '../components/course/CommunityTab';
 import Tabs from '../components/ui/Tabs';
 import Skeleton from '../components/ui/Skeleton';
@@ -487,6 +489,10 @@ export default function CourseView() {
       label: 'Resources',
       icon: <FileText className="w-4 h-4" />,
       count: courseWideResources.length,
+    });
+    items.push({
+      label: 'My Notes',
+      icon: <StickyNote className="w-4 h-4" />,
     });
     return items;
   }, [showAttendanceTab, courseWideResources.length, courseAttendance]);
@@ -963,6 +969,17 @@ export default function CourseView() {
                   {/* Tab 3: Resources (Course-Wide General Resources Only) */}
                   <div className="pt-2">
                     <ResourceTab resources={courseWideResources} />
+                  </div>
+
+                  {/* Tab 4: My Study Notes (Private Per-Lesson Notes Synced Across Devices) */}
+                  <div className="pt-2">
+                    <NotesTab
+                      studentId={user?.id}
+                      course={course}
+                      currentLesson={currentLesson}
+                      allLessons={allLessons}
+                      onSelectLesson={(lessonId) => handleLessonSelect(lessonId)}
+                    />
                   </div>
                 </Tabs>
               </div>
