@@ -745,21 +745,6 @@ export default function CourseView() {
                         </button>
                       )}
 
-                      {/* Required Video: live 90% watch progress pill instead of manual Mark as Completed */}
-                      {requireVideoWatch && !currentLesson?.completed && (
-                        <div className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-sand-100 border border-sand-200 text-xs font-semibold text-ink-700">
-                          <div className="w-16 h-1.5 rounded-full bg-sand-300 overflow-hidden">
-                            <div
-                              className="h-full bg-primary-700 transition-all duration-300"
-                              style={{ width: `${Math.min(100, Math.round((videoWatchPct / 90) * 100))}%` }}
-                            />
-                          </div>
-                          <span>
-                            Watched {videoWatchPct}% <span className="text-ink-400 font-normal">· 90% to unlock next</span>
-                          </span>
-                        </div>
-                      )}
-
                       {/* Mark as Completed Button (hidden on quizzes/exams and on required videos for students) */}
                       {!isAssessmentLesson && !requireVideoWatch && (
                         <button
