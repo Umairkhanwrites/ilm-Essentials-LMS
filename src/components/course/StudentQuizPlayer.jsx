@@ -83,24 +83,90 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
   const [activeResult, setActiveResult] = useState(null);
   const [isRetaking, setIsRetaking] = useState(false);
 
-  // Timed exam state
+  // Timed exam state (persisted in PostgreSQL + localStorage so leaving/refreshing cannot reset the clock)
   const [examStarted, setExamStarted] = useState(false);
+  const [examEndsAt, setExamEndsAt] = useState(null);
   const [secondsLeft, setSecondsLeft] = useState(null);
+  const [resumedBanner, setResumedBanner] = useState(false);
   const autoSubmittedRef = useRef(false);
   const selectedAnswersRef = useRef({});
   selectedAnswersRef.current = selectedAnswers;
 
-  // Load saved attempts from PostgreSQL whenever lesson changes
+  const getLocalSessionKey = useCallback(
+    (attemptNum) => `ilm_quiz_session_${user?.id || 'anon'}_${currentLesson?.id || 'none'}_${attemptNum}`,
+    [user?.id, currentLesson?.id]
+  );
+
+  const clearActiveSession = useCallback(
+    async (attemptNum) => {
+      try {
+        localStorage.removeItem(getLocalSessionKey(attemptNum));
+      } catch (_) {}
+      if (
+        isSupabaseConfigured &&
+        UUID_REGEX.test(String(user?.id || '')) &&
+        UUID_REGEX.test(String(currentLesson?.id || ''))
+      ) {
+        try {
+          await supabase
+            .from('quiz_active_sessions')
+            .delete()
+            .eq('student_id', user.id)
+            .eq('lesson_id', currentLesson.id)
+            .eq('attempt_number', attemptNum);
+        } catch (_) {}
+      }
+    },
+    [getLocalSessionKey, user?.id, currentLesson?.id]
+  );
+
+  const persistActiveSession = useCallback(
+    async (attemptNum, startedAtIso, endsAtIso, answersObj) => {
+      try {
+        localStorage.setItem(
+          getLocalSessionKey(attemptNum),
+          JSON.stringify({ startedAt: startedAtIso, endsAt: endsAtIso, answers: answersObj })
+        );
+      } catch (_) {}
+      if (
+        isSupabaseConfigured &&
+        UUID_REGEX.test(String(user?.id || '')) &&
+        UUID_REGEX.test(String(currentLesson?.id || '')) &&
+        courseId
+      ) {
+        try {
+          await supabase.from('quiz_active_sessions').upsert(
+            {
+              student_id: user.id,
+              course_id: courseId,
+              lesson_id: currentLesson.id,
+              attempt_number: attemptNum,
+              started_at: startedAtIso,
+              ends_at: endsAtIso,
+              answers: answersObj || {},
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'student_id,lesson_id,attempt_number' }
+          );
+        } catch (_) {}
+      }
+    },
+    [getLocalSessionKey, user?.id, currentLesson?.id, courseId]
+  );
+
+  // Load saved attempts AND any in-progress timed session from PostgreSQL / localStorage
   useEffect(() => {
     let cancelled = false;
     setSelectedAnswers({});
     setIsRetaking(false);
     setActiveResult(null);
     setExamStarted(false);
+    setExamEndsAt(null);
     setSecondsLeft(null);
+    setResumedBanner(false);
     autoSubmittedRef.current = false;
 
-    const fetchAttempts = async () => {
+    const fetchAttemptsAndSession = async () => {
       if (
         !isSupabaseConfigured ||
         !UUID_REGEX.test(String(user?.id || '')) ||
@@ -120,10 +186,11 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
           .eq('lesson_id', currentLesson.id)
           .order('created_at', { ascending: false });
 
-        if (!cancelled && !error && Array.isArray(data)) {
-          setAttempts(data);
-          if (data.length > 0) {
-            const latest = data[0];
+        const historyRows = !error && Array.isArray(data) ? data : [];
+        if (!cancelled) {
+          setAttempts(historyRows);
+          if (historyRows.length > 0) {
+            const latest = historyRows[0];
             setActiveResult({
               answers: latest.answers || {},
               correctCount: Number(latest.correct_count) || 0,
@@ -134,6 +201,52 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
             });
           }
         }
+
+        // Check for an in-progress timed session for the next attempt number
+        const nextAttemptNum = historyRows.length + 1;
+        const canStillAttempt = !maxAttempts || historyRows.length < maxAttempts;
+        if (!cancelled && timeLimitMinutes && canStillAttempt) {
+          let activeSess = null;
+          try {
+            const { data: dbSess } = await supabase
+              .from('quiz_active_sessions')
+              .select('started_at, ends_at, answers')
+              .eq('student_id', user.id)
+              .eq('lesson_id', currentLesson.id)
+              .eq('attempt_number', nextAttemptNum)
+              .maybeSingle();
+            if (dbSess?.ends_at) {
+              activeSess = {
+                startedAt: dbSess.started_at,
+                endsAt: dbSess.ends_at,
+                answers: dbSess.answers || {},
+              };
+            }
+          } catch (_) {}
+
+          if (!activeSess) {
+            try {
+              const rawLocal = localStorage.getItem(getLocalSessionKey(nextAttemptNum));
+              if (rawLocal) {
+                const parsed = JSON.parse(rawLocal);
+                if (parsed?.endsAt) activeSess = parsed;
+              }
+            } catch (_) {}
+          }
+
+          if (!cancelled && activeSess?.endsAt) {
+            const endsMs = new Date(activeSess.endsAt).getTime();
+            const remainingSec = Math.max(0, Math.ceil((endsMs - Date.now()) / 1000));
+            const restoredAnswers = activeSess.answers && typeof activeSess.answers === 'object' ? activeSess.answers : {};
+            setSelectedAnswers(restoredAnswers);
+            selectedAnswersRef.current = restoredAnswers;
+            setIsRetaking(historyRows.length > 0);
+            setExamEndsAt(endsMs);
+            setSecondsLeft(remainingSec);
+            setExamStarted(true);
+            setResumedBanner(remainingSec > 0);
+          }
+        }
       } catch (_) {
         // Ignore transient fetch errors
       } finally {
@@ -141,11 +254,11 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
       }
     };
 
-    fetchAttempts();
+    fetchAttemptsAndSession();
     return () => {
       cancelled = true;
     };
-  }, [currentLesson?.id, user?.id, questions.length]);
+  }, [currentLesson?.id, user?.id, questions.length, timeLimitMinutes, maxAttempts, getLocalSessionKey]);
 
   const attemptsUsed = attempts.length;
   const attemptsRemaining = maxAttempts ? Math.max(0, maxAttempts - attemptsUsed) : null;
@@ -225,43 +338,74 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
       } catch (err) {
         console.warn('Quiz attempt save note:', err?.message);
       } finally {
+        await clearActiveSession(attempts.length + 1);
         setActiveResult(resultObj);
         setIsRetaking(false);
         setExamStarted(false);
+        setExamEndsAt(null);
         setSecondsLeft(null);
+        setResumedBanner(false);
         setSubmitting(false);
       }
     },
-    [questions, submitting, passingScore, user?.id, currentLesson, courseId]
+    [questions, submitting, passingScore, user?.id, currentLesson, courseId, clearActiveSession, attempts.length]
   );
 
-  // Countdown timer effect for timed assessments
+  // Real-time deadline countdown effect for timed assessments (never drifts or resets)
   useEffect(() => {
-    if (!examStarted || secondsLeft === null) return;
-    if (secondsLeft <= 0) {
-      if (!autoSubmittedRef.current) {
+    if (!examStarted || !examEndsAt) return;
+    const syncRemaining = () => {
+      const rem = Math.max(0, Math.ceil((examEndsAt - Date.now()) / 1000));
+      setSecondsLeft(rem);
+      if (rem <= 0 && !autoSubmittedRef.current) {
         autoSubmittedRef.current = true;
         submitAnswers(selectedAnswersRef.current);
       }
-      return;
-    }
-    const timer = setInterval(() => {
-      setSecondsLeft((prev) => (prev !== null ? Math.max(0, prev - 1) : null));
-    }, 1000);
+    };
+    syncRemaining();
+    const timer = setInterval(syncRemaining, 1000);
     return () => clearInterval(timer);
-  }, [examStarted, secondsLeft, submitAnswers]);
+  }, [examStarted, examEndsAt, submitAnswers]);
+
+  // Warn student before closing/refreshing tab during an active timed assessment
+  useEffect(() => {
+    if (!examStarted || !timeLimitMinutes) return;
+    const onBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [examStarted, timeLimitMinutes]);
 
   const handleSelectOption = (qIndex, optIndex) => {
     if (activeResult && !isRetaking) return;
-    setSelectedAnswers((prev) => ({ ...prev, [String(qIndex)]: optIndex }));
+    setSelectedAnswers((prev) => {
+      const next = { ...prev, [String(qIndex)]: optIndex };
+      if (examStarted && examEndsAt && timeLimitMinutes) {
+        const startedAtIso = new Date(examEndsAt - timeLimitMinutes * 60_000).toISOString();
+        persistActiveSession(attempts.length + 1, startedAtIso, new Date(examEndsAt).toISOString(), next);
+      }
+      return next;
+    });
   };
 
   const handleStartTimedExam = () => {
     autoSubmittedRef.current = false;
     setSelectedAnswers({});
+    setResumedBanner(false);
     setExamStarted(true);
     if (timeLimitMinutes) {
+      const nowMs = Date.now();
+      const endsMs = nowMs + timeLimitMinutes * 60_000;
+      setExamEndsAt(endsMs);
       setSecondsLeft(timeLimitMinutes * 60);
+      persistActiveSession(
+        attempts.length + 1,
+        new Date(nowMs).toISOString(),
+        new Date(endsMs).toISOString(),
+        {}
+      );
     }
   };
 
@@ -490,6 +634,14 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
           </div>
         ) : (
           <form onSubmit={handleFormSubmit} className="space-y-5">
+            {resumedBanner && !showReviewMode && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2">
+                <Clock size={14} className="text-amber-700 shrink-0" />
+                <span>
+                  <strong>Session resumed:</strong> Your timer continued running while you were away and your previous answers have been restored.
+                </span>
+              </div>
+            )}
             {questions.map((q, qIdx) => {
               const studentChoice = showReviewMode
                 ? activeResult?.answers?.[String(qIdx)]
@@ -531,7 +683,10 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
                   </div>
 
                   <div className="space-y-2">
-                    {(q.options || []).map((optText, oIdx) => {
+                    {(q.options || [])
+                      .map((optText, oIdx) => ({ optText: String(optText ?? '').trim(), oIdx }))
+                      .filter(({ optText }) => optText.length > 0)
+                      .map(({ optText, oIdx }) => {
                       const isChosen = studentChoice !== undefined && Number(studentChoice) === oIdx;
                       const isRightOption = oIdx === correctIdx;
 

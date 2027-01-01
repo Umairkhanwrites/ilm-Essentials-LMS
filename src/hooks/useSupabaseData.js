@@ -5711,14 +5711,30 @@ export async function saveQuickLessonSupabase({
         await supabase.from('quiz_questions').delete().eq('quiz_id', quizId);
         const qRows = quizQuestions
           .filter((q) => q && (q.question || q.question_text))
-          .map((q, qIdx) => ({
-            quiz_id: quizId,
-            question_text: (q.question || q.question_text || '').trim(),
-            options: Array.isArray(q.options) ? q.options : [],
-            correct_option_index: Number(q.correctIndex ?? q.correct_option_index ?? 0),
-            explanation: q.explanation || null,
-            display_order: qIdx + 1,
-          }));
+          .map((q, qIdx) => {
+            const rawOpts = Array.isArray(q.options) ? q.options : [];
+            const rawCorrectIdx = Number(q.correctIndex ?? q.correct_option_index ?? 0);
+            const compactedOpts = [];
+            let remappedCorrectIdx = 0;
+            rawOpts.forEach((opt, origIdx) => {
+              const trimmed = String(opt ?? '').trim();
+              if (trimmed.length > 0) {
+                if (origIdx === rawCorrectIdx) {
+                  remappedCorrectIdx = compactedOpts.length;
+                }
+                compactedOpts.push(trimmed);
+              }
+            });
+            return {
+              quiz_id: quizId,
+              question_text: (q.question || q.question_text || '').trim(),
+              options: compactedOpts,
+              correct_option_index: remappedCorrectIdx,
+              explanation: q.explanation || null,
+              display_order: qIdx + 1,
+            };
+          })
+          .filter((q) => q.options.length > 0);
         if (qRows.length > 0) {
           await supabase.from('quiz_questions').insert(qRows);
         }

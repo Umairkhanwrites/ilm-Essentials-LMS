@@ -253,7 +253,9 @@ export default function AdminLessonsAssignmentsManager({
           courseTitle: course.title,
           academicYear: Number(course.academic_year || course.academicYear || course.year || 2026),
           moduleId: null,
-          moduleTitle: attachedLessonTitle ? `Lesson: ${attachedLessonTitle}` : 'Course-Wide Handout',
+          moduleTitle: attachedLessonTitle
+            ? `Lesson: ${attachedLessonTitle}`
+            : `Section: ${resItem.sectionName || resItem.section_name || 'General Resources'}`,
           moduleOrder: 998,
           lessonOrder: rIdx + 1,
           type: 'handout',
@@ -669,6 +671,7 @@ export default function AdminLessonsAssignmentsManager({
   const [handoutForm, setHandoutForm] = useState({
     courseId: '',
     lessonId: '',
+    sectionName: 'General Resources',
     title: '',
     file: null,
   });
@@ -681,12 +684,22 @@ export default function AdminLessonsAssignmentsManager({
     setHandoutForm({
       courseId: defaultCourseId,
       lessonId: '',
+      sectionName: 'General Resources',
       title: '',
       file: null,
     });
     setHandoutError('');
     setIsHandoutModalOpen(true);
   };
+
+  const handoutSectionOptions = useMemo(() => {
+    const crs = courses.find((c) => c.id === handoutForm.courseId);
+    const existing = (crs?.courseResources || [])
+      .filter((r) => !r.lessonId)
+      .map((r) => (r.sectionName || r.section_name || '').trim())
+      .filter(Boolean);
+    return Array.from(new Set([...existing, 'Lectures', 'Grammar Notes', 'Vocabulary', 'General Resources']));
+  }, [courses, handoutForm.courseId]);
 
   const handoutCourseLessons = useMemo(() => {
     const crs = courses.find((c) => c.id === handoutForm.courseId);
@@ -722,6 +735,9 @@ export default function AdminLessonsAssignmentsManager({
         courseId: handoutForm.courseId,
         lessonId: handoutForm.lessonId || null,
         title: handoutForm.title.trim() || up.title,
+        sectionName: handoutForm.lessonId
+          ? 'General Resources'
+          : handoutForm.sectionName?.trim() || 'General Resources',
         fileType: up.fileType,
         storagePath: up.storagePath,
         fileSizeBytes: up.fileSizeBytes,
@@ -907,6 +923,41 @@ export default function AdminLessonsAssignmentsManager({
                 </select>
               </div>
             </div>
+
+            {!handoutForm.lessonId && (
+              <div className="pt-2 border-t border-sand-100 space-y-2">
+                <label className="block text-xs font-bold text-ink-700">
+                  Resource Category / Section Heading{' '}
+                  <span className="font-normal text-ink-400">(Groups files in the student&apos;s Resources tab)</span>
+                </label>
+                <input
+                  type="text"
+                  value={handoutForm.sectionName || ''}
+                  onChange={(e) => setHandoutForm((prev) => ({ ...prev, sectionName: e.target.value }))}
+                  placeholder="Type a section name or pick one below"
+                  className="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl border border-sand-300 bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20"
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {handoutSectionOptions.map((sec) => {
+                    const active = (handoutForm.sectionName || '').trim() === sec;
+                    return (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => setHandoutForm((prev) => ({ ...prev, sectionName: sec }))}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-primary-900 text-white'
+                            : 'bg-sand-50 border border-sand-200 text-ink-700 hover:bg-sand-100'
+                        }`}
+                      >
+                        {sec}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 2. Handout Details & File Upload */}
