@@ -274,7 +274,7 @@ export default function AdminDashboard() {
 
   // Student search & filter
   const [studentSearch, setStudentSearch] = useState('');
-  const [studentYearFilter, setStudentYearFilter] = useState(2026);
+  const [studentYearFilter, setStudentYearFilter] = useState('all');
   const [studentPathwayFilter, setStudentPathwayFilter] = useState('all');
   const [studentCourseFilter, setStudentCourseFilter] = useState('all');
   const [studentSemesterFilter, setStudentSemesterFilter] = useState('all');
@@ -2317,11 +2317,17 @@ export default function AdminDashboard() {
       const stdEnrolls = Array.isArray(s.enrollments) ? s.enrollments : [];
 
       if (studentYearFilter !== 'all') {
+        const targetYr = Number(studentYearFilter);
         const stdYear =
           s.academicYear ||
           s.year ||
-          (s.enrolledDate && /^\d{4}/.test(s.enrolledDate) ? Number(s.enrolledDate.slice(0, 4)) : 2026);
-        if (Number(stdYear) !== Number(studentYearFilter)) return false;
+          (s.enrolledDate && /^\d{4}/.test(s.enrolledDate) ? Number(s.enrolledDate.slice(0, 4)) : null);
+        const matchesStudentYear = stdYear && Number(stdYear) === targetYr;
+        const matchesEnrolledCourseYear = stdEnrolls.some((e) => {
+          const enrolledCrs = courses.find((c) => c.id === (e.courseId || e.course_id));
+          return enrolledCrs ? matchesCourseYear(enrolledCrs, targetYr) : false;
+        });
+        if (!matchesStudentYear && !matchesEnrolledCourseYear) return false;
       }
 
       if (studentPathwayFilter !== 'all') {
