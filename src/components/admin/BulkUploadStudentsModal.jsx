@@ -22,6 +22,7 @@ import {
   Mail,
 } from 'lucide-react';
 import { generateTemporaryPassword, saveStudent } from '../../services/courseStorage';
+import { bulkEnrollStudentsCoursesSupabase } from '../../hooks/useSupabaseData';
 import { logAdminActivity } from '../../services/activityHistory';
 import { sendLmsEmail } from '../../services/messageTemplates';
 import { resolveTimezoneFromLocation } from '../../utils/timezoneResolver';
@@ -456,8 +457,20 @@ export default function BulkUploadStudentsModal({
 
   // Import execution state
   const [isImporting, setIsImporting] = useState(false);
+  const [importPhase, setImportPhase] = useState(''); // 'accounts' | 'enrolling' | 'emails'
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [importSummary, setImportSummary] = useState(null); // { created, existingMatched, enrolled, failed, credentialsRows, errors }
+
+  // Warn admin before accidentally closing or refreshing tab while bulk import is running
+  useEffect(() => {
+    if (!isImporting) return;
+    const onBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isImporting]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -471,6 +484,7 @@ export default function BulkUploadStudentsModal({
     setEditingRowUid(null);
     setEditDraft(null);
     setImportSummary(null);
+    setImportPhase('');
     setProgress({ done: 0, total: 0 });
     setIsImporting(false);
     setSelectedYear('');
@@ -801,12 +815,19 @@ export default function BulkUploadStudentsModal({
     const credentialsRows = [];
     const createdStudentIds = [];
     const createdEnrollmentIds = [];
+    const provisionedForEnroll = []; // { studentId, deliveryMode }
+    const queuedEmails = [];
     const portalUrl = `${window.location.origin}/login`;
 
-    // Process in small batches of 3 to avoid overwhelming self-hosted Edge Functions
-    const BATCH_SIZE = 3;
-    for (let i = 0; i < actionableRows.length; i += BATCH_SIZE) {
-      const slice = actionableRows.slice(i, i + BATCH_SIZE);
+    // ========================================================================
+    // PHASE 1: Provision new accounts / match existing accounts (concurrency 5)
+    // ========================================================================
+    setImportPhase('accounts');
+    setProgress({ done: 0, total: actionableRows.length });
+
+    const ACCOUNT_BATCH_SIZE = 5;
+    for (let i = 0; i < actionableRows.length; i += ACCOUNT_BATCH_SIZE) {
+      const slice = actionableRows.slice(i, i + ACCOUNT_BATCH_SIZE);
       await Promise.all(
         slice.map(async (row) => {
           const effectiveMode = normalizeDeliveryModeValue(row.rawDeliveryMode, defaultDeliveryMode);
@@ -863,24 +884,8 @@ export default function BulkUploadStudentsModal({
               createdStudentIds.push(studentId);
             }
 
-            if (autoEnroll && effectiveCourseIds.length > 0 && onEnrollStudent) {
-              const enrRes = await onEnrollStudent({
-                studentId,
-                pathwayId: activePathwayObj?.id || selectedPathwayId,
-                courseIds: effectiveCourseIds,
-                cohortId: selectedCohortId || null,
-                deliveryMode: effectiveMode,
-                skipActivityLog: true,
-              });
-              if (enrRes?.success === false) {
-                throw new Error(enrRes.error || 'Course enrollment failed.');
-              }
-              if (Array.isArray(enrRes?.enrollments)) {
-                enrRes.enrollments.forEach((e) => {
-                  if (e?.id) createdEnrollmentIds.push(e.id);
-                });
-              }
-              enrolled++;
+            if (autoEnroll && effectiveCourseIds.length > 0) {
+              provisionedForEnroll.push({ studentId, deliveryMode: effectiveMode });
             }
 
             credentialsRows.push([
@@ -894,10 +899,9 @@ export default function BulkUploadStudentsModal({
               portalUrl,
             ]);
 
-            // Send automated welcome / enrollment email using live Communications templates
             if (sendWelcomeEmails && row.email) {
               const isExisting = Boolean(row.alreadyExists && row.existingStudent?.id);
-              const emailPayload = {
+              queuedEmails.push({
                 to: row.email,
                 templateKey: isExisting ? 'email_enrollment_confirmation' : 'email_student_welcome',
                 variables: {
@@ -910,16 +914,7 @@ export default function BulkUploadStudentsModal({
                   delivery_group: autoEnroll ? (effectiveMode === 'onsite' ? 'On-site Group' : 'Online Group') : 'Student Portal',
                   portal_url: portalUrl,
                 },
-              };
-              const emailRes = await sendLmsEmail(emailPayload);
-              if (emailRes?.success) {
-                if (!emailRes.skipped) emailsSent++;
-              } else {
-                failedEmailPayloads.push({
-                  ...emailPayload,
-                  error: emailRes?.error || 'Email delivery failed',
-                });
-              }
+              });
             }
           } catch (err) {
             failed++;
@@ -931,7 +926,54 @@ export default function BulkUploadStudentsModal({
       );
     }
 
-    // Record a single grouped, reversible batch entry in Admin Activity History
+    // ========================================================================
+    // PHASE 2: Bulk enroll all provisioned students in 1 batched DB upsert
+    // ========================================================================
+    if (autoEnroll && effectiveCourseIds.length > 0 && provisionedForEnroll.length > 0) {
+      setImportPhase('enrolling');
+      setProgress({ done: 0, total: provisionedForEnroll.length });
+      const bulkEnrRes = await bulkEnrollStudentsCoursesSupabase({
+        items: provisionedForEnroll,
+        pathwayId: activePathwayObj?.id || selectedPathwayId,
+        courseIds: effectiveCourseIds,
+        cohortId: selectedCohortId || null,
+      });
+      if (bulkEnrRes?.success) {
+        enrolled = provisionedForEnroll.length;
+        if (Array.isArray(bulkEnrRes.enrollments)) {
+          bulkEnrRes.enrollments.forEach((e) => {
+            if (e?.id) createdEnrollmentIds.push(e.id);
+          });
+        }
+      } else {
+        // Fallback to individual enroll if bulk call failed unexpectedly
+        for (const item of provisionedForEnroll) {
+          if (!onEnrollStudent) continue;
+          const singleRes = await onEnrollStudent({
+            studentId: item.studentId,
+            pathwayId: activePathwayObj?.id || selectedPathwayId,
+            courseIds: effectiveCourseIds,
+            cohortId: selectedCohortId || null,
+            deliveryMode: item.deliveryMode,
+            skipActivityLog: true,
+          });
+          if (singleRes?.success !== false) {
+            enrolled++;
+            if (Array.isArray(singleRes?.enrollments)) {
+              singleRes.enrollments.forEach((e) => {
+                if (e?.id) createdEnrollmentIds.push(e.id);
+              });
+            }
+          } else {
+            errors.push(`Enrollment failed for ${item.studentId}: ${singleRes?.error || 'Error'}`);
+          }
+        }
+      }
+      setProgress({ done: provisionedForEnroll.length, total: provisionedForEnroll.length });
+    }
+
+    // Record a single grouped, reversible batch entry in Admin Activity History BEFORE sending emails
+    // so accounts + enrollments are 100% persisted even if email delivery is interrupted
     if (created > 0 || existingMatched > 0 || createdEnrollmentIds.length > 0) {
       await logAdminActivity({
         category: 'students',
@@ -960,6 +1002,43 @@ export default function BulkUploadStudentsModal({
       });
     }
 
+    // ========================================================================
+    // PHASE 3: Send welcome emails in gentle paced batches (protects SMTP)
+    // ========================================================================
+    if (queuedEmails.length > 0) {
+      setImportPhase('emails');
+      setProgress({ done: 0, total: queuedEmails.length });
+      const EMAIL_BATCH_SIZE = 2;
+      for (let i = 0; i < queuedEmails.length; i += EMAIL_BATCH_SIZE) {
+        const emailSlice = queuedEmails.slice(i, i + EMAIL_BATCH_SIZE);
+        await Promise.all(
+          emailSlice.map(async (emailPayload) => {
+            try {
+              const emailRes = await sendLmsEmail(emailPayload);
+              if (emailRes?.success) {
+                if (!emailRes.skipped) emailsSent++;
+              } else {
+                failedEmailPayloads.push({
+                  ...emailPayload,
+                  error: emailRes?.error || 'Email delivery failed',
+                });
+              }
+            } catch (emailErr) {
+              failedEmailPayloads.push({
+                ...emailPayload,
+                error: emailErr?.message || 'Email delivery failed',
+              });
+            } finally {
+              setProgress((prev) => ({ ...prev, done: prev.done + 1 }));
+            }
+          })
+        );
+        if (i + EMAIL_BATCH_SIZE < queuedEmails.length) {
+          await new Promise((r) => setTimeout(r, 350));
+        }
+      }
+    }
+
     setImportSummary({
       created,
       existingMatched,
@@ -970,6 +1049,7 @@ export default function BulkUploadStudentsModal({
       credentialsRows,
       errors,
     });
+    setImportPhase('');
     setIsImporting(false);
     if (onComplete) {
       await onComplete();
@@ -1826,13 +1906,19 @@ export default function BulkUploadStudentsModal({
                 </div>
               )}
 
-              {/* Live Progress Bar */}
+              {/* Live 3-Phase Progress Bar */}
               {isImporting && (
                 <div className="p-4 rounded-xl bg-primary-50 border border-primary-200 space-y-2">
                   <div className="flex items-center justify-between text-xs font-bold text-primary-950">
                     <span className="inline-flex items-center gap-2">
                       <Loader2 size={14} className="animate-spin text-primary-700" />
-                      Provisioning &amp; enrolling students...
+                      {importPhase === 'accounts'
+                        ? 'Step 1/3: Creating student accounts...'
+                        : importPhase === 'enrolling'
+                        ? 'Step 2/3: Enrolling all students in selected courses...'
+                        : importPhase === 'emails'
+                        ? 'Step 3/3: Sending welcome emails (all accounts & enrollments already saved)...'
+                        : 'Processing bulk import...'}
                     </span>
                     <span>
                       {progress.done} / {progress.total}
@@ -1846,6 +1932,9 @@ export default function BulkUploadStudentsModal({
                       }}
                     />
                   </div>
+                  <p className="text-[11px] text-primary-800/80">
+                    Please keep this tab open until finished.
+                  </p>
                 </div>
               )}
             </>

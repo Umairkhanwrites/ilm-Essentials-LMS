@@ -4444,6 +4444,99 @@ export async function enrollStudentCoursesSupabase({
 }
 
 /**
+ * Mutation: Bulk-enroll many students into course(s) in a single batched PostgreSQL upsert
+ * (eliminates N sequential round-trips during large CSV student uploads)
+ */
+export async function bulkEnrollStudentsCoursesSupabase({
+  items = [],
+  pathwayId,
+  courseIds = [],
+  cohortId = null,
+}) {
+  const validItems = (items || []).filter((it) => UUID_REGEX.test(String(it?.studentId || '')));
+  const cleanCourseIds = Array.from(new Set((courseIds || []).filter(Boolean)));
+  if (!isSupabaseConfigured || validItems.length === 0 || cleanCourseIds.length === 0) {
+    return { success: true, enrollments: [] };
+  }
+  try {
+    const { data: crsRows } = await supabase
+      .from('courses')
+      .select('id, pathway_id')
+      .in('id', cleanCourseIds);
+    const coursePathwayMap = {};
+    (crsRows || []).forEach((c) => {
+      coursePathwayMap[c.id] = c.pathway_id || pathwayId;
+    });
+
+    let resolvedCohortId = cohortId;
+    if (!resolvedCohortId) {
+      const targetPathway = pathwayId || coursePathwayMap[cleanCourseIds[0]] || 'foundations';
+      const { data: batchRow } = await supabase
+        .from('batches')
+        .select('id')
+        .eq('pathway_id', targetPathway)
+        .in('status', ['active', 'enrolling'])
+        .order('start_date', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (batchRow?.id) {
+        resolvedCohortId = batchRow.id;
+      } else {
+        const modularBatchId = `${targetPathway}_modular`;
+        const { data: createdBatch } = await supabase
+          .from('batches')
+          .upsert(
+            {
+              id: modularBatchId,
+              pathway_id: targetPathway,
+              name: targetPathway === 'intensives' ? 'Ilm Intensives — Modular Courses' : `${targetPathway} — Modular`,
+              status: 'active',
+            },
+            { onConflict: 'id' }
+          )
+          .select('id')
+          .maybeSingle();
+        resolvedCohortId = createdBatch?.id || modularBatchId;
+      }
+    }
+
+    const allRows = [];
+    for (const item of validItems) {
+      const normalizedMode =
+        item.deliveryMode === 'onsite' || item.deliveryMode === 'on-site' ? 'onsite' : 'online';
+      for (const cid of cleanCourseIds) {
+        allRows.push({
+          student_id: item.studentId,
+          course_id: cid,
+          pathway_id: coursePathwayMap[cid] || pathwayId || 'foundations',
+          cohort_id: resolvedCohortId,
+          delivery_mode: normalizedMode,
+          status: 'active',
+        });
+      }
+    }
+
+    const insertedAll = [];
+    const CHUNK = 200;
+    for (let i = 0; i < allRows.length; i += CHUNK) {
+      const slice = allRows.slice(i, i + CHUNK);
+      const { data, error } = await supabase
+        .from('enrollments')
+        .upsert(slice, { onConflict: 'student_id,course_id,cohort_id' })
+        .select();
+      if (error) throw error;
+      if (Array.isArray(data)) insertedAll.push(...data);
+    }
+
+    return { success: true, enrollments: insertedAll };
+  } catch (err) {
+    console.error('Failed to bulk-enroll students:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
  * Mutation: Update delivery_mode ('online' | 'onsite') for a specific enrollment row
  */
 export async function updateEnrollmentDeliveryModeSupabase(enrollmentId, deliveryMode) {
