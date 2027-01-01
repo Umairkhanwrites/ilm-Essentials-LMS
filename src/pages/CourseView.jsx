@@ -470,6 +470,7 @@ export default function CourseView() {
   };
 
   const showAttendanceTab = course?.trackAttendance !== false && course?.track_attendance !== false;
+  const showNotesTab = currentLesson?.type !== 'assessment';
 
   const tabItems = useMemo(() => {
     const items = [
@@ -490,12 +491,14 @@ export default function CourseView() {
       icon: <FileText className="w-4 h-4" />,
       count: courseWideResources.length,
     });
-    items.push({
-      label: 'My Notes',
-      icon: <StickyNote className="w-4 h-4" />,
-    });
+    if (showNotesTab) {
+      items.push({
+        label: 'My Notes',
+        icon: <StickyNote className="w-4 h-4" />,
+      });
+    }
     return items;
-  }, [showAttendanceTab, courseWideResources.length, courseAttendance]);
+  }, [showAttendanceTab, showNotesTab, courseWideResources.length, courseAttendance]);
 
   if (isLoading) {
     return (
@@ -892,7 +895,7 @@ export default function CourseView() {
 
               {/* Tabbed Content Sections: Overview, Resources, Community */}
               <div className="bg-white rounded-2xl border border-sand-200 shadow-soft p-4 sm:p-6">
-                <Tabs tabs={tabItems} defaultIndex={0}>
+                <Tabs key={showNotesTab ? 'with-notes' : 'no-notes'} tabs={tabItems} defaultIndex={0}>
                   {/* Tab 1: Overview */}
                   <div className="space-y-6 pt-2">
                     <div>
@@ -971,16 +974,18 @@ export default function CourseView() {
                     <ResourceTab resources={courseWideResources} />
                   </div>
 
-                  {/* Tab 4: My Study Notes (Private Per-Lesson Notes Synced Across Devices) */}
-                  <div className="pt-2">
-                    <NotesTab
-                      studentId={user?.id}
-                      course={course}
-                      currentLesson={currentLesson}
-                      allLessons={allLessons}
-                      onSelectLesson={(lessonId) => handleLessonSelect(lessonId)}
-                    />
-                  </div>
+                  {/* Tab 4: My Study Notes (hidden on Quizzes & Exams) */}
+                  {showNotesTab && (
+                    <div className="pt-2">
+                      <NotesTab
+                        studentId={user?.id}
+                        course={course}
+                        currentLesson={currentLesson}
+                        allLessons={allLessons}
+                        onSelectLesson={(lessonId) => handleLessonSelect(lessonId)}
+                      />
+                    </div>
+                  )}
                 </Tabs>
               </div>
             </div>
