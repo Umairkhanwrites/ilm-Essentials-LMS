@@ -53,6 +53,8 @@ export default function MediaPlayer({
   isLive = false,
   onGoToUnlockedLesson,
   onAssignmentSubmitted,
+  onVideoWatchProgress,
+  onVideoWatchComplete,
 }) {
   const { user } = useAuth();
   const iframeRef = useRef(null);
@@ -119,6 +121,148 @@ export default function MediaPlayer({
   useEffect(() => {
     setIframeLoaded(false);
   }, [currentLesson?.id, embedUrl]);
+
+  // Bunny Stream Player.js 90% real watch-progress tracker (anti-skip, persisted across sessions)
+  const watchProgressCbRef = useRef(onVideoWatchProgress);
+  const watchCompleteCbRef = useRef(onVideoWatchComplete);
+  watchProgressCbRef.current = onVideoWatchProgress;
+  watchCompleteCbRef.current = onVideoWatchComplete;
+
+  useEffect(() => {
+    if (lessonType !== 'video' || !currentLesson?.id || currentLesson?.isLocked) return;
+
+    const storageKey = `ilm_video_watched_${user?.id || 'guest'}_${currentLesson.id}`;
+    const watchedBuckets = new Set();
+    let storedDuration = 0;
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+      if (saved && Array.isArray(saved.buckets)) {
+        saved.buckets.forEach((b) => watchedBuckets.add(Number(b)));
+      }
+      if (saved?.duration > 0) storedDuration = Number(saved.duration);
+    } catch (_) {}
+
+    const computePct = (dur) => {
+      const effectiveDur = dur > 0 ? dur : storedDuration;
+      if (!effectiveDur || effectiveDur <= 0) return 0;
+      const totalBuckets = Math.max(1, Math.ceil(effectiveDur / 5));
+      return Math.min(100, Math.round((watchedBuckets.size / totalBuckets) * 100));
+    };
+
+    let lastPct = currentLesson.completed ? 100 : computePct(storedDuration);
+    let completionFired = Boolean(currentLesson.completed);
+    let lastTimeSec = null;
+    let lastSaveMs = 0;
+
+    watchProgressCbRef.current?.(lastPct);
+
+    const saveLocal = (dur) => {
+      try {
+        localStorage.setItem(
+          storageKey,
+          JSON.stringify({
+            buckets: Array.from(watchedBuckets),
+            duration: dur || storedDuration,
+            updatedAt: Date.now(),
+          })
+        );
+      } catch (_) {}
+    };
+
+    const subscribePlayerEvents = () => {
+      const win = iframeRef.current?.contentWindow;
+      if (!win) return;
+      ['ready', 'timeupdate', 'ended'].forEach((evtName) => {
+        try {
+          win.postMessage(
+            JSON.stringify({
+              context: 'player.js',
+              version: '0.0.11',
+              method: 'addEventListener',
+              value: evtName,
+            }),
+            '*'
+          );
+        } catch (_) {}
+      });
+    };
+
+    const handleMessage = (event) => {
+      if (!event?.data) return;
+      let msg = event.data;
+      if (typeof msg === 'string') {
+        if (!msg.includes('player.js')) return;
+        try {
+          msg = JSON.parse(msg);
+        } catch {
+          return;
+        }
+      }
+      if (!msg || msg.context !== 'player.js') return;
+
+      if (msg.event === 'ready') {
+        subscribePlayerEvents();
+        return;
+      }
+
+      if (msg.event === 'timeupdate' && msg.value) {
+        const secs = Number(msg.value.seconds);
+        const dur = Number(msg.value.duration);
+        if (!Number.isFinite(secs) || !Number.isFinite(dur) || dur <= 0) return;
+
+        storedDuration = dur;
+
+        // Anti-skip: only count playback buckets when advancing normally (0..4.5s between ticks)
+        if (lastTimeSec !== null) {
+          const delta = secs - lastTimeSec;
+          if (delta >= 0 && delta <= 4.5) {
+            watchedBuckets.add(Math.floor(secs / 5));
+          }
+        } else if (secs <= 5) {
+          watchedBuckets.add(0);
+        }
+        lastTimeSec = secs;
+
+        const pct = computePct(dur);
+        if (pct !== lastPct) {
+          lastPct = pct;
+          watchProgressCbRef.current?.(pct);
+        }
+
+        const nowMs = Date.now();
+        if (nowMs - lastSaveMs > 4000) {
+          lastSaveMs = nowMs;
+          saveLocal(dur);
+        }
+
+        if (!completionFired && pct >= 90) {
+          completionFired = true;
+          saveLocal(dur);
+          watchCompleteCbRef.current?.(currentLesson.id);
+        }
+      } else if (msg.event === 'ended') {
+        const pct = computePct(storedDuration);
+        if (!completionFired && pct >= 85) {
+          completionFired = true;
+          lastPct = 100;
+          watchProgressCbRef.current?.(100);
+          saveLocal(storedDuration);
+          watchCompleteCbRef.current?.(currentLesson.id);
+        }
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    const t1 = setTimeout(subscribePlayerEvents, 700);
+    const t2 = setTimeout(subscribePlayerEvents, 2000);
+
+    return () => {
+      window.removeEventListener('message', handleMessage);
+      clearTimeout(t1);
+      clearTimeout(t2);
+      if (watchedBuckets.size > 0) saveLocal(storedDuration);
+    };
+  }, [lessonType, currentLesson?.id, currentLesson?.isLocked, currentLesson?.completed, user?.id, iframeLoaded]);
 
   // ---- 0.1 SEQUENTIAL / ADMIN LOCK GUARD ----
   if (currentLesson?.isLocked) {

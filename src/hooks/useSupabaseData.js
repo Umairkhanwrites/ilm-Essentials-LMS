@@ -101,7 +101,7 @@ export function normalizeSupabaseCourse(c) {
             maxAttempts: quizRow?.max_attempts ? Number(quizRow.max_attempts) : null,
             timeLimitMinutes: quizRow?.time_limit_minutes ? Number(quizRow.time_limit_minutes) : null,
             examDate: quizRow?.exam_date || null,
-            isOptional: Boolean(quizRow?.is_optional),
+            isOptional: Boolean(les.is_optional) || Boolean(quizRow?.is_optional),
             quizQuestions,
             assignmentId: assignmentRow?.id || null,
             assignmentDueDate: assignmentRow?.due_date ? String(assignmentRow.due_date).slice(0, 10) : '',
@@ -5613,6 +5613,7 @@ export async function saveQuickLessonSupabase({
           bunny_library_id: parsedBunny.libraryId,
           bunny_video_guid: parsedBunny.videoGuid,
           reading_notes: (cleanNotes || '').trim() || null,
+          is_optional: Boolean(isOptional),
         },
         { onConflict: 'id' }
       )

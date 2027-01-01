@@ -1252,6 +1252,18 @@ export default function AdminLessonsAssignmentsManager({
                     className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm"
                   />
                 </div>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-ink-700 cursor-pointer select-none pt-1">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(formState.isOptional)}
+                    onChange={(e) => setFormState((s) => ({ ...s, isOptional: e.target.checked }))}
+                    className="w-4 h-4 rounded accent-primary-900 cursor-pointer"
+                  />
+                  <span>Optional / Skippable Video</span>
+                  <span className="text-[11px] font-normal text-ink-500">
+                    (Unchecked = students must watch 90% of the video to unlock the next lesson)
+                  </span>
+                </label>
               </div>
             )}
 

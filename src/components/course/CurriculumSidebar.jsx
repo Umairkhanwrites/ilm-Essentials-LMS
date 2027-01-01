@@ -190,37 +190,56 @@ function ModuleAccordion({
                         >
                           <Lock size={15} className="text-ink-300" />
                         </span>
-                      ) : (
-                        <span
-                          role="button"
-                          tabIndex={0}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleLessonCompletion?.(lesson.id);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
+                      ) : (() => {
+                        const isManualToggleDisabled =
+                          !isAdmin &&
+                          (lesson.type === 'assessment' || (lesson.type === 'video' && !lesson.isOptional));
+                        return (
+                          <span
+                            role={isManualToggleDisabled ? undefined : 'button'}
+                            tabIndex={isManualToggleDisabled ? undefined : 0}
+                            onClick={(e) => {
+                              if (isManualToggleDisabled) return;
                               e.stopPropagation();
                               onToggleLessonCompletion?.(lesson.id);
+                            }}
+                            onKeyDown={(e) => {
+                              if (isManualToggleDisabled) return;
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                onToggleLessonCompletion?.(lesson.id);
+                              }
+                            }}
+                            className={`p-1 -m-1 flex-shrink-0 focus:outline-none ${
+                              isManualToggleDisabled ? 'cursor-default' : 'hover:scale-115 transition-transform cursor-pointer'
+                            }`}
+                            title={
+                              isManualToggleDisabled
+                                ? lesson.completed
+                                  ? 'Completed'
+                                  : lesson.type === 'assessment'
+                                  ? 'Complete assessment to mark done'
+                                  : 'Watch 90% of video to complete'
+                                : lesson.completed
+                                ? 'Mark lesson as incomplete'
+                                : 'Mark lesson as completed'
                             }
-                          }}
-                          className="p-1 -m-1 hover:scale-115 transition-transform cursor-pointer focus:outline-none flex-shrink-0"
-                          title={lesson.completed ? 'Mark lesson as incomplete' : 'Mark lesson as completed'}
-                        >
-                          {lesson.completed ? (
-                            <CheckCircle2
-                              size={18}
-                              className="text-primary-600 transition-colors"
-                            />
-                          ) : (
-                            <Circle
-                              size={18}
-                              className="text-ink-300 hover:text-primary-600 transition-colors"
-                            />
-                          )}
-                        </span>
-                      )}
+                          >
+                            {lesson.completed ? (
+                              <CheckCircle2
+                                size={18}
+                                className="text-primary-600 transition-colors"
+                              />
+                            ) : (
+                              <Circle
+                                size={18}
+                                className="text-ink-300 hover:text-primary-600 transition-colors"
+                              />
+                            )}
+                          </span>
+                        );
+                      })()}
                     </button>
                   </li>
                 );

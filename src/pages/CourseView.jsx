@@ -202,8 +202,7 @@ export default function CourseView() {
           type: accessResult.isOverrideLocked ? 'locked' : accessResult.isFeeLocked ? 'fee_locked' : 'prereq_locked',
           reason: lockedReason,
         };
-        canUnlock =
-          Boolean(les.completed) || Boolean(les.type === 'assessment' && les.isOptional);
+        canUnlock = Boolean(les.completed) || Boolean(les.isOptional);
       } else {
         unlocked.add(les.id);
         if (accessResult.overrideInfo) {
@@ -222,8 +221,7 @@ export default function CourseView() {
             expiryDateFormatted,
           };
         }
-        canUnlock =
-          Boolean(les.completed) || Boolean(les.type === 'assessment' && les.isOptional);
+        canUnlock = Boolean(les.completed) || Boolean(les.isOptional);
       }
     }
 
@@ -244,6 +242,7 @@ export default function CourseView() {
   const [currentLesson, setCurrentLesson] = useState(defaultLesson);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
+  const [videoWatchPct, setVideoWatchPct] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
 
   const [searchParams] = useSearchParams();
@@ -691,8 +690,11 @@ export default function CourseView() {
                 const isNonVideoLesson = ['assignment', 'assessment', 'reading'].includes(
                   activeLessonForPlayer?.type
                 );
+                const isVideoLesson = !isNonVideoLesson;
                 const isAssessmentLesson = currentLesson?.type === 'assessment';
-                const isOptionalQuiz = Boolean(isAssessmentLesson && currentLesson?.isOptional);
+                const isOptionalLesson = Boolean(currentLesson?.isOptional);
+                const isAdminViewer = user?.role === 'admin';
+                const requireVideoWatch = Boolean(isVideoLesson && !isOptionalLesson && !isAdminViewer);
 
                 const lessonInfoPill = (
                   <div className="bg-white rounded-xl border border-sand-200 p-3.5 sm:p-4 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
@@ -701,7 +703,7 @@ export default function CourseView() {
                         <span className="text-[10px] font-bold uppercase tracking-wider text-primary-900 bg-sand-100 px-2 py-0.5 rounded border border-sand-200">
                           Lesson {currentLessonIndex >= 0 ? currentLessonIndex + 1 : 1} of {allLessons.length}
                         </span>
-                        {isOptionalQuiz && (
+                        {isOptionalLesson && (
                           <span className="text-[10px] font-bold uppercase tracking-wider text-amber-900 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
                             Optional · Skippable
                           </span>
@@ -732,8 +734,23 @@ export default function CourseView() {
                         </button>
                       )}
 
-                      {/* Mark as Completed Button (hidden for quizzes/exams — passing auto-completes them) */}
-                      {!isAssessmentLesson && (
+                      {/* Required Video: live 90% watch progress pill instead of manual Mark as Completed */}
+                      {requireVideoWatch && !currentLesson?.completed && (
+                        <div className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-sand-100 border border-sand-200 text-xs font-semibold text-ink-700">
+                          <div className="w-16 h-1.5 rounded-full bg-sand-300 overflow-hidden">
+                            <div
+                              className="h-full bg-primary-700 transition-all duration-300"
+                              style={{ width: `${Math.min(100, Math.round((videoWatchPct / 90) * 100))}%` }}
+                            />
+                          </div>
+                          <span>
+                            Watched {videoWatchPct}% <span className="text-ink-400 font-normal">· 90% to unlock next</span>
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Mark as Completed Button (hidden on quizzes/exams and on required videos for students) */}
+                      {!isAssessmentLesson && !requireVideoWatch && (
                         <button
                           onClick={() => handleToggleLessonCompletion(currentLesson?.id)}
                           className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer shadow-xs ${
@@ -747,7 +764,7 @@ export default function CourseView() {
                         </button>
                       )}
 
-                      {/* Next / Skip Lesson Button — visible once unlocked (or immediately for Optional quizzes) */}
+                      {/* Next / Skip Lesson Button — visible once unlocked (or immediately for Optional lessons) */}
                       {nextLessonInSequence && isNextLessonUnlocked && (
                         <button
                           type="button"
@@ -755,7 +772,7 @@ export default function CourseView() {
                           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#0B3324] hover:bg-[#072419] text-white cursor-pointer transition-all shadow-xs"
                           title={`Next: ${nextLessonInSequence.title}`}
                         >
-                          <span>{isOptionalQuiz && !currentLesson?.completed ? 'Skip to Next' : 'Next Lesson'}</span>
+                          <span>{isOptionalLesson && !currentLesson?.completed ? 'Skip to Next' : 'Next Lesson'}</span>
                           <ArrowRight size={13} />
                         </button>
                       )}
@@ -793,6 +810,12 @@ export default function CourseView() {
                         isLive={false}
                         onGoToUnlockedLesson={() => setCurrentLesson(defaultLesson)}
                         onAssignmentSubmitted={(lessonId) => {
+                          if (lessonId && !currentLesson?.completed) {
+                            handleToggleLessonCompletion(lessonId);
+                          }
+                        }}
+                        onVideoWatchProgress={(pct) => setVideoWatchPct(pct)}
+                        onVideoWatchComplete={(lessonId) => {
                           if (lessonId && !currentLesson?.completed) {
                             handleToggleLessonCompletion(lessonId);
                           }
