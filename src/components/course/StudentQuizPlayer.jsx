@@ -430,9 +430,9 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
   const isUrgentTime = secondsLeft !== null && secondsLeft <= 120;
 
   return (
-    <div className="bg-white rounded-2xl border border-sand-200 shadow-card overflow-hidden">
-      {/* Top Assessment Header */}
-      <div className="bg-gradient-to-r from-primary-950 via-primary-900 to-primary-800 px-4 py-4 sm:px-6 sm:py-5 text-white">
+    <div className="bg-white rounded-2xl border border-sand-200 shadow-card">
+      {/* Sticky Top Assessment Header (keeps timer & progress visible while scrolling long quizzes) */}
+      <div className="sticky top-0 z-20 rounded-t-2xl bg-gradient-to-r from-primary-950 via-primary-900 to-primary-800 px-4 py-3.5 sm:px-6 sm:py-4 text-white shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
@@ -446,6 +446,16 @@ export default function StudentQuizPlayer({ currentLesson, courseId, user }) {
                 <FileCheck size={12} />
                 <span>{ASSESSMENT_LABELS[assessmentType] || 'Graded Quiz'}</span>
               </span>
+              {currentLesson?.isOptional && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/40 text-[11px] font-semibold text-amber-100">
+                  Optional
+                </span>
+              )}
+              {!showReviewMode && !needsStartGate && questions.length > 0 && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/15 border border-white/20 text-[11px] font-semibold text-white">
+                  {answeredCount} / {questions.length} answered
+                </span>
+              )}
               {timeLimitMinutes && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[11px] font-semibold text-primary-100">
                   <Clock size={11} />

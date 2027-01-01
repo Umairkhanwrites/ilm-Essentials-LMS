@@ -113,6 +113,7 @@ export default function FacultyDashboard() {
   const [quizMaxAttempts, setQuizMaxAttempts] = useState(''); // '' = unlimited, or '1', '2', '3'...
   const [quizTimeLimit, setQuizTimeLimit] = useState(''); // '' = untimed, or minutes
   const [quizExamDate, setQuizExamDate] = useState('');
+  const [quizIsOptional, setQuizIsOptional] = useState(false);
   const [quizModuleId, setQuizModuleId] = useState('');
   const [quizAfterLessonId, setQuizAfterLessonId] = useState('__END__'); // '__START__' | '__END__' | lesson UUID
   const [quizPassingScore, setQuizPassingScore] = useState(70);
@@ -189,6 +190,7 @@ export default function FacultyDashboard() {
                 max_attempts,
                 time_limit_minutes,
                 exam_date,
+                is_optional,
                 questions:quiz_questions(
                   id,
                   quiz_id,
@@ -551,6 +553,7 @@ export default function FacultyDashboard() {
     setQuizMaxAttempts('');
     setQuizTimeLimit('');
     setQuizExamDate('');
+    setQuizIsOptional(false);
     setQuizModuleId(selectedCourse?.modules?.[0]?.id || '');
     setQuizAfterLessonId('__END__');
     setQuizPassingScore(70);
@@ -574,6 +577,7 @@ export default function FacultyDashboard() {
     setQuizMaxAttempts(quiz.max_attempts ? String(quiz.max_attempts) : '');
     setQuizTimeLimit(quiz.time_limit_minutes ? String(quiz.time_limit_minutes) : '');
     setQuizExamDate(quiz.exam_date ? String(quiz.exam_date).slice(0, 10) : '');
+    setQuizIsOptional(Boolean(quiz.is_optional));
     setQuizModuleId(les?.module_id || selectedCourse?.modules?.[0]?.id || '');
     setQuizAfterLessonId(prevLessonId);
     setQuizPassingScore(quiz.passing_score_percentage || 70);
@@ -674,6 +678,7 @@ export default function FacultyDashboard() {
               quizAssessmentType === 'midterm' || quizAssessmentType === 'final'
                 ? quizExamDate || null
                 : null,
+            is_optional: Boolean(quizIsOptional),
           })
           .eq('id', quizId);
         if (updErr) throw updErr;
@@ -704,6 +709,7 @@ export default function FacultyDashboard() {
               quizAssessmentType === 'midterm' || quizAssessmentType === 'final'
                 ? quizExamDate || null
                 : null,
+            is_optional: Boolean(quizIsOptional),
           })
           .select()
           .single();
@@ -1438,7 +1444,20 @@ export default function FacultyDashboard() {
                             className="w-full px-3 py-2 text-xs border border-sand-300 rounded-xl bg-white"
                           />
                         </div>
-                        {(quizAssessmentType === 'midterm' || quizAssessmentType === 'final') && (
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-ink-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={quizIsOptional}
+                          onChange={(e) => setQuizIsOptional(e.target.checked)}
+                          className="w-4 h-4 rounded accent-primary-900 cursor-pointer"
+                        />
+                        <span>Optional / Skippable</span>
+                        <span className="text-[11px] font-normal text-ink-500">
+                          (Students can skip this quiz and still access the next lesson)
+                        </span>
+                      </label>
+
+                      {(quizAssessmentType === 'midterm' || quizAssessmentType === 'final') && (
                           <div>
                             <label className="block text-xs font-semibold text-ink-700 mb-1">Exam Date (Optional)</label>
                             <input
@@ -1450,6 +1469,19 @@ export default function FacultyDashboard() {
                           </div>
                         )}
                       </div>
+
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-ink-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={quizIsOptional}
+                          onChange={(e) => setQuizIsOptional(e.target.checked)}
+                          className="w-4 h-4 rounded accent-primary-900 cursor-pointer"
+                        />
+                        <span>Optional / Skippable</span>
+                        <span className="text-[11px] font-normal text-ink-500">
+                          (Students can skip this quiz and still access the next lesson)
+                        </span>
+                      </label>
 
                       {(quizAssessmentType === 'midterm' || quizAssessmentType === 'final') && (
                         <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">

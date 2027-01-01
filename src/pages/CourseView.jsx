@@ -202,7 +202,8 @@ export default function CourseView() {
           type: accessResult.isOverrideLocked ? 'locked' : accessResult.isFeeLocked ? 'fee_locked' : 'prereq_locked',
           reason: lockedReason,
         };
-        canUnlock = Boolean(les.completed);
+        canUnlock =
+          Boolean(les.completed) || Boolean(les.type === 'assessment' && les.isOptional);
       } else {
         unlocked.add(les.id);
         if (accessResult.overrideInfo) {
@@ -221,7 +222,8 @@ export default function CourseView() {
             expiryDateFormatted,
           };
         }
-        canUnlock = Boolean(les.completed);
+        canUnlock =
+          Boolean(les.completed) || Boolean(les.type === 'assessment' && les.isOptional);
       }
     }
 
@@ -685,94 +687,124 @@ export default function CourseView() {
                 </button>
               </div>
 
-              {/* Media Player */}
-              <div className={clsx(
-                'rounded-xl sm:rounded-2xl overflow-hidden shadow-elevated',
-                ['assignment', 'assessment', 'reading'].includes(activeLessonForPlayer?.type)
-                  ? 'bg-white'
-                  : 'bg-black'
-              )}>
-                <MediaPlayer
-                  currentLesson={activeLessonForPlayer}
-                  courseId={course.id}
-                  courseCategory={course.category}
-                  isLive={false}
-                  onGoToUnlockedLesson={() => setCurrentLesson(defaultLesson)}
-                  onAssignmentSubmitted={(lessonId) => {
-                    if (lessonId && !currentLesson?.completed) {
-                      handleToggleLessonCompletion(lessonId);
-                    }
-                  }}
-                />
-              </div>
+              {(() => {
+                const isNonVideoLesson = ['assignment', 'assessment', 'reading'].includes(
+                  activeLessonForPlayer?.type
+                );
+                const isAssessmentLesson = currentLesson?.type === 'assessment';
+                const isOptionalQuiz = Boolean(isAssessmentLesson && currentLesson?.isOptional);
 
-              {/* Lesson Info Pill */}
-              <div className="bg-white rounded-xl border border-sand-200 p-3.5 sm:p-4 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-primary-900 bg-sand-100 px-2 py-0.5 rounded border border-sand-200">
-                      Lesson {currentLessonIndex >= 0 ? currentLessonIndex + 1 : 1} of {allLessons.length}
-                    </span>
-                    {currentLesson?.completed && (
-                      <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300 inline-flex items-center gap-1">
-                        <CheckCircle size={11} className="text-emerald-700" />
-                        Completed
-                      </span>
-                    )}
+                const lessonInfoPill = (
+                  <div className="bg-white rounded-xl border border-sand-200 p-3.5 sm:p-4 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center flex-wrap gap-2 mb-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-primary-900 bg-sand-100 px-2 py-0.5 rounded border border-sand-200">
+                          Lesson {currentLessonIndex >= 0 ? currentLessonIndex + 1 : 1} of {allLessons.length}
+                        </span>
+                        {isOptionalQuiz && (
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-amber-900 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                            Optional · Skippable
+                          </span>
+                        )}
+                        {currentLesson?.completed && (
+                          <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300 inline-flex items-center gap-1">
+                            <CheckCircle size={11} className="text-emerald-700" />
+                            Completed
+                          </span>
+                        )}
+                      </div>
+                      <h2 className="text-base sm:text-lg font-heading font-semibold text-ink-900 leading-snug">
+                        {currentLesson?.title}
+                      </h2>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-between md:justify-end pt-2 md:pt-0 border-t md:border-t-0 border-sand-100">
+                      {/* Previous Lesson Button */}
+                      {prevLessonInSequence && (
+                        <button
+                          type="button"
+                          onClick={() => handleLessonSelect(prevLessonInSequence.id)}
+                          className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-semibold bg-sand-100 hover:bg-sand-200 text-ink-700 transition-colors cursor-pointer border border-sand-200"
+                          title={`Back to: ${prevLessonInSequence.title}`}
+                        >
+                          <ChevronLeft size={14} />
+                          <span className="hidden sm:inline">Previous</span>
+                        </button>
+                      )}
+
+                      {/* Mark as Completed Button (hidden for quizzes/exams — passing auto-completes them) */}
+                      {!isAssessmentLesson && (
+                        <button
+                          onClick={() => handleToggleLessonCompletion(currentLesson?.id)}
+                          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer shadow-xs ${
+                            currentLesson?.completed
+                              ? 'bg-primary-600 text-white hover:bg-primary-700 ring-2 ring-primary-500/20'
+                              : 'bg-sand-100 hover:bg-primary-50 text-ink-700 hover:text-primary-800 border border-sand-300'
+                          }`}
+                        >
+                          <CheckCircle className={`w-4 h-4 ${currentLesson?.completed ? 'text-gold-300' : 'text-primary-600'}`} />
+                          {currentLesson?.completed ? 'Completed' : 'Mark as Completed'}
+                        </button>
+                      )}
+
+                      {/* Next / Skip Lesson Button — visible once unlocked (or immediately for Optional quizzes) */}
+                      {nextLessonInSequence && isNextLessonUnlocked && (
+                        <button
+                          type="button"
+                          onClick={() => handleLessonSelect(nextLessonInSequence.id)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#0B3324] hover:bg-[#072419] text-white cursor-pointer transition-all shadow-xs"
+                          title={`Next: ${nextLessonInSequence.title}`}
+                        >
+                          <span>{isOptionalQuiz && !currentLesson?.completed ? 'Skip to Next' : 'Next Lesson'}</span>
+                          <ArrowRight size={13} />
+                        </button>
+                      )}
+
+                      {/* Final Lesson Completed Badge */}
+                      {!nextLessonInSequence && currentLesson?.completed && (
+                        <span className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">
+                          <span>🎉 Course Complete</span>
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <h2 className="text-base sm:text-lg font-heading font-semibold text-ink-900 leading-snug">
-                    {currentLesson?.title}
-                  </h2>
-                </div>
+                );
 
-                <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-between md:justify-end pt-2 md:pt-0 border-t md:border-t-0 border-sand-100">
-                  {/* Previous Lesson Button */}
-                  {prevLessonInSequence && (
-                    <button
-                      type="button"
-                      onClick={() => handleLessonSelect(prevLessonInSequence.id)}
-                      className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-semibold bg-sand-100 hover:bg-sand-200 text-ink-700 transition-colors cursor-pointer border border-sand-200"
-                      title={`Back to: ${prevLessonInSequence.title}`}
+                return (
+                  <>
+                    {/* For Quizzes, Exams, Assignments & Readings: place Lesson Header Bar ABOVE the content */}
+                    {isNonVideoLesson && lessonInfoPill}
+
+                    {/* Media Player */}
+                    <div
+                      className={clsx(
+                        'rounded-xl sm:rounded-2xl shadow-elevated',
+                        activeLessonForPlayer?.type === 'assessment'
+                          ? 'bg-white'
+                          : isNonVideoLesson
+                          ? 'overflow-hidden bg-white'
+                          : 'overflow-hidden bg-black'
+                      )}
                     >
-                      <ChevronLeft size={14} />
-                      <span className="hidden sm:inline">Previous</span>
-                    </button>
-                  )}
+                      <MediaPlayer
+                        currentLesson={activeLessonForPlayer}
+                        courseId={course.id}
+                        courseCategory={course.category}
+                        isLive={false}
+                        onGoToUnlockedLesson={() => setCurrentLesson(defaultLesson)}
+                        onAssignmentSubmitted={(lessonId) => {
+                          if (lessonId && !currentLesson?.completed) {
+                            handleToggleLessonCompletion(lessonId);
+                          }
+                        }}
+                      />
+                    </div>
 
-                  {/* Mark as Completed Button */}
-                  <button
-                    onClick={() => handleToggleLessonCompletion(currentLesson?.id)}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer shadow-xs ${
-                      currentLesson?.completed
-                        ? 'bg-primary-600 text-white hover:bg-primary-700 ring-2 ring-primary-500/20'
-                        : 'bg-sand-100 hover:bg-primary-50 text-ink-700 hover:text-primary-800 border border-sand-300'
-                    }`}
-                  >
-                    <CheckCircle className={`w-4 h-4 ${currentLesson?.completed ? 'text-gold-300' : 'text-primary-600'}`} />
-                    {currentLesson?.completed ? 'Completed' : 'Mark as Completed'}
-                  </button>
-
-                  {/* Next Lesson Button — only visible once unlocked! */}
-                  {nextLessonInSequence && isNextLessonUnlocked && (
-                    <button
-                      type="button"
-                      onClick={() => handleLessonSelect(nextLessonInSequence.id)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#0B3324] hover:bg-[#072419] text-white cursor-pointer transition-all shadow-xs"
-                      title={`Next: ${nextLessonInSequence.title}`}
-                    >
-                      <span>Next Lesson</span>
-                      <ArrowRight size={13} />
-                    </button>
-                  )}
-
-                  {/* Final Lesson Completed Badge */}
-                  {!nextLessonInSequence && currentLesson?.completed && (
-                    <span className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">
-                      <span>🎉 Course Complete</span>
-                    </span>
-                  )}
-                </div>
-              </div>
+                    {/* For Video Lectures: keep Lesson Header Bar BELOW the video player */}
+                    {!isNonVideoLesson && lessonInfoPill}
+                  </>
+                );
+              })()}
 
               {/* Lesson-Specific Downloadable Handouts & Reading Material (only for active lesson) */}
               {currentLessonResources.length > 0 && (

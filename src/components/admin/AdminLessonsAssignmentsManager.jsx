@@ -151,6 +151,7 @@ export default function AdminLessonsAssignmentsManager({
     maxAttempts: '',
     timeLimitMinutes: '',
     examDate: '',
+    isOptional: false,
     quizQuestions: [],
     handouts: [],
   });
@@ -221,6 +222,7 @@ export default function AdminLessonsAssignmentsManager({
             maxAttempts: les.maxAttempts || null,
             timeLimitMinutes: les.timeLimitMinutes || null,
             examDate: les.examDate || null,
+            isOptional: Boolean(les.isOptional),
             assignmentId: linkedAsg?.id || les.assignmentId || null,
             assignmentInstructions: linkedAsg?.instructions ?? les.assignmentInstructions ?? '',
             assignmentDueDate: linkedAsg?.due_date || les.assignmentDueDate || null,
@@ -391,6 +393,7 @@ export default function AdminLessonsAssignmentsManager({
       maxAttempts: '',
       timeLimitMinutes: '',
       examDate: '',
+      isOptional: false,
       quizQuestions: [],
       handouts: [],
     });
@@ -432,6 +435,7 @@ export default function AdminLessonsAssignmentsManager({
       maxAttempts: item.maxAttempts ? String(item.maxAttempts) : '',
       timeLimitMinutes: item.timeLimitMinutes ? String(item.timeLimitMinutes) : '',
       examDate: item.examDate ? String(item.examDate).slice(0, 10) : '',
+      isOptional: Boolean(item.isOptional),
       quizQuestions: Array.isArray(item.quizQuestions) ? item.quizQuestions : [],
       handouts: Array.isArray(item.resources) ? item.resources : [],
     });
@@ -648,6 +652,7 @@ export default function AdminLessonsAssignmentsManager({
           formState.assessmentType === 'midterm' || formState.assessmentType === 'final'
             ? formState.examDate || null
             : null,
+        isOptional: Boolean(formState.isOptional),
         handouts: formState.handouts || [],
         adminName,
       });
@@ -1527,7 +1532,19 @@ export default function AdminLessonsAssignmentsManager({
                   )}
                 </div>
 
-                <div className="flex justify-end">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-ink-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(formState.isOptional)}
+                      onChange={(e) => setFormState((s) => ({ ...s, isOptional: e.target.checked }))}
+                      className="w-4 h-4 rounded accent-primary-900 cursor-pointer"
+                    />
+                    <span>Optional / Skippable</span>
+                    <span className="text-[11px] font-normal text-ink-500">
+                      (Students can skip this assessment and still access the next lesson)
+                    </span>
+                  </label>
                   <button
                     type="button"
                     onClick={handleAddQuizQ}
