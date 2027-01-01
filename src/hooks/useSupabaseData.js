@@ -184,6 +184,8 @@ export function normalizeSupabaseCourse(c) {
     trackAttendance: c.track_attendance !== false,
     enable_live_meet: c.enable_live_meet !== false,
     enableLiveMeet: c.enable_live_meet !== false,
+    meet_visibility: c.meet_visibility === 'all_students' ? 'all_students' : 'online_only',
+    meetVisibility: c.meet_visibility === 'all_students' ? 'all_students' : 'online_only',
     learningObjectives: Array.isArray(c.learning_objectives) ? c.learning_objectives : [],
     learningOutcomes: Array.isArray(c.learning_objectives) ? c.learning_objectives : [],
     courseResources: Array.isArray(c.courseResources)
@@ -503,7 +505,7 @@ export function useSupabaseSchedule(includeCancelled = false) {
         .from('schedule_slots')
         .select(`
           *,
-          course:courses(id, title, format, pathway_id, enable_live_meet),
+          course:courses(id, title, format, pathway_id, enable_live_meet, meet_visibility),
           instructor:instructors(id, name, avatar_url)
         `)
         .order('start_time', { ascending: true });
@@ -3541,6 +3543,10 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
     }
 
     const enableLiveMeet = courseData.enableLiveMeet !== false && courseData.enable_live_meet !== false;
+    const meetVisibility =
+      courseData.meetVisibility === 'all_students' || courseData.meet_visibility === 'all_students'
+        ? 'all_students'
+        : 'online_only';
 
     const coursePayload = {
       id: cleanId,
@@ -3560,6 +3566,7 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
       duration: (courseData.duration || '').trim() || null,
       schedule_notes: (courseData.schedule || courseData.scheduleNotes || courseData.schedule_notes || '').trim() || null,
       enable_live_meet: enableLiveMeet,
+      meet_visibility: meetVisibility,
       meeting_link: enableLiveMeet ? (courseData.meetingLink || courseData.meeting_link || '').trim() || null : null,
       meeting_platform: enableLiveMeet ? (courseData.meetingPlatform || courseData.meeting_platform || '').trim() || null : null,
       meeting_passcode: enableLiveMeet ? (courseData.meetingPasscode || courseData.meeting_passcode || '').trim() || null : null,

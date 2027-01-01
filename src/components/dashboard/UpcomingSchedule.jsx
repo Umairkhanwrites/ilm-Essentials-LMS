@@ -129,24 +129,50 @@ export default function UpcomingSchedule() {
 
   const sessions = useMemo(() => {
     try {
-      const enrolledIds = new Set(enrolledCourses.map((c) => c.id));
+      const enrolledByCourseId = new Map(enrolledCourses.map((c) => [c.id, c]));
       const normalizedSlots = (sbSchedule || [])
         .filter((s) => s.status !== 'cancelled')
-        .filter((s) => enrolledIds.size === 0 || enrolledIds.has(s.course_id))
-        .map((s) => ({
-          id: s.id,
-          courseId: s.course_id,
-          courseTitle: s.course?.title || 'Scheduled Class',
-          instructorName: s.instructor?.name || 'Faculty Scholar',
-          dayOfWeek: s.day_of_week,
-          startTime: (s.start_time || '').slice(0, 5),
-          endTime: (s.end_time || '').slice(0, 5),
-          modality: s.modality || 'online_meet',
-          meetLink: s.meet_link || '',
-          campusRoom: s.campus_room || '',
-          topic: s.topic || '',
-          status: s.status || 'active',
-        }));
+        .filter((s) => enrolledByCourseId.size === 0 || enrolledByCourseId.has(s.course_id))
+        .filter((s) => {
+          const enrolledCourse = enrolledByCourseId.get(s.course_id);
+          if (!enrolledCourse) return true;
+          const groupMode = enrolledCourse.enrollmentDeliveryMode;
+          const slotModality = (s.modality || 'hybrid').toLowerCase();
+          if (slotModality === 'hybrid' || !groupMode) return true;
+          if (groupMode === 'onsite') return slotModality.includes('onsite');
+          return slotModality.includes('online');
+        })
+        .map((s) => {
+          const enrolledCourse = enrolledByCourseId.get(s.course_id);
+          const groupMode = enrolledCourse?.enrollmentDeliveryMode || null;
+          const isLiveMeetEnabled =
+            s.course?.enable_live_meet !== false && enrolledCourse?.enableLiveMeet !== false;
+          const meetVisibility =
+            s.course?.meet_visibility || enrolledCourse?.meetVisibility || 'online_only';
+          const canSeeMeet =
+            isLiveMeetEnabled && (meetVisibility === 'all_students' || groupMode !== 'onsite');
+
+          return {
+            id: s.id,
+            courseId: s.course_id,
+            courseTitle: s.course?.title || 'Scheduled Class',
+            instructorName: s.instructor?.name || 'Faculty Scholar',
+            dayOfWeek: s.day_of_week,
+            startTime: (s.start_time || '').slice(0, 5),
+            endTime: (s.end_time || '').slice(0, 5),
+            modality:
+              groupMode === 'onsite'
+                ? 'onsite_campus'
+                : groupMode === 'online'
+                ? 'online_meet'
+                : (s.modality || 'online_meet'),
+            canSeeMeet,
+            meetLink: canSeeMeet ? (s.meet_link || '') : '',
+            campusRoom: s.campus_room || '',
+            topic: s.topic || '',
+            status: s.status || 'active',
+          };
+        });
 
       const now = getCurrentTime();
 
@@ -198,9 +224,10 @@ export default function UpcomingSchedule() {
           dayLabel,
           time: formattedTime,
           isOnline,
+          canSeeMeet: slot.canSeeMeet,
           isLiveNow,
           instructor: slot.instructorName,
-          meetingLink: slot.meetLink || null,
+          meetingLink: slot.canSeeMeet ? (slot.meetLink || null) : null,
           venue: slot.campusRoom || 'DHA Lahore Campus',
           isToday,
           startTime: slot.startTime,
@@ -273,7 +300,7 @@ export default function UpcomingSchedule() {
 
         {/* Right: Actions & Expand Toggle */}
         <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
-          {primarySession.isOnline && primarySession.meetingLink && (hasLiveToday || primaryIsLiveNow) && (
+          {primarySession.canSeeMeet && primarySession.meetingLink && (hasLiveToday || primaryIsLiveNow) && (
             <a
               href={/^https?:\/\//i.test(primarySession.meetingLink) ? primarySession.meetingLink : `https://${primarySession.meetingLink}`}
               target="_blank"
@@ -377,7 +404,7 @@ export default function UpcomingSchedule() {
                       {session.dayLabel} • {session.time}
                     </span>
 
-                    {session.isOnline && session.meetingLink && session.isLiveNow && (
+                    {session.canSeeMeet && session.meetingLink && session.isLiveNow && (
                       <a
                         href={/^https?:\/\//i.test(session.meetingLink) ? session.meetingLink : `https://${session.meetingLink}`}
                         target="_blank"

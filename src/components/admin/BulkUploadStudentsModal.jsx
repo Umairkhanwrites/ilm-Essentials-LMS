@@ -1383,40 +1383,81 @@ export default function BulkUploadStudentsModal({
                     </div>
                     )}
 
-                    <div>
-                      <label className="text-[11px] font-bold text-ink-700 flex items-center gap-1 mb-1.5">
-                        <Users size={12} className="text-primary-700" />
-                        Default Student Group (used if a row&apos;s <code className="px-1 bg-sand-200/70 rounded">delivery_mode</code> cell is blank)
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={isImporting}
-                          onClick={() => setDefaultDeliveryMode('online')}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer ${
-                            defaultDeliveryMode === 'online'
-                              ? 'bg-sky-50 border-sky-400 text-sky-900'
-                              : 'bg-white border-sand-200 text-ink-600'
-                          }`}
-                        >
-                          <Video size={13} />
-                          Online Group
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isImporting}
-                          onClick={() => setDefaultDeliveryMode('onsite')}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer ${
-                            defaultDeliveryMode === 'onsite'
-                              ? 'bg-amber-50 border-amber-400 text-amber-900'
-                              : 'bg-white border-sand-200 text-ink-600'
-                          }`}
-                        >
-                          <MapPin size={13} />
-                          On-site Group
-                        </button>
-                      </div>
-                    </div>
+                    {(() => {
+                      const onlineCount = actionableRows.filter(
+                        (r) => r.rawDeliveryMode && normalizeDeliveryModeValue(r.rawDeliveryMode, '') === 'online'
+                      ).length;
+                      const onsiteCount = actionableRows.filter(
+                        (r) => r.rawDeliveryMode && normalizeDeliveryModeValue(r.rawDeliveryMode, '') === 'onsite'
+                      ).length;
+                      const blankCount = actionableRows.filter((r) => !r.rawDeliveryMode).length;
+
+                      return (
+                        <div className="space-y-2">
+                          {(onlineCount > 0 || onsiteCount > 0) && (
+                            <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-xl bg-emerald-50/70 border border-emerald-200/80 text-[11px] text-emerald-950">
+                              <span className="font-bold">Detected from CSV:</span>
+                              {onlineCount > 0 && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-100 text-sky-900 font-semibold">
+                                  <Video size={11} /> {onlineCount} Online
+                                </span>
+                              )}
+                              {onsiteCount > 0 && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 font-semibold">
+                                  <MapPin size={11} /> {onsiteCount} On-site
+                                </span>
+                              )}
+                              {blankCount === 0 ? (
+                                <span className="text-emerald-800 font-medium">
+                                  — using each student&apos;s mode from the CSV (no fallback needed)
+                                </span>
+                              ) : (
+                                <span className="text-amber-900 font-semibold">
+                                  · {blankCount} blank row{blankCount !== 1 ? 's' : ''}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {blankCount > 0 && (
+                            <div>
+                              <label className="text-[11px] font-bold text-ink-700 flex items-center gap-1 mb-1.5">
+                                <Users size={12} className="text-primary-700" />
+                                Default Student Group for {blankCount === actionableRows.length ? 'uploaded students' : `the ${blankCount} blank row${blankCount !== 1 ? 's' : ''}`} (does not override CSV values)
+                              </label>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isImporting}
+                                  onClick={() => setDefaultDeliveryMode('online')}
+                                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer ${
+                                    defaultDeliveryMode === 'online'
+                                      ? 'bg-sky-50 border-sky-400 text-sky-900'
+                                      : 'bg-white border-sand-200 text-ink-600'
+                                  }`}
+                                >
+                                  <Video size={13} />
+                                  Online Group
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isImporting}
+                                  onClick={() => setDefaultDeliveryMode('onsite')}
+                                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer ${
+                                    defaultDeliveryMode === 'onsite'
+                                      ? 'bg-amber-50 border-amber-400 text-amber-900'
+                                      : 'bg-white border-sand-200 text-ink-600'
+                                  }`}
+                                >
+                                  <MapPin size={13} />
+                                  On-site Group
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
               </div>

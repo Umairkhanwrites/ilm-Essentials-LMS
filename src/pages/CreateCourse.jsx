@@ -394,6 +394,7 @@ export default function CreateCourse() {
     status: 'Active',
     trackAttendance: true,
     enableLiveMeet: true,
+    meetVisibility: 'online_only',
     learningObjectives: [],
     resources: [],
     modules: [],
@@ -576,6 +577,10 @@ export default function CreateCourse() {
         status: existing.status || 'Active',
         trackAttendance: existing.trackAttendance !== false && existing.track_attendance !== false,
         enableLiveMeet: existing.enableLiveMeet !== false && existing.enable_live_meet !== false,
+        meetVisibility:
+          existing.meetVisibility === 'all_students' || existing.meet_visibility === 'all_students'
+            ? 'all_students'
+            : 'online_only',
         learningObjectives:
           Array.isArray(existing.learningObjectives) && existing.learningObjectives.length > 0
             ? existing.learningObjectives
@@ -1317,6 +1322,7 @@ export default function CreateCourse() {
         status: statusOverride || formData.status,
         trackAttendance: formData.trackAttendance !== false,
         enableLiveMeet: formData.enableLiveMeet !== false,
+        meetVisibility: formData.meetVisibility === 'all_students' ? 'all_students' : 'online_only',
         startDate: formData.startDate,
         endDate: formData.endDate,
         duration: formData.duration,
@@ -2029,6 +2035,43 @@ export default function CreateCourse() {
 
                     {formData.enableLiveMeet !== false && (
                       <>
+                    <div className="p-3.5 rounded-xl bg-white/90 border border-emerald-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-bold text-ink-900">
+                          Who Can Access This Google Meet Link?
+                        </div>
+                        <p className="text-[11px] text-ink-500 mt-0.5">
+                          {formData.meetVisibility === 'all_students'
+                            ? 'Both Online and On-site enrolled students will see the Join Meet link.'
+                            : 'Only Online enrolled students will see Join Meet; On-site students see their campus venue only.'}
+                        </p>
+                      </div>
+                      <div className="inline-flex items-center gap-1.5 bg-sand-100 p-1 rounded-xl shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => updateFormField('meetVisibility', 'online_only')}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                            formData.meetVisibility !== 'all_students'
+                              ? 'bg-primary-900 text-white shadow-2xs'
+                              : 'text-ink-600 hover:text-ink-900'
+                          }`}
+                        >
+                          Online Students Only
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateFormField('meetVisibility', 'all_students')}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                            formData.meetVisibility === 'all_students'
+                              ? 'bg-primary-900 text-white shadow-2xs'
+                              : 'text-ink-600 hover:text-ink-900'
+                          }`}
+                        >
+                          All Students
+                        </button>
+                      </div>
+                    </div>
+
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                       <div className="sm:col-span-2">
                         <label className="block text-xs font-bold uppercase tracking-wider text-ink-700 mb-1.5">
@@ -3124,7 +3167,11 @@ export default function CreateCourse() {
                             : 'Live Online Classes (Google Meet)'}
                         </span>
                         <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${formData.enableLiveMeet !== false ? 'text-emerald-800 bg-emerald-100' : 'text-ink-600 bg-sand-200'}`}>
-                          {formData.enableLiveMeet !== false ? 'Enabled' : 'Disabled'}
+                          {formData.enableLiveMeet !== false
+                            ? formData.meetVisibility === 'all_students'
+                              ? 'Enabled · All Students'
+                              : 'Enabled · Online Only'
+                            : 'Disabled'}
                         </span>
                       </div>
                       <div className="text-primary-950 truncate text-xs font-semibold bg-white p-2 rounded-lg border border-sand-200">

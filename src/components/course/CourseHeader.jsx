@@ -49,7 +49,10 @@ export default function CourseHeader({ course, formatMeta, onBack }) {
   const FormatIcon = FORMAT_ICONS[course.classCategory] || FORMAT_ICONS[course.format] || GraduationCap;
 
   const isLiveMeetEnabled = course.enableLiveMeet !== false && course.enable_live_meet !== false;
-  const meetingUrl = isLiveMeetEnabled && (isOnline || isHybrid) ? (course.meetingLink || null) : null;
+  const meetVisibility = course.meetVisibility || course.meet_visibility || 'online_only';
+  const enrollmentMode = course.enrollmentDeliveryMode || null;
+  const canSeeMeet = isLiveMeetEnabled && (meetVisibility === 'all_students' || enrollmentMode !== 'onsite');
+  const meetingUrl = canSeeMeet && (isOnline || isHybrid) ? (course.meetingLink || null) : null;
   const campusVenue = course.campusLocation || course.venue || (isOnsite || isHybrid ? 'Ilm Essentials Campus, DHA Phase 6, Lahore' : null);
 
   const formatDate = (dateStr) => {

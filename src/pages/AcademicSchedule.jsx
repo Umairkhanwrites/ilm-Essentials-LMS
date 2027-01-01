@@ -72,6 +72,12 @@ export default function AcademicSchedule() {
       .map((s) => {
         const enrolledCourse = enrolledByCourseId.get(s.course_id);
         const groupMode = enrolledCourse?.enrollmentDeliveryMode || null;
+        const isLiveMeetEnabled =
+          s.course?.enable_live_meet !== false && enrolledCourse?.enableLiveMeet !== false;
+        const meetVisibility =
+          s.course?.meet_visibility || enrolledCourse?.meetVisibility || 'online_only';
+        const canSeeMeet =
+          isLiveMeetEnabled && (meetVisibility === 'all_students' || groupMode !== 'onsite');
         return {
           id: s.id,
           courseId: s.course_id,
@@ -86,7 +92,8 @@ export default function AcademicSchedule() {
               : groupMode === 'online'
               ? 'online_meet'
               : (s.modality || 'online_meet'),
-          meetLink: s.meet_link || '',
+          canSeeMeet,
+          meetLink: canSeeMeet ? (s.meet_link || '') : '',
           campusRoom: s.campus_room || '',
           topic: s.topic || '',
           status: s.status || 'active',
@@ -518,7 +525,7 @@ export default function AcademicSchedule() {
                                   </span>
                                 </td>
                                 <td className="py-2.5 px-3 text-right">
-                                  {isOnline && slot.meetLink ? (
+                                  {slot.canSeeMeet && slot.meetLink ? (
                                     <a
                                       href={/^https?:\/\//i.test(slot.meetLink) ? slot.meetLink : `https://${slot.meetLink}`}
                                       target="_blank"
@@ -657,7 +664,7 @@ export default function AcademicSchedule() {
                             </span>
                           </td>
                           <td className="py-4 px-4 sm:px-6 text-right whitespace-nowrap">
-                            {isOnline && slot.meetLink ? (
+                            {slot.canSeeMeet && slot.meetLink ? (
                               <a
                                 href={/^https?:\/\//i.test(slot.meetLink) ? slot.meetLink : `https://${slot.meetLink}`}
                                 target="_blank"
