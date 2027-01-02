@@ -65,6 +65,7 @@ function ModuleAccordion({
   lockedLessonReasons,
   onLockedLessonClick,
   isAdmin = false,
+  allowManualCompletion = false,
 }) {
   const isExpanded = expandedMap[module.id] ?? true;
   const completedCount = module.lessons.filter((l) => l.completed).length;
@@ -193,7 +194,9 @@ function ModuleAccordion({
                       ) : (() => {
                         const isManualToggleDisabled =
                           !isAdmin &&
-                          (lesson.type === 'assessment' || (lesson.type === 'video' && !lesson.isOptional));
+                          !allowManualCompletion &&
+                          !lesson.isOptional &&
+                          (lesson.type === 'assessment' || lesson.type === 'video');
                         return (
                           <span
                             role={isManualToggleDisabled ? undefined : 'button'}
@@ -272,6 +275,7 @@ export default function CurriculumSidebar({
   lockedLessonReasons,
   onLockedLessonClick,
   isAdmin = false,
+  allowManualCompletion = false,
 }) {
   /* Track which modules are expanded — all modules open by default */
   const [expandedMap, setExpandedMap] = useState(() => {
@@ -346,6 +350,7 @@ export default function CurriculumSidebar({
             lockedLessonReasons={lockedLessonReasons}
             onLockedLessonClick={onLockedLessonClick}
             isAdmin={isAdmin}
+            allowManualCompletion={allowManualCompletion}
           />
         ))}
       </div>

@@ -1282,17 +1282,31 @@ export default function AdminLessonsAssignmentsManager({
 
             {/* READING */}
             {formState.type === 'reading' && (
-              <div>
-                <label className="block text-xs font-semibold text-ink-800 mb-1">
-                  Reading Text / Study Guide
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-ink-800 mb-1">
+                    Reading Text / Study Guide
+                  </label>
+                  <textarea
+                    rows={12}
+                    value={formState.readingNotes}
+                    onChange={(e) => setFormState((s) => ({ ...s, readingNotes: e.target.value }))}
+                    placeholder="Write or paste the full reading text, commentary, or study guide..."
+                    className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm leading-relaxed"
+                  />
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-ink-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(formState.isOptional)}
+                    onChange={(e) => setFormState((s) => ({ ...s, isOptional: e.target.checked }))}
+                    className="w-4 h-4 rounded accent-primary-900 cursor-pointer"
+                  />
+                  <span>Optional / Skippable Reading</span>
+                  <span className="text-[11px] font-normal text-ink-500">
+                    (Students can skip this reading and still access the next lesson)
+                  </span>
                 </label>
-                <textarea
-                  rows={12}
-                  value={formState.readingNotes}
-                  onChange={(e) => setFormState((s) => ({ ...s, readingNotes: e.target.value }))}
-                  placeholder="Write or paste the full reading text, commentary, or study guide..."
-                  className="w-full rounded-xl border border-sand-300 px-3.5 py-2.5 text-sm leading-relaxed"
-                />
               </div>
             )}
 

@@ -394,6 +394,7 @@ export default function CreateCourse() {
     capacity: 150,
     status: 'Active',
     trackAttendance: true,
+    allowManualCompletion: false,
     enableLiveMeet: true,
     meetVisibility: 'online_only',
     learningObjectives: [],
@@ -577,6 +578,7 @@ export default function CreateCourse() {
         capacity: existing.capacity || (isFoundations ? 150 : 100),
         status: existing.status || 'Active',
         trackAttendance: existing.trackAttendance !== false && existing.track_attendance !== false,
+        allowManualCompletion: Boolean(existing.allowManualCompletion ?? existing.allow_manual_completion),
         enableLiveMeet: existing.enableLiveMeet !== false && existing.enable_live_meet !== false,
         meetVisibility:
           existing.meetVisibility === 'all_students' || existing.meet_visibility === 'all_students'
@@ -1322,6 +1324,7 @@ export default function CreateCourse() {
         capacity: Number(formData.capacity) || (isFoundations ? 150 : 100),
         status: statusOverride || formData.status,
         trackAttendance: formData.trackAttendance !== false,
+        allowManualCompletion: Boolean(formData.allowManualCompletion),
         enableLiveMeet: formData.enableLiveMeet !== false,
         meetVisibility: formData.meetVisibility === 'all_students' ? 'all_students' : 'online_only',
         startDate: formData.startDate,
@@ -2228,6 +2231,46 @@ export default function CreateCourse() {
                     <span
                       className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
                         formData.trackAttendance !== false ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* ALLOW MANUAL "MARK AS COMPLETED" TOGGLE */}
+                <div className="p-4 sm:p-5 rounded-2xl border border-sand-200 bg-sand-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-ink-900">
+                        Allow Manual &ldquo;Mark as Completed&rdquo; (Skippable Lessons)
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                          formData.allowManualCompletion
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-sand-200/80 text-ink-600 border-sand-300'
+                        }`}
+                      >
+                        {formData.allowManualCompletion ? 'Enabled' : 'Strict Mode'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-ink-600 leading-relaxed max-w-2xl">
+                      {formData.allowManualCompletion
+                        ? 'Students see a "Mark as Completed" button on Videos, Readings, and Quizzes so they can mark lessons done and move straight to the next lesson anytime.'
+                        : 'Strict Mode: Videos unlock automatically after watching 90% and Quizzes unlock upon passing (individual lessons can still be marked Optional / Skippable in Admin → Lessons).'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(formData.allowManualCompletion)}
+                    onClick={() => updateFormField('allowManualCompletion', !formData.allowManualCompletion)}
+                    className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                      formData.allowManualCompletion ? 'bg-primary-900' : 'bg-sand-300'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                        formData.allowManualCompletion ? 'translate-x-6' : 'translate-x-1'
                       }`}
                     />
                   </button>

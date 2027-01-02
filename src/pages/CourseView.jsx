@@ -649,6 +649,7 @@ export default function CourseView() {
               unlockedLessonIds={unlockedLessonIds}
               lockedLessonReasons={lockedLessonReasons}
               isAdmin={user?.role === 'admin'}
+              allowManualCompletion={Boolean(course?.allowManualCompletion || course?.allow_manual_completion)}
               onLessonSelect={(id) => {
                 handleLessonSelect(id);
                 setIsMobileDrawerOpen(false);
@@ -705,7 +706,14 @@ export default function CourseView() {
                 const isAssessmentLesson = currentLesson?.type === 'assessment';
                 const isOptionalLesson = Boolean(currentLesson?.isOptional);
                 const isAdminViewer = user?.role === 'admin';
-                const requireVideoWatch = Boolean(isVideoLesson && !isOptionalLesson && !isAdminViewer);
+                const allowManualCompletion = Boolean(
+                  course?.allowManualCompletion || course?.allow_manual_completion
+                );
+                const canManualComplete =
+                  isAdminViewer ||
+                  allowManualCompletion ||
+                  isOptionalLesson ||
+                  (!isAssessmentLesson && !isVideoLesson);
 
                 const lessonInfoPill = (
                   <div className="bg-white rounded-xl border border-sand-200 p-3.5 sm:p-4 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
@@ -745,8 +753,8 @@ export default function CourseView() {
                         </button>
                       )}
 
-                      {/* Mark as Completed Button (hidden on quizzes/exams and on required videos for students) */}
-                      {!isAssessmentLesson && !requireVideoWatch && (
+                      {/* Mark as Completed Button (shown when course allows manual completion, lesson is Optional, or Admin preview) */}
+                      {canManualComplete && (
                         <button
                           onClick={() => handleToggleLessonCompletion(currentLesson?.id)}
                           className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer shadow-xs ${

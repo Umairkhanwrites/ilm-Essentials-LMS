@@ -184,6 +184,8 @@ export function normalizeSupabaseCourse(c) {
     rawStatus: c.status || 'active',
     track_attendance: c.track_attendance !== false,
     trackAttendance: c.track_attendance !== false,
+    allow_manual_completion: Boolean(c.allow_manual_completion),
+    allowManualCompletion: Boolean(c.allow_manual_completion),
     enable_live_meet: c.enable_live_meet !== false,
     enableLiveMeet: c.enable_live_meet !== false,
     meet_visibility: c.meet_visibility === 'all_students' ? 'all_students' : 'online_only',
@@ -3553,6 +3555,7 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
       capacity: Number(courseData.capacity) || null,
       color: (courseData.color || '').trim() || null,
       track_attendance: courseData.trackAttendance !== false && courseData.track_attendance !== false,
+      allow_manual_completion: Boolean(courseData.allowManualCompletion ?? courseData.allow_manual_completion),
       learning_objectives: Array.isArray(courseData.learningObjectives)
         ? courseData.learningObjectives.map((o) => String(o || '').trim()).filter(Boolean)
         : Array.isArray(courseData.learning_objectives)
