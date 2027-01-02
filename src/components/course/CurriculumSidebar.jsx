@@ -292,9 +292,9 @@ export default function CurriculumSidebar({
 
   /** Sidebar inner content */
   const sidebarContent = (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full min-h-0">
       {/* ---- Header ---- */}
-      <div className="flex items-center justify-between px-4 py-4 border-b border-sand-200">
+      <div className="flex items-center justify-between px-4 py-4 border-b border-sand-200 shrink-0">
         <div className="flex items-center gap-2">
           <GraduationCap size={20} className="text-primary-600" />
           <h2 className="text-base font-heading font-bold text-ink-800">
@@ -324,7 +324,7 @@ export default function CurriculumSidebar({
       </div>
 
       {/* ---- Progress summary ---- */}
-      <div className="px-4 py-3 border-b border-sand-200 space-y-1.5">
+      <div className="px-4 py-3 border-b border-sand-200 space-y-1.5 shrink-0">
         <div className="flex items-center justify-between text-xs text-ink-600">
           <span className="font-semibold text-ink-700">
             {completedLessons}/{totalLessons} Lessons
@@ -335,7 +335,7 @@ export default function CurriculumSidebar({
       </div>
 
       {/* ---- Module list (scrollable) ---- */}
-      <div className="flex-1 overflow-y-auto">
+      <div className="flex-1 min-h-0 overflow-y-auto pb-2">
         {modules.map((mod, idx) => (
           <ModuleAccordion
             key={mod.id}
@@ -364,10 +364,10 @@ export default function CurriculumSidebar({
         initial={false}
         animate={{ width: isCollapsed ? 0 : 350, opacity: isCollapsed ? 0 : 1 }}
         transition={{ duration: 0.3, ease: 'easeInOut' }}
-        className="hidden lg:block flex-shrink-0 bg-white border border-sand-200 rounded-2xl shadow-card overflow-hidden sticky top-24 max-h-[calc(100vh-8rem)] flex flex-col"
+        className="hidden lg:flex lg:flex-col flex-shrink-0 bg-white border border-sand-200 rounded-2xl shadow-card overflow-hidden sticky top-24 max-h-[calc(100vh-8rem)]"
         aria-label="Course curriculum sidebar"
       >
-        <div className="w-[350px] h-full flex flex-col overflow-hidden">{sidebarContent}</div>
+        <div className="w-[350px] flex-1 min-h-0 flex flex-col overflow-hidden">{sidebarContent}</div>
       </motion.aside>
 
       {/* Collapsed toggle button (desktop) */}

@@ -722,11 +722,6 @@ export default function CourseView() {
                         <span className="text-[10px] font-bold uppercase tracking-wider text-primary-900 bg-sand-100 px-2 py-0.5 rounded border border-sand-200">
                           Lesson {currentLessonIndex >= 0 ? currentLessonIndex + 1 : 1} of {allLessons.length}
                         </span>
-                        {isOptionalLesson && (
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-amber-900 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                            Optional · Skippable
-                          </span>
-                        )}
                         {currentLesson?.completed && (
                           <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300 inline-flex items-center gap-1">
                             <CheckCircle size={11} className="text-emerald-700" />
