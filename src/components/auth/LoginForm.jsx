@@ -162,7 +162,7 @@ export default function LoginForm() {
 
             <div>
               <label htmlFor="reset-email" className="block text-xs font-semibold text-ink-700 mb-1.5">
-                Student Email
+                Email
               </label>
               <div className="relative">
                 <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-400" />
@@ -222,7 +222,7 @@ export default function LoginForm() {
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         <div>
           <label htmlFor="student-email" className="block text-xs font-semibold text-ink-700 mb-1.5">
-            Student Email
+            Email
           </label>
           <div className="relative">
             <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-400" />
