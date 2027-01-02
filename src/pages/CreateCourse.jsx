@@ -2635,6 +2635,48 @@ export default function CreateCourse() {
                                   {/* Detailed Content Configuration Drawer */}
                                   {isEditorOpen && (
                                     <div className="border-t border-sand-200 p-4 bg-sand-50/60 space-y-4">
+                                      {/* OPTIONAL / SKIPPABLE LESSON TOGGLE */}
+                                      <div className="p-3 rounded-xl bg-white border border-sand-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                                        <div>
+                                          <div className="flex items-center gap-2">
+                                            <span className="text-xs font-bold text-ink-900">
+                                              Optional / Skippable Lesson
+                                            </span>
+                                            <span
+                                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                                lesson.isOptional
+                                                  ? 'bg-amber-50 text-amber-900 border-amber-200'
+                                                  : 'bg-sand-100 text-ink-600 border-sand-200'
+                                              }`}
+                                            >
+                                              {lesson.isOptional ? 'Skippable' : 'Required'}
+                                            </span>
+                                          </div>
+                                          <p className="text-[11px] text-ink-500 mt-0.5">
+                                            {lesson.isOptional
+                                              ? 'Students can click "Mark as Completed" or "Skip to Next" without waiting.'
+                                              : 'Required to unlock the next lesson (videos auto-unlock at 90% watched, quizzes on passing).'}
+                                          </p>
+                                        </div>
+                                        <button
+                                          type="button"
+                                          role="switch"
+                                          aria-checked={Boolean(lesson.isOptional)}
+                                          onClick={() =>
+                                            handleLessonFieldChange(modIdx, lesIdx, 'isOptional', !lesson.isOptional)
+                                          }
+                                          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                                            lesson.isOptional ? 'bg-primary-900' : 'bg-sand-300'
+                                          }`}
+                                        >
+                                          <span
+                                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                                              lesson.isOptional ? 'translate-x-6' : 'translate-x-1'
+                                            }`}
+                                          />
+                                        </button>
+                                      </div>
+
                                       {/* LIVE CLASS MEETING LINK (Inherited automatically from Course Step 2 Schedule) */}
                                       {(formData.classCategory === 'online' || formData.classCategory === 'hybrid') &&
                                         formData.enableLiveMeet !== false && (

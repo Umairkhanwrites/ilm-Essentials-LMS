@@ -3632,6 +3632,7 @@ export async function saveCourseSupabase(courseData, modulesData = null) {
               bunny_library_id: bunnyLibId,
               bunny_video_guid: bunnyGuid,
               reading_notes: cleanNotes || null,
+              is_optional: Boolean(les.isOptional ?? les.is_optional),
             };
 
             const { data: savedLes, error: lesErr } = await supabase
