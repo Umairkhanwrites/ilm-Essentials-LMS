@@ -39,12 +39,16 @@ export default function EnrollStudentModal({
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
+  const [hasMadeImmediateChange, setHasMadeImmediateChange] = useState(false);
   const [updatingEnrollmentId, setUpdatingEnrollmentId] = useState(null);
 
   // Reset modal state whenever opened — never pre-select a pathway by default
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg('');
+    setStatusMsg('');
+    setHasMadeImmediateChange(false);
     setStudentSearch('');
     setSelectedStudentId(initialStudentId || '');
     setSelectedYear('');
@@ -263,8 +267,13 @@ export default function EnrollStudentModal({
     if (!onUpdateDeliveryMode || !item?.enrollmentIds?.length) return;
     const nextMode = item.deliveryMode === 'onsite' ? 'online' : 'onsite';
     setUpdatingEnrollmentId(item.key);
+    setErrorMsg('');
     try {
       await onUpdateDeliveryMode(item.enrollmentIds, nextMode);
+      setStatusMsg(
+        `Switched "${item.label}" to ${nextMode === 'onsite' ? 'On-site' : 'Online'} — saved automatically.`
+      );
+      setHasMadeImmediateChange(true);
     } finally {
       setUpdatingEnrollmentId(null);
     }
@@ -279,8 +288,13 @@ export default function EnrollStudentModal({
       if (!confirmed) return;
     }
     setUpdatingEnrollmentId(item.key);
+    setErrorMsg('');
     try {
       await onRemoveEnrollment(item.enrollmentIds);
+      setStatusMsg(
+        `Removed "${item.label}" — saved automatically. Student account remains active.`
+      );
+      setHasMadeImmediateChange(true);
     } finally {
       setUpdatingEnrollmentId(null);
     }
@@ -442,69 +456,85 @@ export default function EnrollStudentModal({
           )}
 
           {/* Active Enrollments (Cohort programs grouped as one program; Modular courses individual) */}
-          {selectedStudent && groupedEnrollments.length > 0 && (
+          {selectedStudent && (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-ink-500">
                   Active Enrollments ({groupedEnrollments.length})
                 </span>
-                <span className="text-[10px] text-ink-400">Click group pill to switch Online / On-site</span>
+                {groupedEnrollments.length > 0 && (
+                  <span className="text-[10px] text-ink-400">Click group pill to switch Online / On-site</span>
+                )}
               </div>
-              <div className="flex flex-wrap gap-2">
-                {groupedEnrollments.map((item) => {
-                  const isOnsite = item.deliveryMode === 'onsite';
-                  const isBusy = updatingEnrollmentId === item.key;
-                  return (
-                    <div
-                      key={item.key}
-                      title={
-                        item.isCohortBundle
-                          ? `Includes: ${item.courseTitles.join(', ')}`
-                          : item.label
-                      }
-                      className="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1.5 rounded-xl bg-white border border-sand-200 text-xs shadow-2xs"
-                    >
-                      <span className="font-semibold text-ink-800">{item.label}</span>
-                      {item.isCohortBundle && (
-                        <span className="text-[10px] font-semibold text-ink-400">
-                          ({item.enrollmentIds.length} {item.enrollmentIds.length === 1 ? 'course' : 'courses'})
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleSwitchMode(item)}
+
+              {statusMsg && (
+                <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-medium">
+                  <Check size={14} className="text-emerald-600 shrink-0" />
+                  <span>{statusMsg}</span>
+                </div>
+              )}
+
+              {groupedEnrollments.length === 0 ? (
+                <div className="px-3.5 py-2.5 rounded-xl bg-sand-50 border border-dashed border-sand-300 text-xs text-ink-500">
+                  Not enrolled in any course right now. The student account remains active and saved.
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {groupedEnrollments.map((item) => {
+                    const isOnsite = item.deliveryMode === 'onsite';
+                    const isBusy = updatingEnrollmentId === item.key;
+                    return (
+                      <div
+                        key={item.key}
                         title={
                           item.isCohortBundle
-                            ? `Switch all ${item.enrollmentIds.length} courses between Online and On-site`
-                            : 'Switch between Online and On-site'
+                            ? `Includes: ${item.courseTitles.join(', ')}`
+                            : item.label
                         }
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
-                          isOnsite
-                            ? 'bg-amber-100 text-amber-900 hover:bg-amber-200'
-                            : 'bg-emerald-50 text-emerald-800 border border-emerald-200/80 hover:bg-emerald-100'
-                        }`}
+                        className="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1.5 rounded-xl bg-white border border-sand-200 text-xs shadow-2xs"
                       >
-                        {isOnsite ? <MapPin size={10} /> : <Video size={10} />}
-                        {isOnsite ? 'On-site' : 'Online'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleRemove(item)}
-                        title={
-                          item.isCohortBundle
-                            ? `Remove entire ${item.label} program enrollment`
-                            : 'Remove enrollment'
-                        }
-                        className="p-1 rounded-md text-ink-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
+                        <span className="font-semibold text-ink-800">{item.label}</span>
+                        {item.isCohortBundle && (
+                          <span className="text-[10px] font-semibold text-ink-400">
+                            ({item.enrollmentIds.length} {item.enrollmentIds.length === 1 ? 'course' : 'courses'})
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleSwitchMode(item)}
+                          title={
+                            item.isCohortBundle
+                              ? `Switch all ${item.enrollmentIds.length} courses between Online and On-site`
+                              : 'Switch between Online and On-site'
+                          }
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
+                            isOnsite
+                              ? 'bg-amber-100 text-amber-900 hover:bg-amber-200'
+                              : 'bg-emerald-50 text-emerald-800 border border-emerald-200/80 hover:bg-emerald-100'
+                          }`}
+                        >
+                          {isOnsite ? <MapPin size={10} /> : <Video size={10} />}
+                          {isOnsite ? 'On-site' : 'Online'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleRemove(item)}
+                          title={
+                            item.isCohortBundle
+                              ? `Remove entire ${item.label} program enrollment`
+                              : 'Remove enrollment'
+                          }
+                          className="p-1 rounded-md text-ink-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
@@ -759,23 +789,32 @@ export default function EnrollStudentModal({
         </form>
 
         {/* Pinned Footer */}
-        <div className="px-6 py-3.5 bg-sand-50/70 border-t border-sand-200 flex items-center justify-end gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold text-ink-600 hover:text-ink-900 bg-white hover:bg-sand-100 border border-sand-200 rounded-xl transition-colors cursor-pointer"
-          >
-            Close
-          </button>
-          <button
-            type="submit"
-            form="enroll-student-form"
-            disabled={isSubmitting || !selectedStudentId || !selectedPathwayId || effectiveCourseIds.length === 0}
-            className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-primary-900 hover:bg-primary-800 disabled:opacity-45 rounded-xl shadow-xs transition-all cursor-pointer"
-          >
-            <Check size={14} />
-            <span>{submitLabel}</span>
-          </button>
+        <div className="px-6 py-3.5 bg-sand-50/70 border-t border-sand-200 flex items-center justify-between gap-2 shrink-0">
+          <span className="text-[11px] text-ink-400">
+            {hasMadeImmediateChange ? 'Changes to existing enrollments are already saved.' : ''}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className={`px-4 py-2 text-xs rounded-xl transition-colors cursor-pointer ${
+                hasMadeImmediateChange && (!selectedPathwayId || effectiveCourseIds.length === 0)
+                  ? 'font-bold text-white bg-primary-900 hover:bg-primary-800 shadow-xs'
+                  : 'font-semibold text-ink-600 hover:text-ink-900 bg-white hover:bg-sand-100 border border-sand-200'
+              }`}
+            >
+              {hasMadeImmediateChange ? 'Done' : 'Close'}
+            </button>
+            <button
+              type="submit"
+              form="enroll-student-form"
+              disabled={isSubmitting || !selectedStudentId || !selectedPathwayId || effectiveCourseIds.length === 0}
+              className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-primary-900 hover:bg-primary-800 disabled:opacity-45 rounded-xl shadow-xs transition-all cursor-pointer"
+            >
+              <Check size={14} />
+              <span>{submitLabel}</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
