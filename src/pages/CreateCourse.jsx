@@ -2636,27 +2636,18 @@ export default function CreateCourse() {
                                   {isEditorOpen && (
                                     <div className="border-t border-sand-200 p-4 bg-sand-50/60 space-y-4">
                                       {/* OPTIONAL / SKIPPABLE LESSON TOGGLE */}
-                                      <div className="p-3 rounded-xl bg-white border border-sand-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                                        <div>
-                                          <div className="flex items-center gap-2">
-                                            <span className="text-xs font-bold text-ink-900">
-                                              Optional / Skippable Lesson
-                                            </span>
-                                            <span
-                                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                                                lesson.isOptional
-                                                  ? 'bg-amber-50 text-amber-900 border-amber-200'
-                                                  : 'bg-sand-100 text-ink-600 border-sand-200'
-                                              }`}
-                                            >
-                                              {lesson.isOptional ? 'Skippable' : 'Required'}
-                                            </span>
-                                          </div>
-                                          <p className="text-[11px] text-ink-500 mt-0.5">
-                                            {lesson.isOptional
-                                              ? 'Students can click "Mark as Completed" or "Skip to Next" without waiting.'
-                                              : 'Required to unlock the next lesson (videos auto-unlock at 90% watched, quizzes on passing).'}
-                                          </p>
+                                      <div className="px-3 py-2.5 rounded-xl bg-white border border-sand-200 flex items-center justify-between gap-3">
+                                        <div className="flex items-center gap-2">
+                                          <span className="text-xs font-bold text-ink-900">Skippable Lesson</span>
+                                          <span
+                                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                              lesson.isOptional
+                                                ? 'bg-amber-50 text-amber-900 border-amber-200'
+                                                : 'bg-sand-100 text-ink-600 border-sand-200'
+                                            }`}
+                                          >
+                                            {lesson.isOptional ? 'Skippable' : 'Required'}
+                                          </span>
                                         </div>
                                         <button
                                           type="button"
@@ -2681,51 +2672,30 @@ export default function CreateCourse() {
                                       {(formData.classCategory === 'online' || formData.classCategory === 'hybrid') &&
                                         formData.enableLiveMeet !== false && (
                                         <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2">
-                                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                                          <div className="flex flex-wrap items-center justify-between gap-1.5">
                                             <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
                                               <Video size={13} className="text-emerald-700" />
-                                              <span>Live Class Schedule &amp; Meeting Link</span>
+                                              <span>Meeting Link Override</span>
                                             </div>
                                             {formData.scheduleNotes && (
                                               <span className="text-[11px] font-semibold text-emerald-800 bg-white px-2 py-0.5 rounded-md border border-emerald-200">
-                                                Synced: {formData.scheduleNotes}
+                                                {formData.scheduleNotes}
                                               </span>
                                             )}
                                           </div>
-                                          <div className="text-[11px] text-emerald-800">
-                                            {formData.meetingLink ? (
-                                              <span>
-                                                Automatically uses your course meeting link from Step 2 (
-                                                <span className="font-mono text-[10px]">{formData.meetingLink}</span>).
-                                              </span>
-                                            ) : (
-                                              <span>
-                                                Set your course meeting link &amp; timings in <strong>Step 2 (Faculty &amp; Schedule)</strong> to apply automatically to all live classes.
-                                              </span>
-                                            )}
-                                          </div>
-                                          <div>
-                                            <label className="block text-[10px] font-semibold text-emerald-900/80 mb-1">
-                                              Optional: Custom Meeting Link Override (only if this specific lesson uses a different link)
-                                            </label>
-                                            <input
-                                              type="url"
-                                              value={lesson.meetingLink || ''}
-                                              onChange={(e) => handleLessonFieldChange(modIdx, lesIdx, 'meetingLink', e.target.value)}
-                                              placeholder="Leave blank to use course meeting link"
-                                              className="w-full px-2.5 py-1.5 border border-emerald-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                                            />
-                                          </div>
+                                          <input
+                                            type="url"
+                                            value={lesson.meetingLink || ''}
+                                            onChange={(e) => handleLessonFieldChange(modIdx, lesIdx, 'meetingLink', e.target.value)}
+                                            placeholder="Leave blank to use course meeting link"
+                                            className="w-full px-2.5 py-1.5 border border-emerald-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                                          />
                                         </div>
                                       )}
 
                                       {/* VIDEO LECTURE CONTENT */}
                                       {lesson.type === 'video' && (
                                         <div className="space-y-3">
-                                          <div className="flex items-center gap-2 text-xs font-bold text-primary-900">
-                                            <Video size={14} />
-                                            <span>Video Lecture Details &amp; Streaming Link</span>
-                                          </div>
                                           <BunnyVideoUploader
                                             compact
                                             lessonTitle={lesson.title || ''}
@@ -2738,9 +2708,26 @@ export default function CreateCourse() {
                                             }}
                                           />
                                           <div>
-                                            <label className="block text-[11px] font-semibold text-ink-600 mb-1">
-                                              Or Paste Video Stream / Embed URL (Bunny.net Stream, YouTube, Vimeo, or MP4)
-                                            </label>
+                                            <div className="flex items-center justify-between gap-2 mb-1">
+                                              <label className="block text-[11px] font-semibold text-ink-700">
+                                                Video URL
+                                              </label>
+                                              {lesson.videoUrl?.includes('mediadelivery.net') && (
+                                                <span className="text-[10px] text-primary-800 font-semibold bg-primary-50 px-2 py-0.5 rounded border border-primary-200">
+                                                  ✓ Bunny.net
+                                                </span>
+                                              )}
+                                              {lesson.videoUrl?.includes('youtu') && (
+                                                <span className="text-[10px] text-red-700 font-semibold bg-red-50 px-2 py-0.5 rounded border border-red-200">
+                                                  ✓ YouTube
+                                                </span>
+                                              )}
+                                              {lesson.videoUrl?.includes('vimeo') && (
+                                                <span className="text-[10px] text-blue-700 font-semibold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                                                  ✓ Vimeo
+                                                </span>
+                                              )}
+                                            </div>
                                             <input
                                               type="text"
                                               value={lesson.videoUrl || ''}
@@ -2750,28 +2737,10 @@ export default function CreateCourse() {
                                               placeholder=""
                                               className="w-full px-3 py-2 border border-sand-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                                             />
-                                            <div className="flex items-center justify-between text-[11px] text-ink-500 mt-1">
-                                              <span>Paste either the full <strong>&lt;iframe&gt;</strong> code or the direct video link.</span>
-                                              {lesson.videoUrl?.includes('mediadelivery.net') && (
-                                                <span className="text-primary-800 font-semibold bg-primary-50 px-2 py-0.5 rounded border border-primary-200">
-                                                  ✓ Bunny.net Stream
-                                                </span>
-                                              )}
-                                              {lesson.videoUrl?.includes('youtu') && (
-                                                <span className="text-red-700 font-semibold bg-red-50 px-2 py-0.5 rounded border border-red-200">
-                                                  ✓ YouTube Video
-                                                </span>
-                                              )}
-                                              {lesson.videoUrl?.includes('vimeo') && (
-                                                <span className="text-blue-700 font-semibold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                                                  ✓ Vimeo Video
-                                                </span>
-                                              )}
-                                            </div>
                                           </div>
                                           <div>
-                                            <label className="block text-[11px] font-semibold text-ink-600 mb-1">
-                                              Lecture Synopsis / Classical Commentary Timestamps
+                                            <label className="block text-[11px] font-semibold text-ink-700 mb-1">
+                                              Lecture Notes (Optional)
                                             </label>
                                             <textarea
                                               rows={3}
@@ -2779,7 +2748,7 @@ export default function CreateCourse() {
                                               onChange={(e) =>
                                                 handleLessonFieldChange(modIdx, lesIdx, 'lectureNotes', e.target.value)
                                               }
-                                              placeholder="Summary of topics covered, classical references, and key timestamps..."
+                                              placeholder=""
                                               className="w-full px-3 py-2 border border-sand-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20"
                                             />
                                           </div>

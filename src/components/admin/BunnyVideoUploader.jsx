@@ -90,10 +90,10 @@ export default function BunnyVideoUploader({
             </div>
             <div className="min-w-0">
               <div className="text-xs font-bold text-emerald-950">
-                Upload Video Directly to Bunny.net Stream
+                Upload Video to Bunny.net
               </div>
               <div className="text-[11px] text-emerald-800/80">
-                Resumable direct upload (.mp4, .mov, .mkv, .webm) — auto-fills embed URL &amp; duration
+                .mp4, .mov, .mkv, .webm
               </div>
             </div>
           </div>
