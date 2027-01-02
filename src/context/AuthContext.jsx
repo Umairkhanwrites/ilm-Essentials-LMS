@@ -178,6 +178,23 @@ export function AuthProvider({ children }) {
         return;
       }
 
+      // Enforce "Remember my session" preference: if user signed in without remembering,
+      // end the session automatically after the browser is closed and reopened.
+      try {
+        const isEphemeral = localStorage.getItem('ilm_session_ephemeral') === '1';
+        const tabSessionAlive = sessionStorage.getItem('ilm_temp_session_active') === '1';
+        if (isEphemeral && !tabSessionAlive) {
+          localStorage.removeItem('ilm_session_ephemeral');
+          await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+          clearStoredAuth();
+          if (isMounted) {
+            setUser(null);
+            setAuthLoading(false);
+          }
+          return;
+        }
+      } catch (_) {}
+
       const meta = readSessionMeta();
       if (Date.now() >= meta.sessionExpiresAt) {
         await supabase.auth.signOut().catch(() => {});
@@ -337,7 +354,7 @@ export function AuthProvider({ children }) {
    * @param {string} password
    * @param {'student'|'admin'} expectedRole
    */
-  const login = useCallback(async (email, password, expectedRole = 'student') => {
+  const login = useCallback(async (email, password, expectedRole = 'student', options = {}) => {
     const cleanEmail = (email || '').trim().toLowerCase();
     const cleanPass = (password || '').trim();
 
@@ -458,6 +475,13 @@ export function AuthProvider({ children }) {
       const authenticatedUser = buildAuthenticatedUser(sbUser, profile, sessionMeta, instructorProfile);
       try {
         localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(authenticatedUser));
+        if (options?.rememberMe === false) {
+          localStorage.setItem('ilm_session_ephemeral', '1');
+          sessionStorage.setItem('ilm_temp_session_active', '1');
+        } else {
+          localStorage.removeItem('ilm_session_ephemeral');
+          sessionStorage.removeItem('ilm_temp_session_active');
+        }
       } catch (_) {}
 
       setUser(authenticatedUser);

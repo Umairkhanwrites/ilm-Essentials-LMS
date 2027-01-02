@@ -22,7 +22,7 @@ export default function LoginForm() {
   const [formData, setFormData] = useState({
     email: '',
     password: '',
-    rememberMe: true,
+    rememberMe: false,
   });
 
   const [showPassword, setShowPassword] = useState(false);
@@ -100,7 +100,9 @@ export default function LoginForm() {
     setIsLoading(true);
 
     try {
-      const res = await login(formData.email, formData.password, 'student');
+      const res = await login(formData.email, formData.password, 'student', {
+        rememberMe: formData.rememberMe,
+      });
       if (res.success) {
         navigate('/dashboard');
       } else {
@@ -237,18 +239,9 @@ export default function LoginForm() {
         </div>
 
         <div>
-          <div className="flex items-center justify-between mb-1.5">
-            <label htmlFor="student-pass" className="block text-xs font-semibold text-ink-700">
-              Password
-            </label>
-            <button
-              type="button"
-              onClick={openForgotForm}
-              className="text-xs text-primary-700 hover:text-primary-900 font-medium cursor-pointer"
-            >
-              Forgot password?
-            </button>
-          </div>
+          <label htmlFor="student-pass" className="block text-xs font-semibold text-ink-700 mb-1.5">
+            Password
+          </label>
           <div className="relative">
             <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-400" />
             <input
@@ -271,7 +264,7 @@ export default function LoginForm() {
           </div>
         </div>
 
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <label className="flex items-center gap-2 cursor-pointer group">
             <input
               type="checkbox"
@@ -283,6 +276,13 @@ export default function LoginForm() {
               Remember my session
             </span>
           </label>
+          <button
+            type="button"
+            onClick={openForgotForm}
+            className="text-xs text-primary-700 hover:text-primary-900 font-medium cursor-pointer"
+          >
+            Forgot password?
+          </button>
         </div>
 
         <button

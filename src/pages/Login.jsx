@@ -21,7 +21,7 @@ export default function Login() {
       subtitle={
         isStudentSession
           ? 'You have an active student session in Ilm Essentials'
-          : 'Access your enrolled classical Islamic sciences courses, lectures & e-Library'
+          : ''
       }
     >
       {authLoading ? (
